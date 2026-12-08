@@ -154,13 +154,15 @@ func TestStartDetached(t *testing.T) {
 		// StartDetached is back, so only a detached process that inherited it can keep it open.
 		report, err := io.ReadAll(stdout)
 		ended := time.Since(started)
+		// Looked at now, not after the parent is gone: how long the parent takes to exit says
+		// nothing here (with -race it is a second, and the file is rightly there by then).
+		_, statErr := os.Stat(file)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := parent.Wait(); err != nil {
 			t.Fatalf("the parent process failed: %v", err)
 		}
-		_, statErr := os.Stat(file)
 
 		if ended > time.Second {
 			t.Errorf("the parent's stdout stayed open for %v; want it closed within 1 s, so the detached process doesn't hold it", ended)
