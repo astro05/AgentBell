@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: MIT
+
+// Package e2e runs the built agentbell binary as a child process, the way users and agents run it.
+package e2e
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+// How long a build, and one run of agentbell, may take before the test gives up on it.
+const (
+	buildTimeout = 5 * time.Minute
+	runTimeout   = 30 * time.Second
+)
+
+// agentbell is the binary built once by TestMain, without injected build information.
+var agentbell string
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "agentbell-e2e-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	agentbell, err = build(context.Background(), dir, "")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// build compiles cmd/agentbell into dir the way releases do (CGO_ENABLED=0), with optional -ldflags.
+func build(ctx context.Context, dir, ldflags string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, buildTimeout)
+	defer cancel()
+	out := filepath.Join(dir, "agentbell")
+	if runtime.GOOS == "windows" {
+		out += ".exe"
+	}
+	args := []string{"build", "-o", out}
+	if ldflags != "" {
+		args = append(args, "-ldflags", ldflags)
+	}
+	args = append(args, "github.com/astro05/AgentBell/cmd/agentbell")
+	cmd := exec.CommandContext(ctx, "go", args...)
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if b, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("go build: %w\n%s", errors.Join(err, ctx.Err()), b)
+	}
+	return out, nil
+}
+
+type result struct {
+	stdout, stderr string
+	code           int
+}
+
+// run runs bin with args in a fresh home folder, so no real user configuration is read or written.
+func run(t *testing.T, bin string, args ...string) result {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), runTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Env = isolatedEnv(t.TempDir())
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	code := 0
+	if err := cmd.Run(); err != nil {
+		var exit *exec.ExitError
+		if ctx.Err() != nil || !errors.As(err, &exit) {
+			t.Fatalf("agentbell %s: %v", strings.Join(args, " "), errors.Join(err, ctx.Err()))
+		}
+		code = exit.ExitCode()
+	}
+	return result{stdout.String(), stderr.String(), code}
+}
+
+// isolatedEnv is this process's environment with every folder AgentBell reads pointed into home,
+// and AgentBell's own variables removed.
+func isolatedEnv(home string) []string {
+	overrides := map[string]string{
+		"HOME":            home,
+		"USERPROFILE":     home,
+		"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
+		"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
+		"XDG_CACHE_HOME":  filepath.Join(home, ".cache"),
+		"APPDATA":         filepath.Join(home, "AppData", "Roaming"),
+		"LOCALAPPDATA":    filepath.Join(home, "AppData", "Local"),
+	}
+	var env []string
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv[1:], "=") // kv[1:]: Windows has entries like "=C:=C:\x"
+		name = kv[:1] + name
+		if _, ok := overrides[strings.ToUpper(name)]; ok || strings.HasPrefix(strings.ToUpper(name), "AGENTBELL_") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	for name, value := range overrides {
+		env = append(env, name+"="+value)
+	}
+	return env
+}
