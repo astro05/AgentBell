@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: MIT
+
+package e2e
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// playerSetup is an isolated environment for agentbell and what its fake players wrote.
+type playerSetup struct {
+	environ []string
+	home    string
+	player  string // the player agentbell will use first: the fake one, or Windows' own
+	record  string // the file the fake players append to
+}
+
+// withPlayers gives agentbell a fresh home and, on Linux and macOS, a PATH that holds only the
+// fake players named (none: no player at all). Windows' player is part of the OS and stays real.
+func withPlayers(t *testing.T, names ...string) playerSetup {
+	t.Helper()
+	home := t.TempDir()
+	s := playerSetup{environ: isolatedEnv(home), home: home, player: "PlaySound"}
+	if runtime.GOOS == "windows" {
+		return s
+	}
+	fake, err := os.ReadFile(filepath.Join("testdata", "fake-player.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(bin, name), fake, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.record = filepath.Join(bin, "record")
+	s.player = "afplay"
+	if runtime.GOOS == "linux" {
+		s.player = "pw-play"
+	}
+	s.environ = with(s.environ, map[string]string{
+		"PATH":               bin,
+		"FAKE_PLAYER_RECORD": s.record,
+		// Linux: a PipeWire server "exists", and nothing else of this machine's audio does.
+		"PIPEWIRE_REMOTE": "agentbell-test",
+		"PULSE_SERVER":    "",
+		"XDG_RUNTIME_DIR": "",
+	})
+	return s
+}
+
+// played reads the "<player> <file>" lines the fake players wrote.
+func (s playerSetup) played(t *testing.T) []string {
+	t.Helper()
+	b, err := os.ReadFile(s.record)
+	if err != nil {
+		return nil
+	}
+	return strings.Split(strings.TrimSpace(string(b)), "\n")
+}
+
+func TestTestCommand(t *testing.T) {
+	t.Run("SPEC-Alert-001-AC-37 agentbell test plays each Sound and says how", func(t *testing.T) {
+		s := withPlayers(t, "pw-play", "afplay")
+
+		r := runIn(t, s.environ, agentbell, "test")
+
+		want := `Sound "chime"  played with ` + s.player + "\n" + `Sound "bell"  played with ` + s.player + "\n"
+		if runtime.GOOS == "windows" && r.code != 0 {
+			// A machine without an audio device (GitHub's runner): Windows beeps instead (A3).
+			if r.code != 1 || strings.Count(r.stdout, "(E_SOUND_FAILED)") != 2 || !strings.Contains(r.stderr, "2 of 2 test steps failed (E_TEST_FAILED)") {
+				t.Fatalf("got exit %d, stdout %q, stderr %q; want the Sounds played, or two E_SOUND_FAILED steps and exit 1", r.code, r.stdout, r.stderr)
+			}
+			return
+		}
+		if r.code != 0 || r.stdout != want || r.stderr != "" {
+			t.Fatalf("got exit %d, stdout %q, stderr %q; want exit 0, stdout %q and no stderr", r.code, r.stdout, r.stderr, want)
+		}
+		if runtime.GOOS == "windows" {
+			return // PlaySound plays the built-in Sounds from memory: nothing more to see
+		}
+
+		// The player got each built-in Sound as a WAV file in AgentBell's cache folder.
+		played := s.played(t)
+		if len(played) != 2 {
+			t.Fatalf("the fake player ran as %q; want once per Sound", played)
+		}
+		sounds := filepath.Join(s.home, ".cache", "agentbell", "sounds")
+		for i, name := range []string{"chime", "bell"} {
+			file := regexp.MustCompile(`^` + regexp.QuoteMeta(s.player+" "+filepath.Join(sounds, name)) + `-[0-9a-f]{12}\.wav$`)
+			if !file.MatchString(played[i]) {
+				t.Errorf("run %d of the player: %q; want %s with %s-<hash>.wav in %s", i+1, played[i], s.player, name, sounds)
+				continue
+			}
+			if b, err := os.ReadFile(strings.TrimPrefix(played[i], s.player+" ")); err != nil || !bytes.HasPrefix(b, []byte("RIFF")) {
+				t.Errorf("%s: the file the player got is not a WAV file (read error: %v)", name, err)
+			}
+		}
+	})
+
+	t.Run("SPEC-Alert-001-AC-38 agentbell test reports failed steps, as text and as JSON", func(t *testing.T) {
+		// The document of a run where everything works, on every OS.
+		s := withPlayers(t, "pw-play", "afplay")
+		r := runIn(t, s.environ, agentbell, "test", "--json")
+		var doc testDocument
+		if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
+			t.Fatalf("test --json: stdout %q is not one JSON document: %v", r.stdout, err)
+		}
+		if doc.SchemaVersion != 1 || len(doc.Steps) != 2 || doc.Steps[0].Step != "sound" || doc.Steps[0].Sound != "chime" || doc.Steps[1].Step != "sound" || doc.Steps[1].Sound != "bell" {
+			t.Fatalf("test --json: got %+v; want schemaVersion 1 and the steps sound chime, sound bell", doc)
+		}
+		worked := testStep{Step: "sound", Sound: "chime", Result: "played", Method: s.player, Code: ""}
+		beeped := testStep{Step: "sound", Sound: "chime", Result: "beep", Method: "PlaySound", Code: "E_SOUND_FAILED"}
+		switch {
+		case doc.Steps[0] == worked:
+			if r.code != 0 || doc.Failed != 0 || r.stderr != "" {
+				t.Errorf("test --json, working: exit %d, failed %d, stderr %q; want 0, 0 and none", r.code, doc.Failed, r.stderr)
+			}
+		case runtime.GOOS == "windows" && doc.Steps[0] == beeped: // no audio device (A3)
+			if r.code != 1 || doc.Failed != 2 {
+				t.Errorf("test --json, beeping: exit %d, failed %d; want 1 and 2", r.code, doc.Failed)
+			}
+		default:
+			t.Errorf("test --json: first step %+v; want %+v", doc.Steps[0], worked)
+		}
+
+		if runtime.GOOS == "windows" {
+			return // Windows' own player can't be made to fail from here; its failure is AC-26
+		}
+
+		// Every player fails.
+		failing := with(s.environ, map[string]string{"FAKE_PLAYER_FAILS": "all"})
+		r = runIn(t, failing, agentbell, "test")
+		wantOut := `Sound "chime"  not played: every player failed (E_SOUND_FAILED)` + "\n" +
+			`Sound "bell"  not played: every player failed (E_SOUND_FAILED)` + "\n"
+		wantErr := "agentbell: 2 of 2 test steps failed (E_TEST_FAILED)\n"
+		if r.code != 1 || r.stdout != wantOut || r.stderr != wantErr {
+			t.Errorf("every player fails: exit %d, stdout %q, stderr %q; want exit 1, %q and %q", r.code, r.stdout, r.stderr, wantOut, wantErr)
+		}
+
+		r = runIn(t, failing, agentbell, "test", "--json")
+		wantDoc := `{"schemaVersion":1,"steps":[` +
+			`{"step":"sound","sound":"chime","result":"failed","method":"","code":"E_SOUND_FAILED"},` +
+			`{"step":"sound","sound":"bell","result":"failed","method":"","code":"E_SOUND_FAILED"}],"failed":2}` + "\n"
+		if r.code != 1 || r.stdout != wantDoc || r.stderr != wantErr {
+			t.Errorf("every player fails, --json: exit %d, stdout %q, stderr %q; want exit 1, %q and %q", r.code, r.stdout, r.stderr, wantDoc, wantErr)
+		}
+
+		// One Sound of two fails.
+		r = runIn(t, with(s.environ, map[string]string{"FAKE_PLAYER_FAILS": "bell"}), agentbell, "test")
+		wantOut = `Sound "chime"  played with ` + s.player + "\n" +
+			`Sound "bell"  not played: every player failed (E_SOUND_FAILED)` + "\n"
+		wantErr = "agentbell: 1 of 2 test steps failed (E_TEST_FAILED)\n"
+		if r.code != 3 || r.stdout != wantOut || r.stderr != wantErr {
+			t.Errorf("the bell fails: exit %d, stdout %q, stderr %q; want exit 3, %q and %q", r.code, r.stdout, r.stderr, wantOut, wantErr)
+		}
+
+		// No usable player: the terminal bell stands in where there is a terminal (not in CI),
+		// and the step still counts as failed.
+		wantErr = "agentbell: 2 of 2 test steps failed (E_TEST_FAILED)\n"
+		none := withPlayers(t)
+		r = runIn(t, none.environ, agentbell, "test", "--json")
+		if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
+			t.Fatalf("no player, --json: stdout %q is not one JSON document: %v", r.stdout, err)
+		}
+		for _, step := range doc.Steps {
+			if (step.Result != "bell" && step.Result != "failed") || step.Method != "" || step.Code != "E_NO_PLAYER" {
+				t.Errorf("no player, --json: step %+v; want result bell or failed, no method, code E_NO_PLAYER", step)
+			}
+		}
+		if r.code != 1 || doc.Failed != 2 || len(doc.Steps) != 2 || r.stderr != wantErr {
+			t.Errorf("no player, --json: exit %d, %d steps, failed %d, stderr %q; want 1, 2, 2 and %q", r.code, len(doc.Steps), doc.Failed, r.stderr, wantErr)
+		}
+
+		r = runIn(t, none.environ, agentbell, "test")
+		wantOut = `Sound "chime"  not played: no usable player (E_NO_PLAYER)` + "\n" +
+			`Sound "bell"  not played: no usable player (E_NO_PLAYER)` + "\n"
+		if runtime.GOOS == "linux" {
+			wantOut += "Install one of: pw-play (PipeWire), paplay (PulseAudio), aplay (ALSA)\n"
+		}
+		if r.code != 1 || r.stdout != wantOut || r.stderr != wantErr {
+			t.Errorf("no player: exit %d, stdout %q, stderr %q; want exit 1, %q and %q", r.code, r.stdout, r.stderr, wantOut, wantErr)
+		}
+	})
+}
+
+// testDocument is the `test --json` document (SPEC-Alert-001 §3.2).
+type testDocument struct {
+	SchemaVersion int        `json:"schemaVersion"`
+	Steps         []testStep `json:"steps"`
+	Failed        int        `json:"failed"`
+}
+
+type testStep struct {
+	Step   string `json:"step"`
+	Sound  string `json:"sound"`
+	Result string `json:"result"`
+	Method string `json:"method"`
+	Code   string `json:"code"`
+}

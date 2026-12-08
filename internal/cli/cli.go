@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 
 	"github.com/astro05/AgentBell/internal/platform"
 )
@@ -29,6 +30,7 @@ type Env struct {
 	Stdin          io.Reader
 	Stdout, Stderr io.Writer
 	Terminal       platform.TerminalMode // filled by Run
+	Dirs           platform.Dirs         // filled by Run, from Getenv
 	Getenv         func(string) string
 	Build          BuildInfo
 
@@ -64,6 +66,7 @@ const (
 // Run parses args, runs the command they name and returns the process exit code.
 func Run(ctx context.Context, commands []Command, args []string, env Env) int {
 	env.Terminal = detectTerminal(env)
+	env.Dirs = platform.ResolveDirs(runtime.GOOS, env.Getenv, homeDir(env.Getenv))
 	env.interrupted = ctx.Done()
 	env.commands = append(append([]Command{}, commands...), helpCommand(), versionCommand())
 	if len(args) == 0 {
@@ -92,7 +95,7 @@ func Run(ctx context.Context, commands []Command, args []string, env Env) int {
 			_, _ = io.WriteString(env.Stdout, cmd.Usage)
 			return 0
 		}
-		return report(env.Stderr, &Error{Code: codeUsage, Exit: exitUsage, Message: err.Error()}, cmd.Name)
+		return report(env.Stderr, UsageError(err.Error()), cmd.Name)
 	}
 	if err := cmd.Run(ctx, env, fs.Args()); err != nil {
 		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
@@ -114,6 +117,14 @@ func detectTerminal(env Env) platform.TerminalMode {
 	return platform.DetectTerminal(in, out, env.Getenv)
 }
 
+// homeDir is the user's home folder as the environment gives it.
+func homeDir(getenv func(string) string) string {
+	if runtime.GOOS == "windows" {
+		return getenv("USERPROFILE")
+	}
+	return getenv("HOME")
+}
+
 func find(commands []Command, name string) (Command, bool) {
 	for _, c := range commands {
 		if c.Name == name {
@@ -132,9 +143,15 @@ func unknownCommand(name string) *Error {
 	}
 }
 
-// extraArgument is the usage error for an argument a command doesn't take.
-func extraArgument(arg string) *Error {
-	return &Error{Code: codeUsage, Exit: exitUsage, Message: fmt.Sprintf("unexpected argument %q", arg)}
+// UsageError is the error of a command line that a command can't accept: E_USAGE, exit 2, and
+// Run adds the pointer to the command's help.
+func UsageError(message string) *Error {
+	return &Error{Code: codeUsage, Exit: exitUsage, Message: message}
+}
+
+// ExtraArgument is the usage error for an argument a command doesn't take.
+func ExtraArgument(arg string) *Error {
+	return UsageError(fmt.Sprintf("unexpected argument %q", arg))
 }
 
 // report prints err as SPEC-001 §4.2 describes and returns its exit code. about is the command

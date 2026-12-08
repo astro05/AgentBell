@@ -7,8 +7,13 @@ package main
 import (
 	"context"
 	"os"
+	"os/exec"
 	"os/signal"
+	"path/filepath"
+	"runtime"
 
+	"github.com/astro05/AgentBell/internal/alert"
+	"github.com/astro05/AgentBell/internal/alert/sound"
 	"github.com/astro05/AgentBell/internal/cli"
 )
 
@@ -17,7 +22,8 @@ var version, commit, date string
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	code := cli.Run(ctx, nil, os.Args[1:], cli.Env{
+	alerter := alert.New(alert.Deps{Players: players})
+	code := cli.Run(ctx, alerter.Commands(), os.Args[1:], cli.Env{
 		Stdin:  os.Stdin,
 		Stdout: os.Stdout,
 		Stderr: os.Stderr,
@@ -26,4 +32,10 @@ func main() {
 	})
 	stop()
 	os.Exit(code)
+}
+
+// players returns the players that can play a Sound on this machine right now.
+func players(env cli.Env) []alert.Player {
+	const wsl = false // WSL gets its own players with SPEC-Alert-001 AC-35
+	return sound.Select(runtime.GOOS, wsl, env.Getenv, exec.LookPath, os.Stat, filepath.Glob)
 }

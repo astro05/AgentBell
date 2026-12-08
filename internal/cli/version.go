@@ -26,7 +26,7 @@ Flags:
 		Flags: func(fs *flag.FlagSet) { fs.BoolVar(&asJSON, "json", false, "") },
 		Run: func(_ context.Context, env Env, args []string) error {
 			if len(args) > 0 {
-				return extraArgument(args[0])
+				return ExtraArgument(args[0])
 			}
 			v := versionInfo{
 				SchemaVersion: 1,

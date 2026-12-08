@@ -32,7 +32,7 @@ usage, flags and examples. 'agentbell <command> --help' is the same.
 				_, _ = io.WriteString(env.Stdout, c.Usage)
 				return nil
 			}
-			return extraArgument(args[1])
+			return ExtraArgument(args[1])
 		},
 	}
 }

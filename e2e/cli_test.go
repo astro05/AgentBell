@@ -42,13 +42,13 @@ func TestShortHelp(t *testing.T) {
 			t.Errorf("first line %q is not the usage line", first)
 		}
 		listed := listedCommands(r.stdout)
-		for _, name := range []string{"help", "version"} {
+		for _, name := range []string{"test", "help", "version"} {
 			if listed[name] == "" {
 				t.Errorf("command %q is not listed with a summary", name)
 			}
 		}
-		if len(listed) != 2 {
-			t.Errorf("listed commands %v; want exactly help and version", listed)
+		if len(listed) != 3 {
+			t.Errorf("listed commands %v; want exactly test, help and version", listed)
 		}
 	})
 }

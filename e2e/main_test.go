@@ -71,10 +71,16 @@ type result struct {
 // run runs bin with args in a fresh home folder, so no real user configuration is read or written.
 func run(t *testing.T, bin string, args ...string) result {
 	t.Helper()
+	return runIn(t, isolatedEnv(t.TempDir()), bin, args...)
+}
+
+// runIn runs bin with args and exactly the environment environ.
+func runIn(t *testing.T, environ []string, bin string, args ...string) result {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), runTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Env = isolatedEnv(t.TempDir())
+	cmd.Env = environ
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	code := 0
@@ -86,6 +92,21 @@ func run(t *testing.T, bin string, args ...string) result {
 		code = exit.ExitCode()
 	}
 	return result{stdout.String(), stderr.String(), code}
+}
+
+// with returns environ with the variables of set replacing or joining it.
+func with(environ []string, set map[string]string) []string {
+	var out []string
+	for _, kv := range environ {
+		name, _, _ := strings.Cut(kv[1:], "=")
+		if _, replaced := set[kv[:1]+name]; !replaced {
+			out = append(out, kv)
+		}
+	}
+	for name, value := range set {
+		out = append(out, name+"="+value)
+	}
+	return out
 }
 
 // isolatedEnv is this process's environment with every folder AgentBell reads pointed into home,
