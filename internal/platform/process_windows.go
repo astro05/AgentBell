@@ -104,3 +104,11 @@ func resume(pid uint32) error {
 	}
 	return nil
 }
+
+// detached gives a new process no console at all and a process group of its own, so no console
+// window opens and no Ctrl+C meant for the caller reaches it (SPEC-001 D8).
+func detached() *syscall.SysProcAttr {
+	return &syscall.SysProcAttr{
+		CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NO_WINDOW | windows.CREATE_NEW_PROCESS_GROUP,
+	}
+}

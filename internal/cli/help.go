@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 )
 
@@ -26,7 +27,7 @@ usage, flags and examples. 'agentbell <command> --help' is the same.
 				return nil
 			case 1:
 				c, ok := find(env.commands, args[0])
-				if !ok {
+				if !ok || c.Hidden { // an internal command has no help: for the user it doesn't exist
 					return unknownCommand(args[0])
 				}
 				_, _ = io.WriteString(env.Stdout, c.Usage)
@@ -38,6 +39,7 @@ usage, flags and examples. 'agentbell <command> --help' is the same.
 }
 
 func writeShortHelp(w io.Writer, commands []Command) {
+	commands = slices.DeleteFunc(slices.Clone(commands), func(c Command) bool { return c.Hidden })
 	width := 0
 	for _, c := range commands {
 		width = max(width, len(c.Name))

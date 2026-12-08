@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"syscall"
 
 	"github.com/astro05/AgentBell/internal/alert"
 	"github.com/astro05/AgentBell/internal/alert/sound"
@@ -21,7 +22,9 @@ import (
 var version, commit, date string
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	// A request to end (Ctrl+C, a closed terminal, a logout) ends the context and not the process:
+	// the command stops what it started, a player for one, and then exits (SPEC-Alert-001 INV-03).
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	alerter := alert.New(alert.Deps{Players: players})
 	code := cli.Run(ctx, alerter.Commands(), os.Args[1:], cli.Env{
 		Stdin:  os.Stdin,

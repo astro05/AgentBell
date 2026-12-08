@@ -25,3 +25,7 @@ func startTree(cmd *exec.Cmd) (*processTree, error) {
 func (t *processTree) kill() { _ = syscall.Kill(-t.pgid, syscall.SIGKILL) }
 
 func (t *processTree) release() {}
+
+// detached makes a new process the leader of a session of its own: no controlling terminal, and
+// no signal meant for the caller's group (Ctrl+C, a closed terminal) reaches it.
+func detached() *syscall.SysProcAttr { return &syscall.SysProcAttr{Setsid: true} }

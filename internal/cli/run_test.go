@@ -7,10 +7,15 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/astro05/AgentBell/internal/applog"
 	"github.com/astro05/AgentBell/internal/cli"
 )
 
@@ -24,6 +29,198 @@ func testEnv(s *streams, stdin string) cli.Env {
 		Stderr: &s.stderr,
 		Getenv: func(string) string { return "" },
 	}
+}
+
+// withState gives env a state folder under dir on every OS, and returns the log file's path.
+func withState(env cli.Env, dir string) (cli.Env, string) {
+	env.Getenv = func(name string) string {
+		if name == "XDG_STATE_HOME" || name == "LOCALAPPDATA" {
+			return dir
+		}
+		return ""
+	}
+	return env, filepath.Join(dir, "agentbell", "agentbell.log")
+}
+
+// logLines reads the log's records, without their time; nil when there is no log.
+func logLines(t *testing.T, path string) []string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	for i, line := range lines {
+		_, lines[i], _ = strings.Cut(line, " ")
+	}
+	return lines
+}
+
+func TestSilentCommands(t *testing.T) {
+	t.Run("SPEC-001-AC-07 a Silent command exits 0 with no output, and its failure is logged", func(t *testing.T) {
+		const usage = "Usage: agentbell quiet-fails\n"
+		commands := []cli.Command{
+			{Name: "quiet-fails", Usage: usage, Silent: true, Run: func(_ context.Context, env cli.Env, _ []string) error {
+				fmt.Fprintln(env.Stdout, "on stdout")
+				fmt.Fprintln(env.Stderr, "on stderr")
+				return &cli.Error{Code: "E_TEST_FAILED", Exit: 1, Message: "it failed"}
+			}},
+			{Name: "quiet-panics", Silent: true, Run: func(context.Context, cli.Env, []string) error {
+				panic("boom")
+			}},
+			// An internal command: the log names it without the "_" that marks it.
+			{Name: "_inner", Silent: true, Hidden: true, Run: func(context.Context, cli.Env, []string) error {
+				return &cli.Error{Code: "E_TEST_FAILED", Exit: 1, Message: "it failed"}
+			}},
+		}
+		for _, tc := range []struct {
+			args   []string
+			want   string // the record, up to its duration
+			stdout string
+		}{
+			{[]string{"quiet-fails"}, "level=error cmd=quiet-fails agent= event= outcome=error code=E_TEST_FAILED duration_ms=", ""},
+			{[]string{"_inner"}, "level=error cmd=inner agent= event= outcome=error code=E_TEST_FAILED duration_ms=", ""},
+			{[]string{"quiet-fails", "--bogus"}, "level=warn cmd=quiet-fails agent= event= outcome=error code=E_USAGE duration_ms=", ""},
+			// The one thing a Silent command prints: its usage, for the person who asks for it.
+			{[]string{"quiet-fails", "--help"}, "", usage},
+			{[]string{"quiet-fails", "-h"}, "", usage},
+			{[]string{"_inner", "--help"}, "", ""}, // an internal command has none
+		} {
+			var s streams
+			env, log := withState(testEnv(&s, ""), t.TempDir())
+			if got := cli.Run(context.Background(), commands, tc.args, env); got != 0 {
+				t.Errorf("%v: exit %d; want 0", tc.args, got)
+			}
+			if s.stdout.String() != tc.stdout || s.stderr.Len() != 0 {
+				t.Errorf("%v: stdout %q, stderr %q; want stdout %q and no stderr", tc.args, s.stdout.String(), s.stderr.String(), tc.stdout)
+			}
+			lines := logLines(t, log)
+			switch {
+			case tc.want == "" && len(lines) != 0:
+				t.Errorf("%v: the log has %q; want no record", tc.args, lines)
+			case tc.want != "" && (len(lines) != 1 || !strings.HasPrefix(lines[0], tc.want)):
+				t.Errorf("%v: the log has %q; want one record starting %q", tc.args, lines, tc.want)
+			}
+		}
+
+		var s streams
+		env, log := withState(testEnv(&s, ""), t.TempDir())
+		if got := cli.Run(context.Background(), commands, []string{"quiet-panics"}, env); got != 0 {
+			t.Errorf("quiet-panics: exit %d; want 0", got)
+		}
+		if s.stdout.Len() != 0 || s.stderr.Len() != 0 {
+			t.Errorf("quiet-panics: stdout %q, stderr %q; want both empty", s.stdout.String(), s.stderr.String())
+		}
+		lines := logLines(t, log)
+		if len(lines) != 1 || !strings.HasPrefix(lines[0], `level=error cmd=quiet-panics agent= event= outcome="panic: boom`) || !strings.Contains(lines[0], " code=E_INTERNAL duration_ms=") {
+			t.Errorf("quiet-panics: the log has %q; want one record with the panic and code E_INTERNAL", lines)
+		}
+	})
+}
+
+func TestInternalErrors(t *testing.T) {
+	t.Run("SPEC-001-AC-08 a panic shows one line and leaves its stack trace in the log", func(t *testing.T) {
+		commands := []cli.Command{
+			{Name: "panics", Run: func(context.Context, cli.Env, []string) error {
+				panic("boom " + strings.Repeat("x", 6000))
+			}},
+			{Name: "untyped", Run: func(context.Context, cli.Env, []string) error {
+				return errors.New("open /secret/thing: access denied") // a programming mistake (Q3)
+			}},
+		}
+
+		var s streams
+		env, log := withState(testEnv(&s, ""), t.TempDir())
+		got := cli.Run(context.Background(), commands, []string{"panics"}, env)
+		wantErr := "agentbell: internal error; details in " + log + " (E_INTERNAL)\n"
+		if got != 1 || s.stderr.String() != wantErr || s.stdout.Len() != 0 {
+			t.Errorf("panics: exit %d, stdout %q, stderr %q; want exit 1, no stdout and stderr %q", got, s.stdout.String(), s.stderr.String(), wantErr)
+		}
+		lines := logLines(t, log)
+		if len(lines) != 1 {
+			t.Fatalf("panics: the log has %d records; want 1", len(lines))
+		}
+		outcome, rest, _ := strings.Cut(strings.TrimPrefix(lines[0], "level=error cmd=panics agent= event= outcome="), ` code=`)
+		if !strings.HasPrefix(outcome, `"panic: boom xxx`) || !strings.HasPrefix(rest, "E_INTERNAL duration_ms=") {
+			t.Errorf("panics: the record is %.120q…; want level error, the panic as outcome, code E_INTERNAL", lines[0])
+		}
+		// The value is cut to 4 KiB (far more than the 200 bytes of other values).
+		if text, err := strconv.Unquote(outcome); err != nil || len(text) != 4096 {
+			t.Errorf("panics: the outcome holds %d bytes (unquote error: %v); want the first 4096 of the panic and its stack trace", len(text), err)
+		}
+
+		// With a short panic value, the stack trace follows it.
+		short := []cli.Command{{Name: "panics", Run: func(context.Context, cli.Env, []string) error { panic("boom") }}}
+		s = streams{}
+		env, log = withState(testEnv(&s, ""), t.TempDir())
+		cli.Run(context.Background(), short, []string{"panics"}, env)
+		if lines := logLines(t, log); len(lines) != 1 || !strings.Contains(lines[0], "goroutine ") || !strings.Contains(lines[0], "run_test.go") {
+			t.Errorf("a short panic: the log has %q; want the stack trace, naming this test file", lines)
+		}
+		if strings.Contains(s.stderr.String(), "goroutine") {
+			t.Errorf("a short panic: the stack trace reached the screen: %q", s.stderr.String())
+		}
+
+		// An untyped error is shown the same way; its text goes to the log only.
+		s = streams{}
+		env, log = withState(testEnv(&s, ""), t.TempDir())
+		got = cli.Run(context.Background(), commands, []string{"untyped"}, env)
+		wantErr = "agentbell: internal error; details in " + log + " (E_INTERNAL)\n"
+		if got != 1 || s.stderr.String() != wantErr {
+			t.Errorf("untyped: exit %d, stderr %q; want exit 1 and %q", got, s.stderr.String(), wantErr)
+		}
+		want := `level=error cmd=untyped agent= event= outcome="open /secret/thing: access denied" code=E_INTERNAL duration_ms=`
+		if lines := logLines(t, log); len(lines) != 1 || !strings.HasPrefix(lines[0], want) {
+			t.Errorf("untyped: the log has %q; want one record starting %q", lines, want)
+		}
+
+		// Without a log that can be written, the line doesn't point to one (EC-13).
+		s = streams{}
+		env, log = withState(testEnv(&s, ""), t.TempDir())
+		if err := os.MkdirAll(log, 0o700); err != nil { // a folder has the log file's name
+			t.Fatal(err)
+		}
+		got = cli.Run(context.Background(), commands, []string{"panics"}, env)
+		if wantErr = "agentbell: internal error (E_INTERNAL)\n"; got != 1 || s.stderr.String() != wantErr {
+			t.Errorf("panics, no log: exit %d, stderr %q; want exit 1 and %q", got, s.stderr.String(), wantErr)
+		}
+	})
+}
+
+func TestVerbose(t *testing.T) {
+	t.Run("SPEC-001-AC-30 --verbose also shows log records on stderr, except for a Silent command", func(t *testing.T) {
+		logs := func(_ context.Context, env cli.Env, _ []string) error {
+			env.Log.Write(applog.Record{Cmd: "logs", Outcome: "did-it"})
+			return nil
+		}
+		commands := []cli.Command{{Name: "logs", Run: logs}, {Name: "quiet-logs", Silent: true, Run: logs}}
+
+		for _, tc := range []struct {
+			args []string
+			echo bool
+		}{
+			{[]string{"logs", "--verbose"}, true},
+			{[]string{"logs"}, false},
+			{[]string{"quiet-logs", "--verbose"}, false},
+		} {
+			var s streams
+			env, log := withState(testEnv(&s, ""), t.TempDir())
+			if got := cli.Run(context.Background(), commands, tc.args, env); got != 0 {
+				t.Errorf("%v: exit %d; want 0", tc.args, got)
+			}
+			file, err := os.ReadFile(log)
+			if err != nil || !strings.HasSuffix(string(file), " level=info cmd=logs agent= event= outcome=did-it code= duration_ms=0\n") || strings.Count(string(file), "\n") != 1 {
+				t.Errorf("%v: the log holds %q (read error: %v); want the one record", tc.args, file, err)
+			}
+			want := ""
+			if tc.echo {
+				want = string(file) // the same line, in the same form
+			}
+			if s.stderr.String() != want || s.stdout.Len() != 0 {
+				t.Errorf("%v: stdout %q, stderr %q; want no stdout and stderr %q", tc.args, s.stdout.String(), s.stderr.String(), want)
+			}
+		}
+	})
 }
 
 func TestConfirmWithoutTerminal(t *testing.T) {

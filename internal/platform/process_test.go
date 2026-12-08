@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 const (
 	helperVar = "AGENTBELL_TEST_HELPER"
 	beatsVar  = "AGENTBELL_TEST_BEATS" // the folder a helper writes its heartbeat file into
+	fileVar   = "AGENTBELL_TEST_FILE"  // the file the "detached" helper writes
 )
 
 func TestMain(m *testing.M) {
@@ -39,6 +41,13 @@ func TestMain(m *testing.M) {
 		beatForever("grandchild")
 	case "exit-3":
 		os.Exit(3)
+	case "detach-parent": // starts the "detached" helper, says how long that took, and exits at once
+		started := time.Now()
+		err := platform.StartDetached([]string{os.Args[0]}, append(os.Environ(), helperVar+"=detached"))
+		fmt.Println(time.Since(started).Milliseconds(), err)
+	case "detached": // outlives its parent: writes its file after 1 s
+		time.Sleep(time.Second)
+		_ = os.WriteFile(os.Getenv(fileVar), []byte("written"), 0o644)
 	}
 }
 
@@ -119,6 +128,62 @@ func TestRunBounded(t *testing.T) {
 		code, err := platform.RunBounded(t.Context(), argv, platform.RunOptions{Env: environ})
 		if code != 3 || err != nil {
 			t.Errorf("a program that exits 3: got exit code %d, error %v; want 3 and no error", code, err)
+		}
+	})
+}
+
+func TestStartDetached(t *testing.T) {
+	t.Run("SPEC-001-AC-35 StartDetached starts a process that outlives its parent and holds none of its streams", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "written")
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		parent := exec.CommandContext(ctx, os.Args[0])
+		parent.Env = append(os.Environ(), helperVar+"=detach-parent", fileVar+"="+file)
+		stdout, err := parent.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		started := time.Now()
+		if err := parent.Start(); err != nil {
+			t.Fatal(err)
+		}
+		// The pipe ends when every process holding its other end is gone: the parent, and the
+		// detached process if it inherited the parent's stdout.
+		report, err := io.ReadAll(stdout)
+		ended := time.Since(started)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := parent.Wait(); err != nil {
+			t.Fatalf("the parent process failed: %v", err)
+		}
+		_, statErr := os.Stat(file)
+
+		if ended > time.Second {
+			t.Errorf("the parent's stdout stayed open for %v; want it closed within 1 s, so the detached process doesn't hold it", ended)
+		}
+		var ms int64
+		var result string
+		if _, err := fmt.Sscan(string(report), &ms, &result); err != nil || result != "<nil>" || ms > 100 {
+			t.Errorf("the parent reported %q; want StartDetached back within 100 ms with no error", report)
+		}
+		if statErr == nil {
+			t.Error("the detached process's file existed when the parent's stdout closed; want it written afterwards")
+		}
+		for range 250 { // at most 5 s
+			if _, err := os.Stat(file); err == nil {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Error("the detached process never wrote its file: it did not outlive its parent")
+	})
+
+	t.Run("SPEC-001-AC-35 a program that can't be started is E_PROCESS_START", func(t *testing.T) {
+		var coded *platform.Error
+		err := platform.StartDetached([]string{filepath.Join(t.TempDir(), "no-such-program")}, nil)
+		if !errors.As(err, &coded) || coded.Code != "E_PROCESS_START" {
+			t.Errorf("got %v; want an error with E_PROCESS_START", err)
 		}
 	})
 }

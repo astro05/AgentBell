@@ -12,7 +12,11 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"runtime/debug"
+	"strings"
+	"time"
 
+	"github.com/astro05/AgentBell/internal/applog"
 	"github.com/astro05/AgentBell/internal/platform"
 )
 
@@ -22,6 +26,8 @@ type Command struct {
 	Summary string                 // one line for the command list
 	Usage   string                 // full help text (usage line, flags, examples)
 	Flags   func(fs *flag.FlagSet) // registers the command's own flags
+	Silent  bool                   // never writes to stdout or stderr; always exits 0 (INV-01)
+	Hidden  bool                   // not listed in help (internal commands)
 	Run     func(ctx context.Context, env Env, args []string) error
 }
 
@@ -30,8 +36,11 @@ type Env struct {
 	Stdin          io.Reader
 	Stdout, Stderr io.Writer
 	Terminal       platform.TerminalMode // filled by Run
+	Verbose        bool                  // --verbose; filled by Run
 	Dirs           platform.Dirs         // filled by Run, from Getenv
+	Log            *applog.Logger        // filled by Run
 	Getenv         func(string) string
+	Now            func() time.Time // nil: time.Now
 	Build          BuildInfo
 
 	interrupted <-chan struct{} // closed on Ctrl+C; set by Run, so Confirm stops waiting
@@ -65,8 +74,13 @@ const (
 
 // Run parses args, runs the command they name and returns the process exit code.
 func Run(ctx context.Context, commands []Command, args []string, env Env) int {
+	if env.Now == nil {
+		env.Now = time.Now
+	}
+	started := env.Now()
 	env.Terminal = detectTerminal(env)
 	env.Dirs = platform.ResolveDirs(runtime.GOOS, env.Getenv, homeDir(env.Getenv))
+	env.Log = applog.Open(env.Dirs.State)
 	env.interrupted = ctx.Done()
 	env.commands = append(append([]Command{}, commands...), helpCommand(), versionCommand())
 	if len(args) == 0 {
@@ -85,25 +99,78 @@ func Run(ctx context.Context, commands []Command, args []string, env Env) int {
 	if !ok {
 		return report(env.Stderr, unknownCommand(name), "")
 	}
+	help := env.Stdout // where --help prints the command's usage
+	if cmd.Silent {
+		// INV-01: whatever happens below, nothing reaches the streams and the exit code is 0.
+		// The one exception is the usage, for the person who asks for it: no Hook sends --help.
+		env.Stdout, env.Stderr = io.Discard, io.Discard
+		run(ctx, cmd, rest, env, started, help)
+		return 0
+	}
+	return run(ctx, cmd, rest, env, started, help)
+}
+
+// run parses cmd's flags, runs it, and logs and reports its failure, if any. Asked for --help, it
+// prints cmd's usage to help instead.
+func run(ctx context.Context, cmd Command, args []string, env Env, started time.Time, help io.Writer) int {
 	fs := flag.NewFlagSet(cmd.Name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	fs.BoolVar(&env.Verbose, "verbose", false, "") // a global flag: every command takes it
 	if cmd.Flags != nil {
 		cmd.Flags(fs)
 	}
-	if err := fs.Parse(rest); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			_, _ = io.WriteString(env.Stdout, cmd.Usage)
-			return 0
-		}
-		return report(env.Stderr, UsageError(err.Error()), cmd.Name)
+	err := fs.Parse(args)
+	if env.Verbose {
+		env.Log.EchoTo(env.Stderr) // for a Silent command, that is nowhere
 	}
-	if err := cmd.Run(ctx, env, fs.Args()); err != nil {
-		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
-			return exitInterrupted // Ctrl+C: the user knows; nothing to print
-		}
-		return report(env.Stderr, err, cmd.Name)
+	switch {
+	case errors.Is(err, flag.ErrHelp):
+		_, _ = io.WriteString(help, cmd.Usage)
+		return 0
+	case err != nil:
+		err = UsageError(err.Error())
+	default:
+		err = call(ctx, cmd, env, fs.Args())
 	}
-	return 0
+	if err == nil {
+		return 0
+	}
+	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+		return exitInterrupted // Ctrl+C: the user knows; nothing to print or log
+	}
+	shown, record := failure(err, env.Log)
+	record.Cmd = strings.TrimPrefix(cmd.Name, "_") // an internal command, by its plain name
+	record.DurationMs = env.Now().Sub(started).Milliseconds()
+	env.Log.Write(record)
+	return report(env.Stderr, shown, cmd.Name)
+}
+
+// call runs cmd; a panic comes back as an error instead of ending the process.
+func call(ctx context.Context, cmd Command, env Env, args []string) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("panic: %v\n%s", v, debug.Stack()) // the value and the stack trace
+		}
+	}()
+	return cmd.Run(ctx, env, args)
+}
+
+// failure turns a command's error into what the user sees and what the log gets (SPEC-001 §3.1
+// "Log record", Q6). The text of a panic or of an untyped error (a programming mistake, Q3) may
+// hold paths or secrets: it goes to the log only.
+func failure(err error, log *applog.Logger) (shown *Error, record applog.Record) {
+	if errors.As(err, &shown) {
+		record = applog.Record{Level: applog.Error, Outcome: "error", Code: shown.Code}
+		if shown.Code == codeUsage {
+			record.Level = applog.Warn
+		}
+		return shown, record
+	}
+	shown = &Error{Code: codeInternal, Exit: exitFailure, Message: "internal error"}
+	if log.Problem() == "" {
+		shown.Message += "; details in " + log.Path()
+	}
+	return shown, applog.Record{Level: applog.Error, Outcome: err.Error(), Code: codeInternal}
 }
 
 // detectTerminal tells whether a person can answer on env's streams; in-memory streams (tests,
@@ -156,13 +223,7 @@ func ExtraArgument(arg string) *Error {
 
 // report prints err as SPEC-001 §4.2 describes and returns its exit code. about is the command
 // the error concerns, named in the usage hint.
-func report(w io.Writer, err error, about string) int {
-	var e *Error
-	if !errors.As(err, &e) {
-		// A programming mistake (Q3). Its text may hold paths or secrets, so it is never shown:
-		// §4.2 sends it to the log, which this shell does not have yet (AC-08).
-		e = &Error{Code: codeInternal, Exit: exitFailure, Message: "internal error"}
-	}
+func report(w io.Writer, e *Error, about string) int {
 	fmt.Fprintf(w, "agentbell: %s (%s)\n", e.Message, e.Code)
 	switch {
 	case e.hint != "":

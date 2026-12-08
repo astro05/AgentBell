@@ -74,3 +74,21 @@ func RunBounded(ctx context.Context, argv []string, opts RunOptions) (exitCode i
 
 // killGrace is how long RunBounded waits for a killed tree to let go of its streams.
 const killGrace = 500 * time.Millisecond
+
+// StartDetached starts argv as a process that outlives the caller: in a session (Windows: a
+// process group) of its own, without a console window, and with none of the caller's streams.
+// It returns once the process has started. env nil means the caller's environment.
+func StartDetached(argv []string, env []string) error {
+	if len(argv) == 0 {
+		return &Error{Code: CodeProcessStart, Err: errors.New("no program given")}
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Env = env // stdin, stdout and stderr stay nil: the null device
+	cmd.SysProcAttr = detached()
+	if err := cmd.Start(); err != nil {
+		return &Error{Code: CodeProcessStart, Err: err}
+	}
+	// Nobody waits for it: it belongs to no one once the caller has exited.
+	_ = cmd.Process.Release()
+	return nil
+}

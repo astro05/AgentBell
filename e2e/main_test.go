@@ -26,17 +26,31 @@ const (
 // agentbell is the binary built once by TestMain, without injected build information.
 var agentbell string
 
+// prebuiltVar names a variable that holds the path of an agentbell binary to test instead of
+// building one: for a machine that can run the tests but has no Go toolchain (the test binary and
+// agentbell are then both cross-compiled elsewhere). Tests that need to build are skipped.
+const prebuiltVar = "AGENTBELL_E2E_BIN"
+
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "agentbell-e2e-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	agentbell, err = build(context.Background(), dir, "")
+	if agentbell = os.Getenv(prebuiltVar); agentbell == "" {
+		agentbell, err = build(context.Background(), dir, "")
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	// The first run of a new program can take hundreds of milliseconds while security software
+	// scans it. That is not AgentBell's time, so it is spent here and not in a timed test.
+	warm, cancel := context.WithTimeout(context.Background(), runTimeout)
+	first := exec.CommandContext(warm, agentbell, "version")
+	first.Env = isolatedEnv(dir) // like every run of a test: never the real user's folders
+	_ = first.Run()
+	cancel()
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)
