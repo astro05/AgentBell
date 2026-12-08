@@ -41,10 +41,13 @@ func TestMain(m *testing.M) {
 		beatForever("grandchild")
 	case "exit-3":
 		os.Exit(3)
-	case "detach-parent": // starts the "detached" helper, says how long that took, and exits at once
+	case "detach-parent": // starts the "detached" helper, says how long that took, and is done
 		started := time.Now()
 		err := platform.StartDetached([]string{os.Args[0]}, append(os.Environ(), helperVar+"=detached"))
 		fmt.Println(time.Since(started).Milliseconds(), err)
+		// Closed here, not left to the exit: a test binary built with -race sleeps for 1 s
+		// before it exits, and the test times how long this stream stays open.
+		_ = os.Stdout.Close()
 	case "detached": // outlives its parent: writes its file after 1 s
 		time.Sleep(time.Second)
 		_ = os.WriteFile(os.Getenv(fileVar), []byte("written"), 0o644)
@@ -147,8 +150,8 @@ func TestStartDetached(t *testing.T) {
 		if err := parent.Start(); err != nil {
 			t.Fatal(err)
 		}
-		// The pipe ends when every process holding its other end is gone: the parent, and the
-		// detached process if it inherited the parent's stdout.
+		// The pipe ends when no process holds its other end: the parent closes it once
+		// StartDetached is back, so only a detached process that inherited it can keep it open.
 		report, err := io.ReadAll(stdout)
 		ended := time.Since(started)
 		if err != nil {
