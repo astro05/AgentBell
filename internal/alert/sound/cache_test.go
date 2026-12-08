@@ -96,6 +96,17 @@ func TestCached(t *testing.T) {
 			t.Errorf("playing without a cache: got code %q, error %v; want E_SOUND_FAILED and the cause", got.Code, got.Err)
 		}
 
+		// No cache folder at all (SPEC-001 EC-21): the same error, and nothing lands in the
+		// current folder.
+		here := t.TempDir()
+		t.Chdir(here)
+		if _, err := sound.Cached(chime, ""); !errors.Is(err, sound.ErrCache) || !errors.As(err, &coded) || coded.Code != "E_SOUND_FAILED" {
+			t.Errorf("an unknown cache folder: got %v; want ErrCache with E_SOUND_FAILED", err)
+		}
+		if left, err := os.ReadDir(here); err != nil || len(left) != 0 {
+			t.Errorf("an unknown cache folder: %d entries were written to the current folder (read error: %v); want none", len(left), err)
+		}
+
 		// Two users at once both get the complete file.
 		shared := filepath.Join(t.TempDir(), "cache")
 		var wg sync.WaitGroup

@@ -80,6 +80,35 @@ func TestResolveDirs(t *testing.T) {
 				home: `C:\Users\me`,
 				want: platform.Dirs{ConfigFile: "/x/y.json", State: `C:\L\agentbell`, Cache: `C:\L\agentbell\cache`},
 			},
+			// No home folder (EC-21): a folder exists only if its own variable gives it.
+			{
+				name: "linux without a home folder",
+				goos: "linux",
+				want: platform.Dirs{},
+			},
+			{
+				name: "darwin without a home folder, with a cache variable",
+				goos: "darwin",
+				vars: map[string]string{"XDG_CACHE_HOME": "/x/cache", "XDG_STATE_HOME": "state"},
+				want: platform.Dirs{Cache: "/x/cache/agentbell"},
+			},
+			{
+				name: "linux without a home folder, with AGENTBELL_CONFIG",
+				goos: "linux",
+				vars: map[string]string{"AGENTBELL_CONFIG": "/x/y.json"},
+				want: platform.Dirs{ConfigFile: "/x/y.json"},
+			},
+			{
+				name: "windows without a home folder",
+				goos: "windows",
+				want: platform.Dirs{},
+			},
+			{
+				name: "windows without a home folder, with APPDATA",
+				goos: "windows",
+				vars: map[string]string{"APPDATA": `C:\R`},
+				want: platform.Dirs{ConfigFile: `C:\R\agentbell\config.json`},
+			},
 		} {
 			got := platform.ResolveDirs(c.goos, func(name string) string { return c.vars[name] }, c.home)
 

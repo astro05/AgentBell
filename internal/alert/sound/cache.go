@@ -20,11 +20,14 @@ var ErrCache = errors.New("the Sound couldn't be written to the cache folder")
 
 // Cached returns s with a Path a player can open. A built-in Sound is written, once, to
 // <cacheDir>/sounds/<name>-<first 12 hex digits of its SHA-256>.wav; a Sound that already has a
-// file is returned as it is. If the file can't be written, the error is an *Error with
-// CodeSoundFailed.
+// file is returned as it is. If the file can't be written, or cacheDir is "" (no cache folder),
+// the error is an *Error with CodeSoundFailed that wraps ErrCache.
 func Cached(s Sound, cacheDir string) (Sound, error) {
 	if s.Path != "" {
 		return s, nil
+	}
+	if cacheDir == "" { // no cache folder (SPEC-001 EC-21); "" must not turn into the current folder
+		return Sound{}, &Error{Code: CodeSoundFailed, Err: fmt.Errorf("%w: the cache folder is unknown", ErrCache)}
 	}
 	sum := sha256.Sum256(s.WAV)
 	dir := filepath.Join(cacheDir, "sounds")
