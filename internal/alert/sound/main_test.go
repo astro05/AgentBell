@@ -87,7 +87,10 @@ func fakePlayers(t *testing.T, behaviours string) (lookPath func(string) (string
 	}
 	for _, name := range []string{"pw-play", "paplay", "aplay"} {
 		if runtime.GOOS == "windows" {
-			name += ".exe"
+			// A copy, never a hard link: Windows (Server, as on CI) refuses to delete a link to a
+			// program that is running, here this test binary, and the temp folder can't be removed.
+			copyFile(t, self, filepath.Join(dir, name+".exe"))
+			continue
 		}
 		if err := os.Link(self, filepath.Join(dir, name)); err != nil {
 			copyFile(t, self, filepath.Join(dir, name)) // the temp folder is on another volume
