@@ -18,7 +18,6 @@ import (
 // The codes `test` reports (SPEC-Alert-001 §4.2), and its exit codes (§3.2).
 const (
 	codeTestFailed = "E_TEST_FAILED"
-	codeNoPlayer   = "E_NO_PLAYER" // the Sound is wanted and no player is usable
 
 	exitAllFailed  = 1
 	exitSomeFailed = 3

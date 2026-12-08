@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"os"
 	"regexp"
 	"runtime"
 	"strings"
@@ -42,20 +43,22 @@ func TestShortHelp(t *testing.T) {
 			t.Errorf("first line %q is not the usage line", first)
 		}
 		listed := listedCommands(r.stdout)
-		for _, name := range []string{"test", "help", "version"} {
+		for _, name := range []string{"notify", "test", "help", "version"} {
 			if listed[name] == "" {
 				t.Errorf("command %q is not listed with a summary", name)
 			}
 		}
-		if len(listed) != 3 {
-			t.Errorf("listed commands %v; want exactly test, help and version", listed)
+		// The internal command of the background alert process is Hidden.
+		if len(listed) != 4 || strings.Contains(r.stdout, "_alert") {
+			t.Errorf("listed commands %v, in %q; want exactly notify, test, help and version", listed, r.stdout)
 		}
 	})
 }
 
 func TestCommandHelp(t *testing.T) {
 	t.Run("SPEC-001-AC-02 help for one command, and for an unknown one", func(t *testing.T) {
-		for _, cmd := range []string{"version", "help"} {
+		// notify is among them: asking for its help is the one time a Silent command prints.
+		for _, cmd := range []string{"version", "help", "notify"} {
 			var first string
 			for _, args := range [][]string{{"help", cmd}, {cmd, "--help"}, {cmd, "-h"}} {
 				r := run(t, agentbell, args...)
@@ -73,9 +76,12 @@ func TestCommandHelp(t *testing.T) {
 			}
 		}
 
-		r := run(t, agentbell, "help", "nosuch")
-		if r.code != 2 || r.stdout != "" || !strings.Contains(r.stderr, "(E_USAGE)") || !strings.Contains(r.stderr, `"nosuch"`) {
-			t.Errorf("help nosuch: got exit %d, stdout %q, stderr %q; want exit 2 and an E_USAGE message naming \"nosuch\"", r.code, r.stdout, r.stderr)
+		// A Hidden command (the internal _alert) has no help: for the user it doesn't exist.
+		for _, name := range []string{"nosuch", "_alert"} {
+			r := run(t, agentbell, "help", name)
+			if r.code != 2 || r.stdout != "" || !strings.Contains(r.stderr, "(E_USAGE)") || !strings.Contains(r.stderr, `"`+name+`"`) {
+				t.Errorf("help %s: got exit %d, stdout %q, stderr %q; want exit 2 and an E_USAGE message naming it", name, r.code, r.stdout, r.stderr)
+			}
 		}
 
 		// An extra argument is a usage error too (SPEC-001 §4.2 E_USAGE), never silently ignored.
@@ -90,6 +96,9 @@ func TestCommandHelp(t *testing.T) {
 
 func TestVersion(t *testing.T) {
 	t.Run("SPEC-001-AC-04 version prints the build information injected at link time", func(t *testing.T) {
+		if os.Getenv(prebuiltVar) != "" {
+			t.Skip("needs the Go toolchain to build with -ldflags")
+		}
 		bin, err := build(t.Context(), t.TempDir(), "-X main.version=1.2.3 -X main.commit=abc1234 -X main.date=2026-12-08")
 		if err != nil {
 			t.Fatal(err)

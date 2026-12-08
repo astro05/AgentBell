@@ -1,0 +1,551 @@
+// SPDX-License-Identifier: MIT
+
+package e2e
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// hook runs agentbell the way an Agent runs a Hook, and times it from start to exit. With feed,
+// stdin is a pipe: feed writes to it, and unless feed closes it, it stays open until agentbell
+// has exited. Without feed, stdin is the null device.
+func hook(t *testing.T, s playerSetup, feed func(stdin io.WriteCloser), args ...string) (result, time.Duration) {
+	t.Helper()
+	return hookWith(t, s.environ, feed, func(ctx context.Context) *exec.Cmd {
+		return exec.CommandContext(ctx, agentbell, args...)
+	})
+}
+
+// hookWith is hook for a process the caller builds, e.g. a shell that runs agentbell.
+func hookWith(t *testing.T, environ []string, feed func(stdin io.WriteCloser), build func(context.Context) *exec.Cmd) (result, time.Duration) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), runTimeout)
+	defer cancel()
+	cmd := build(ctx)
+	args := cmd.Args[1:]
+	cmd.Env = environ
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	var stdin io.WriteCloser
+	if feed != nil {
+		var err error
+		if stdin, err = cmd.StdinPipe(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	started := time.Now()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if feed != nil {
+		go feed(stdin)
+	}
+	err := cmd.Wait()
+	took := time.Since(started)
+	if stdin != nil {
+		_ = stdin.Close()
+	}
+	code := 0
+	if err != nil {
+		var exit *exec.ExitError
+		if ctx.Err() != nil || !errors.As(err, &exit) {
+			t.Fatalf("agentbell %s: %v", strings.Join(args, " "), errors.Join(err, ctx.Err()))
+		}
+		code = exit.ExitCode()
+	}
+	return result{stdout.String(), stderr.String(), code}, took
+}
+
+// silent reports a hook run that an Agent would notice: INV-01.
+func (r result) silent(t *testing.T, what string) {
+	t.Helper()
+	if r.code != 0 || r.stdout != "" || r.stderr != "" {
+		t.Errorf("%s: exit %d, stdout %q, stderr %q; want exit 0 and no output", what, r.code, r.stdout, r.stderr)
+	}
+}
+
+// logFile is where AgentBell keeps its log for the home folder of isolatedEnv.
+func logFile(home string) string {
+	if runtime.GOOS == "windows" {
+		return filepath.Join(home, "AppData", "Local", "agentbell", "agentbell.log")
+	}
+	return filepath.Join(home, ".local", "state", "agentbell", "agentbell.log")
+}
+
+// records reads the log's records of one command, without their time and duration.
+func records(home, cmd string) []string {
+	b, err := os.ReadFile(logFile(home))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, line := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
+		_, record, _ := strings.Cut(line, " ") // without the time
+		record, _, _ = strings.Cut(record, " duration_ms=")
+		if strings.Contains(record, " cmd="+cmd+" ") {
+			out = append(out, record)
+		}
+	}
+	return out
+}
+
+// backgroundAlerts waits until the background alert processes of n Alerts have finished and
+// logged, and returns their records. A test also waits for them so that nothing is still writing
+// into its temporary home folder when the test ends.
+func backgroundAlerts(t *testing.T, home string, n int) []string {
+	t.Helper()
+	var got []string
+	for range 500 { // at most 10 s
+		if got = records(home, "alert"); len(got) >= n {
+			return got
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("the log has %d records of background alerts (%q); want %d", len(got), got, n)
+	return nil
+}
+
+// played is the outcome of a background alert that played its Sound on this machine. A Windows
+// machine without an audio device (GitHub's runner) beeps instead (A3).
+func played(s playerSetup, agent, event string) []string {
+	ok := "level=info cmd=alert agent=" + agent + " event=" + event + " outcome=sound-played:" + s.player + " code="
+	if runtime.GOOS != "windows" {
+		return []string{ok}
+	}
+	return []string{ok, "level=error cmd=alert agent=" + agent + " event=" + event + " outcome=sound-beep code=E_SOUND_FAILED"}
+}
+
+func TestNotifyStdin(t *testing.T) {
+	t.Run("SPEC-Alert-001-AC-03 a stdin that never ends doesn't hold notify", func(t *testing.T) {
+		for name, feed := range map[string]func(io.WriteCloser){
+			"a pipe held open":         func(io.WriteCloser) {},
+			"half a document, stalled": func(stdin io.WriteCloser) { _, _ = io.WriteString(stdin, `{"session_id":`) },
+		} {
+			s := withPlayers(t, "pw-play", "afplay")
+
+			r, took := hook(t, s, feed, "notify", "--agent", "x", "--event", "waiting")
+
+			r.silent(t, name)
+			if took > 500*time.Millisecond {
+				t.Errorf("%s: notify took %v; want at most 500 ms", name, took)
+			}
+			want := []string{"level=warn cmd=notify agent=x event=waiting outcome=handed-off code=E_PAYLOAD_LIMIT"}
+			if got := records(s.home, "notify"); !slices.Equal(got, want) {
+				t.Errorf("%s: the log has %q; want %q", name, got, want)
+			}
+			if got := backgroundAlerts(t, s.home, 1); len(got) != 1 || !slices.Contains(played(s, "x", "waiting"), got[0]) {
+				t.Errorf("%s: the background alert logged %q; want one of %q", name, got, played(s, "x", "waiting"))
+			}
+		}
+	})
+
+	t.Run("SPEC-Alert-001-AC-04 a payload over 1 MiB is ignored", func(t *testing.T) {
+		s := withPlayers(t, "pw-play", "afplay")
+		flood := func(stdin io.WriteCloser) {
+			_, _ = stdin.Write(append([]byte(`{"big":"`), bytes.Repeat([]byte("x"), 2<<20)...)) // 2 MiB
+			_, _ = io.WriteString(stdin, `"}`)
+			_ = stdin.Close()
+		}
+
+		r, took := hook(t, s, flood, "notify", "--event", "done")
+
+		r.silent(t, "2 MiB on stdin")
+		if took > 500*time.Millisecond {
+			t.Errorf("notify took %v; want at most 500 ms", took)
+		}
+		want := []string{"level=warn cmd=notify agent= event=done outcome=handed-off code=E_PAYLOAD_LIMIT"}
+		if got := records(s.home, "notify"); !slices.Equal(got, want) {
+			t.Errorf("the log has %q; want %q", got, want)
+		}
+		backgroundAlerts(t, s.home, 1)
+	})
+}
+
+func TestNotifyByHand(t *testing.T) {
+	// The Desktop notification of this AC comes with T-05.
+	t.Run("SPEC-Alert-001-AC-05 notify typed by hand gives a done Alert for no Agent", func(t *testing.T) {
+		s := withPlayers(t, "pw-play", "afplay")
+
+		r, _ := hook(t, s, nil, "notify") // stdin: the null device
+
+		r.silent(t, "notify")
+		if got, want := records(s.home, "notify"), []string{"level=info cmd=notify agent= event=done outcome=handed-off code="}; !slices.Equal(got, want) {
+			t.Errorf("the log has %q; want %q", got, want)
+		}
+		if got := backgroundAlerts(t, s.home, 1); len(got) != 1 || !slices.Contains(played(s, "", "done"), got[0]) {
+			t.Errorf("the background alert logged %q; want one of %q", got, played(s, "", "done"))
+		}
+	})
+}
+
+func TestNotifyIsSilent(t *testing.T) {
+	// The broken config.json of this AC comes with the configuration (T-04).
+	t.Run("SPEC-Alert-001-AC-01 notify exits 0 and prints nothing, whatever it is given", func(t *testing.T) {
+		send := func(text string) func(io.WriteCloser) {
+			return func(stdin io.WriteCloser) {
+				_, _ = io.WriteString(stdin, text)
+				_ = stdin.Close()
+			}
+		}
+		// One record per call: an input that was ignored shows as its code on the Alert's record.
+		handedOff := func(agent string, code string) []string {
+			level := "info"
+			if code != "" {
+				level = "warn"
+			}
+			return []string{"level=" + level + " cmd=notify agent=" + agent + " event=done outcome=handed-off code=" + code}
+		}
+		for _, tc := range []struct {
+			name  string
+			args  []string
+			stdin func(io.WriteCloser)
+			log   []string
+		}{
+			{"no arguments", []string{"notify"}, nil, handedOff("", "")},
+			{"a valid payload", []string{"notify", "--agent", "claude-code", "--event", "done"}, send(`{"hook_event_name":"Stop"}`), handedOff("claude-code", "")},
+			{"--event finish", []string{"notify", "--event", "finish"}, nil, handedOff("", "E_NOTIFY_INPUT")},
+			{"--verbose", []string{"notify", "--verbose"}, nil, handedOff("", "")},
+			{"invalid JSON on stdin", []string{"notify"}, send("this is not JSON"), handedOff("", "E_NOTIFY_INPUT")},
+			// An unknown flag: logged, and no Alert (D11).
+			{"--bogus", []string{"notify", "--bogus"}, nil, []string{"level=warn cmd=notify agent= event= outcome=error code=E_USAGE"}},
+		} {
+			s := withPlayers(t, "pw-play", "afplay")
+
+			r, _ := hook(t, s, tc.stdin, tc.args...)
+
+			r.silent(t, tc.name)
+			if got := records(s.home, "notify"); !slices.Equal(got, tc.log) {
+				t.Errorf("%s: the log has %q; want %q", tc.name, got, tc.log)
+			}
+			if tc.name == "--bogus" {
+				time.Sleep(300 * time.Millisecond) // long enough for a background alert to show up
+				if got := records(s.home, "alert"); len(got) != 0 || len(s.played(t)) != 0 {
+					t.Errorf("--bogus: an Alert was given (log %q, players %q); want none", got, s.played(t))
+				}
+				continue
+			}
+			backgroundAlerts(t, s.home, 1)
+		}
+
+		// A state folder that can't be written: a file is in its place. No log, and still silent.
+		s := withPlayers(t, "pw-play", "afplay")
+		state := filepath.Dir(logFile(s.home))
+		if err := os.MkdirAll(filepath.Dir(state), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(state, []byte("in the way"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		r, _ := hook(t, s, nil, "notify", "--agent", "claude-code")
+		r.silent(t, "a state folder that can't be written")
+		if runtime.GOOS != "windows" { // the Alert still happens; only a fake player can show it
+			for range 250 {
+				if len(s.played(t)) == 1 {
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if got := s.played(t); len(got) != 1 {
+				t.Errorf("a state folder that can't be written: the players ran as %q; want the Sound played once", got)
+			}
+		} else {
+			time.Sleep(2 * time.Second) // let the real Sound end before the next test
+		}
+	})
+}
+
+func TestNotifyReturnsAtOnce(t *testing.T) {
+	// The hanging notifier of this AC comes with T-05.
+	t.Run("SPEC-Alert-001-AC-02 notify exits within 300 ms while the player hangs", func(t *testing.T) {
+		s := withPlayers(t, "pw-play", "afplay")
+		beats := t.TempDir()
+		s.environ = with(s.environ, map[string]string{"FAKE_PLAYER_HANGS": beats}) // Linux and macOS
+
+		const runs = 10
+		var took []time.Duration
+		for range runs {
+			r, d := hook(t, s, func(stdin io.WriteCloser) {
+				_, _ = io.WriteString(stdin, `{"hook_event_name":"Stop"}`)
+				_ = stdin.Close()
+			}, "notify", "--agent", "claude-code")
+			r.silent(t, "notify")
+			took = append(took, d)
+			if d > 300*time.Millisecond {
+				t.Errorf("notify took %v; want at most 300 ms", d)
+			}
+			// The player belongs to the background: notify is gone, and the player is at work.
+			if runtime.GOOS != "windows" && len(took) == 1 {
+				if player, child := alive(beats, 2*time.Second); !player || !child {
+					t.Errorf("after notify exited, the hanging player runs: %v, its child: %v; want both", player, child)
+				}
+			}
+		}
+		slices.Sort(took)
+		t.Logf("notify, closed stdin, %d runs: median %v, slowest %v", runs, (took[runs/2-1]+took[runs/2])/2, took[runs-1])
+
+		if got := records(s.home, "notify"); len(got) != runs {
+			t.Errorf("the log has %d notify records; want %d", len(got), runs)
+		}
+		// Every background alert ends: the hanging players are killed at their cap.
+		for _, record := range backgroundAlerts(t, s.home, runs) {
+			hung := "level=error cmd=alert agent=claude-code event=done outcome=sound-failed code=E_DEADLINE"
+			if runtime.GOOS == "windows" && !slices.Contains(played(s, "claude-code", "done"), record) || runtime.GOOS != "windows" && record != hung {
+				t.Errorf("a background alert logged %q", record)
+			}
+		}
+	})
+}
+
+// alive watches the heartbeats of a hanging fake player and of its child for up to wait, and
+// reports which of them moved: a process that is running moves its counter every 20 ms.
+func alive(dir string, wait time.Duration) (player, child bool) {
+	var first [2]string
+	var moved [2]bool
+	for end := time.Now().Add(wait); time.Now().Before(end) && (!moved[0] || !moved[1]); time.Sleep(5 * time.Millisecond) {
+		for i, name := range []string{"player", "child"} {
+			b, _ := os.ReadFile(filepath.Join(dir, name))
+			switch beat := strings.TrimSpace(string(b)); {
+			case beat == "": // not written yet, or being rewritten
+			case first[i] == "":
+				first[i] = beat
+			case beat != first[i]:
+				moved[i] = true
+			}
+		}
+	}
+	return moved[0], moved[1]
+}
+
+func TestBackgroundAlertEnds(t *testing.T) {
+	// The hanging notifier and the 30 s Sound of this AC come with T-05 and T-04. On Windows the
+	// player is the OS's own; internal/alert/background_test.go covers _alert there.
+	const hung = "level=error cmd=alert agent=claude-code event=done outcome=sound-failed code=E_DEADLINE"
+	left := func(t *testing.T, beats string) {
+		t.Helper()
+		time.Sleep(500 * time.Millisecond)
+		if player, child := alive(beats, 300*time.Millisecond); player || child {
+			t.Errorf("500 ms after _alert exited, the player runs: %v, its child: %v; want neither", player, child)
+		}
+	}
+
+	t.Run("SPEC-Alert-001-AC-24 _alert ends in time and leaves no process behind", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("needs fake players: Linux and macOS")
+		}
+		s := withPlayers(t, "pw-play", "afplay")
+		beats := t.TempDir()
+		s.environ = with(s.environ, map[string]string{"FAKE_PLAYER_HANGS": beats})
+
+		r, took := hook(t, s, nil, "_alert", "--agent", "claude-code", "--event", "done")
+
+		r.silent(t, "_alert")
+		if took > 5500*time.Millisecond {
+			t.Errorf("_alert took %v; want at most 5.5 s", took)
+		}
+		left(t, beats)
+		if got := records(s.home, "alert"); !slices.Equal(got, []string{hung}) {
+			t.Errorf("the log has %q; want %q", got, hung)
+		}
+		if got := s.played(t); len(got) != 1 {
+			t.Errorf("the players ran as %q; want one run", got)
+		}
+	})
+
+	// INV-03 also holds when the OS ends _alert early (a logout, a shutdown).
+	t.Run("SPEC-Alert-001-AC-24 _alert that is told to end takes its player along", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("needs fake players and signals: Linux and macOS")
+		}
+		for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
+			s := withPlayers(t, "pw-play", "afplay")
+			beats := t.TempDir()
+			s.environ = with(s.environ, map[string]string{"FAKE_PLAYER_HANGS": beats})
+			ctx, cancel := context.WithTimeout(t.Context(), runTimeout)
+			t.Cleanup(cancel)
+			cmd := exec.CommandContext(ctx, agentbell, "_alert", "--agent", "claude-code", "--event", "done")
+			cmd.Env = s.environ
+			var output bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &output, &output
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			if player, child := alive(beats, 2*time.Second); !player || !child {
+				t.Errorf("%v: the hanging player runs: %v, its child: %v; want both before the signal", sig, player, child)
+			}
+
+			told := time.Now()
+			if err := cmd.Process.Signal(sig); err != nil {
+				t.Fatal(err)
+			}
+			err := cmd.Wait()
+			took := time.Since(told)
+
+			if err != nil || output.Len() != 0 || took > time.Second {
+				t.Errorf("%v: _alert ended with %v after %v, output %q; want exit 0 within 1 s and no output", sig, err, took, output.String())
+			}
+			left(t, beats)
+			if got := records(s.home, "alert"); !slices.Equal(got, []string{hung}) {
+				t.Errorf("%v: the log has %q; want %q", sig, got, hung)
+			}
+		}
+	})
+}
+
+func TestNotifyTerminalBell(t *testing.T) {
+	// "Notifications off" is the only state there is until T-05.
+	t.Run("SPEC-Alert-001-AC-25 with no usable player notify rings the terminal bell", func(t *testing.T) {
+		if runtime.GOOS != "linux" {
+			t.Skip("needs a pseudo-terminal made by the test: Linux")
+		}
+		for _, tc := range []struct {
+			name     string
+			terminal bool
+			shown    string // what the terminal receives
+			outcome  string
+		}{
+			{"inside a terminal", true, "\a", "bell"},
+			{"with no controlling terminal", false, "", "silent"},
+		} {
+			s := withPlayers(t) // none
+
+			r, shown := runInSession(t, s.environ, tc.terminal, "notify", "--agent", "claude-code")
+
+			r.silent(t, tc.name)
+			if string(shown) != tc.shown {
+				t.Errorf("%s: the terminal received %q; want %q", tc.name, shown, tc.shown)
+			}
+			want := []string{"level=error cmd=notify agent=claude-code event=done outcome=" + tc.outcome + " code=E_NO_PLAYER"}
+			if got := records(s.home, "notify"); !slices.Equal(got, want) {
+				t.Errorf("%s: the log has %q; want %q", tc.name, got, want)
+			}
+			time.Sleep(300 * time.Millisecond) // long enough for a background alert to show up
+			if got := records(s.home, "alert"); len(got) != 0 {
+				t.Errorf("%s: a background process ran (%q); want none", tc.name, got)
+			}
+		}
+	})
+}
+
+// The ways an Agent on Windows runs a Hook's command line (hookCommand).
+var hookShells = []string{"argv", "cmd /C", "PowerShell 5.1", "pwsh", "Git Bash"}
+
+func TestNotifyFromWindowsShells(t *testing.T) {
+	t.Run("SPEC-Alert-001-AC-40 the hook command runs from every Windows shell, in a folder with a space and an accent", func(t *testing.T) {
+		if runtime.GOOS != "windows" {
+			t.Skip("Windows shells")
+		}
+		home := filepath.Join(t.TempDir(), "José Núñez")
+		bin := filepath.Join(home, "bin", "agentbell.exe")
+		program, err := os.ReadFile(agentbell)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(bin, program, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		environ := isolatedEnv(home)
+
+		runs := 0
+		for _, shell := range hookShells {
+			if _, found := hookCommand(t.Context(), shell, bin, "notify", "--agent", "claude-code"); !found {
+				if os.Getenv("CI") != "" {
+					t.Errorf("%s is not on this machine; CI must have it", shell)
+				} else {
+					t.Logf("%s is not on this machine: not checked", shell)
+				}
+				continue
+			}
+			r, _ := hookWith(t, environ, func(stdin io.WriteCloser) {
+				_, _ = io.WriteString(stdin, `{"hook_event_name":"Stop"}`)
+				_ = stdin.Close()
+			}, func(ctx context.Context) *exec.Cmd {
+				cmd, _ := hookCommand(ctx, shell, bin, "notify", "--agent", "claude-code")
+				return cmd
+			})
+			runs++
+			r.silent(t, shell)
+			want := slices.Repeat([]string{"level=info cmd=notify agent=claude-code event=done outcome=handed-off code="}, runs)
+			if got := records(home, "notify"); !slices.Equal(got, want) {
+				t.Errorf("after %s: the log has %q; want %d handed-off records", shell, got, runs)
+			}
+		}
+		// The background alerts work from that folder too, and are over before it is removed.
+		for _, record := range backgroundAlerts(t, home, runs) {
+			if !slices.Contains(played(playerSetup{player: "PlaySound"}, "claude-code", "done"), record) {
+				t.Errorf("a background alert logged %q", record)
+			}
+		}
+	})
+}
+
+func TestNotifyKeepsThePayloadPrivate(t *testing.T) {
+	// The Message in the Desktop notification, the one place the marker may show, comes with the
+	// first Integration and T-05.
+	t.Run("SPEC-Alert-001-AC-41 nothing of the Agent's payload is kept on disk", func(t *testing.T) {
+		const marker = "SECRET-PAYLOAD-123"
+		const payload = `{"hook_event_name":"Notification","prompt":"` + marker + ` do it","transcript_path":"/home/u/` + marker + `.jsonl","cwd":"/work/` + marker + `","message":"` + marker + ` needs you"}`
+		s := withPlayers(t, "pw-play", "afplay")
+		send := func(text string) func(io.WriteCloser) {
+			return func(stdin io.WriteCloser) {
+				_, _ = io.WriteString(stdin, text)
+				_ = stdin.Close()
+			}
+		}
+
+		for name, run := range map[string]func() (result, time.Duration){
+			"on stdin": func() (result, time.Duration) {
+				return hook(t, s, send(payload), "notify", "--agent", "claude-code", "--event", "waiting")
+			},
+			"as the last argument": func() (result, time.Duration) {
+				return hook(t, s, nil, "notify", "--agent", "claude-code", "--event", "waiting", payload)
+			},
+			"cut off on stdin": func() (result, time.Duration) {
+				return hook(t, s, send(payload[:len(payload)-20]), "notify", "--agent", "claude-code", "--event", "waiting")
+			},
+			"as a stray argument": func() (result, time.Duration) { return hook(t, s, nil, "notify", "--agent", "claude-code", marker) },
+		} {
+			r, _ := run()
+			r.silent(t, name)
+		}
+		if got := records(s.home, "notify"); len(got) != 4 {
+			t.Errorf("the log has %d notify records (%q); want 4, one per call", len(got), got)
+		}
+		backgroundAlerts(t, s.home, 4)
+
+		// The home folder holds everything AgentBell writes: the log, the state and cache folders.
+		files := 0
+		err := filepath.WalkDir(s.home, func(path string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			files++
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if strings.Contains(path, marker) || bytes.Contains(b, []byte(marker)) {
+				t.Errorf("%s holds the payload's marker", path)
+			}
+			return nil
+		})
+		if err != nil || files == 0 {
+			t.Errorf("looked through %d files of %s (error: %v); want at least the log", files, s.home, err)
+		}
+	})
+}
