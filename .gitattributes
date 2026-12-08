@@ -1,0 +1,8 @@
+# LF everywhere, so gofmt and the tests see the same bytes on every OS.
+* text=auto eol=lf
+# Test fixtures keep their exact bytes (some test CRLF input).
+**/testdata/** -text
+
+*.wav binary
+*.png binary
+*.ico binary

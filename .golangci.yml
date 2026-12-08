@@ -1,0 +1,28 @@
+# golangci-lint v2 configuration (SPEC-001 D11). A development tool only; never shipped.
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - errorlint
+    - misspell
+    - nolintlint
+  settings:
+    errcheck:
+      # Writing to the user's stdout or stderr fails only when they closed it (`| head -1`);
+      # there is nothing useful to do then (SPEC-001 EC-17).
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+  exclusions:
+    rules:
+      # Tests may ignore closing the files, pipes and handles they opened themselves.
+      - path: _test\.go
+        linters:
+          - errcheck
+        text: "(Close|CloseHandle)` is not checked"
+
+formatters:
+  enable:
+    - gofmt

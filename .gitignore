@@ -1,0 +1,4 @@
+# Build output: local builds (bin/), CI's cross builds (out/), release snapshots (dist/).
+/bin/
+/out/
+/dist/
