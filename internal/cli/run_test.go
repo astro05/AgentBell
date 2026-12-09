@@ -17,6 +17,7 @@ import (
 
 	"github.com/astro05/AgentBell/internal/applog"
 	"github.com/astro05/AgentBell/internal/cli"
+	"github.com/astro05/AgentBell/internal/platform"
 )
 
 type streams struct{ stdout, stderr bytes.Buffer }
@@ -261,6 +262,14 @@ func TestConfirmWithoutTerminal(t *testing.T) {
 		if got := cli.Run(context.Background(), []cli.Command{apply()}, []string{"apply", "--yes"}, testEnv(&s, "")); got != 0 || !changed {
 			t.Errorf("with --yes: exit %d, changed %v; want exit 0 and the change made", got, changed)
 		}
+
+		// A terminal mode set by the caller is kept: a test stands in for a person who answers.
+		changed, s = false, streams{}
+		env := testEnv(&s, "y\n")
+		env.Terminal = platform.TerminalLine
+		if got := cli.Run(context.Background(), []cli.Command{apply()}, []string{"apply"}, env); got != 0 || !changed || s.stderr.String() != "Apply? [y/N] " {
+			t.Errorf("a person who answers y: exit %d, changed %v, stderr %q; want exit 0, the question and the change made", got, changed, s.stderr.String())
+		}
 	})
 }
 
@@ -326,6 +335,15 @@ func TestExitCodes(t *testing.T) {
 		}
 		if changed {
 			t.Error("interrupted: the command changed something")
+		}
+
+		// Cancelled by a key at a prompt (Esc, q, Ctrl+C read in raw mode): 130 too, and nothing
+		// printed or logged, as after the signal.
+		cancelled := []cli.Command{{Name: "cancelled", Run: func(context.Context, cli.Env, []string) error { return cli.ErrInterrupted }}}
+		s = streams{}
+		env, log := withState(testEnv(&s, ""), t.TempDir())
+		if got := cli.Run(context.Background(), cancelled, []string{"cancelled"}, env); got != 130 || s.stdout.Len()+s.stderr.Len() != 0 || logLines(t, log) != nil {
+			t.Errorf("cancelled at a prompt: exit %d, stdout %q, stderr %q, log %q; want 130 and nothing", got, s.stdout.String(), s.stderr.String(), logLines(t, log))
 		}
 	})
 }

@@ -4,12 +4,34 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/astro05/AgentBell/internal/platform"
 )
+
+// ErrInterrupted is what a command returns when the person cancels at a prompt by a key (Esc, q,
+// or Ctrl+C read as a key in raw mode): Run exits 130 and prints and logs nothing, as after the
+// signal (SPEC-Setup-001 EC-22).
+var ErrInterrupted = errors.New("interrupted")
+
+// Answerable reports whether a person is there to answer a prompt, key by key or line by line.
+func (e Env) Answerable() bool { return e.Terminal != platform.TerminalNone }
+
+// RawTerminal switches the terminal to key-by-key input for a picker drawn on Stderr, and
+// returns the width of Stderr and what puts the terminal back. It fails when there is no such
+// terminal: then a person can still answer line by line if Answerable says so.
+func (e Env) RawTerminal() (width int, restore func(), err error) {
+	in, okIn := e.Stdin.(*os.File)
+	out, okOut := e.Stderr.(*os.File)
+	if !okIn || !okOut || e.Terminal != platform.TerminalRaw {
+		return 0, nil, platform.ErrNotTerminal
+	}
+	return platform.RawTerminal(in, out)
+}
 
 // Confirm asks a yes/no question on Stderr and reads the answer from Stdin. When no person can
 // answer (TerminalNone) it asks nothing and returns an E_NEEDS_TERMINAL error naming flag, the

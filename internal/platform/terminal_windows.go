@@ -11,6 +11,20 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// enableEscapes lets out, a console, act on escape sequences (cursor movement, clearing a line),
+// which a console started the old way doesn't, and returns what puts its mode back.
+func enableEscapes(out *os.File) (undo func()) {
+	h := windows.Handle(out.Fd())
+	var mode uint32
+	if windows.GetConsoleMode(h, &mode) != nil || mode&windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING != 0 {
+		return func() {}
+	}
+	if windows.SetConsoleMode(h, mode|windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING) != nil {
+		return func() {}
+	}
+	return func() { _ = windows.SetConsoleMode(h, mode) }
+}
+
 // isMSYSPty reports whether f is one of the named pipes MSYS2 and Cygwin terminals (mintty, as in
 // Git Bash) use in place of a console, such as \msys-1888ae32e00d56aa-pty0-from-master.
 func isMSYSPty(f *os.File) bool {

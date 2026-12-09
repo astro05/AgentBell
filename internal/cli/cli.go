@@ -38,7 +38,7 @@ type Command struct {
 type Env struct {
 	Stdin          io.Reader
 	Stdout, Stderr io.Writer
-	Terminal       platform.TerminalMode // filled by Run
+	Terminal       platform.TerminalMode // filled by Run, unless set (tests stand in for a person)
 	Verbose        bool                  // --verbose; filled by Run
 	Config         config.Config         // the effective settings; filled by Run
 	ConfigProblems []config.Problem      // what Run found wrong with the config file
@@ -83,7 +83,9 @@ func Run(ctx context.Context, commands []Command, args []string, env Env) int {
 		env.Now = time.Now
 	}
 	started := env.Now()
-	env.Terminal = detectTerminal(env)
+	if env.Terminal == platform.TerminalNone {
+		env.Terminal = detectTerminal(env)
+	}
 	env.Dirs = platform.ResolveDirs(runtime.GOOS, env.Getenv, homeDir(env.Getenv))
 	env.Config, env.ConfigProblems = config.Load(env.Dirs.ConfigFile)
 	env.Log = applog.Open(env.Dirs.State)
@@ -149,7 +151,7 @@ func run(ctx context.Context, cmd Command, args []string, env Env, started time.
 	if err == nil {
 		return 0
 	}
-	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+	if errors.Is(err, ErrInterrupted) || (ctx.Err() != nil && errors.Is(err, context.Canceled)) {
 		return exitInterrupted // Ctrl+C: the user knows; nothing to print or log
 	}
 	shown, record := failure(err, env.Log)
