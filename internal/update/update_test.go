@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -45,27 +46,34 @@ func TestChecksum(t *testing.T) {
 
 func TestVerify(t *testing.T) {
 	t.Run("SPEC-Distribution-001-AC-31 a new binary that reports another version, fails or hangs is not put in place", func(t *testing.T) {
-		// The cases that answer at once take as long as everything before the wait (the download,
-		// the checksum, unpacking a test binary), which is slow on some runners; the hang takes that
-		// plus the 5 s wait.
-		var answered time.Duration
+		// Everything before the wait (building the release, the download, the checksum, unpacking
+		// a test binary) is slow on some runners, so the hang is timed from when the hanging binary
+		// started. The message is given only once update's own 5 s deadline has passed.
 		for _, fake := range []string{"9.9.9", "exit1", "hang"} {
 			t.Setenv(fakeVar, fake)
+			hangStarted := filepath.Join(t.TempDir(), "started")
+			t.Setenv(hangStartedVar, hangStarted)
 			in := newInstall(t)
+			s := serve(t, goodRelease(t, "v1.3.0"))
 			started := time.Now()
-			got := run(t, serve(t, goodRelease(t, "v1.3.0")), in, runOpts{}, "--yes")
-			took := time.Since(started)
+			got := run(t, s, in, runOpts{}, "--yes")
+			ended := time.Now()
 			if !got.failedWith("E_VERIFY") {
 				t.Errorf("%s: exit %d, stderr %q; want exit 1 with E_VERIFY", fake, got.exit, got.stderr)
 			}
-			if fake != "hang" {
-				answered = max(answered, took)
-			} else {
+			if fake == "hang" {
 				if !strings.Contains(got.stderr, "didn't answer within 5 s") {
 					t.Errorf("hang: stderr %q; want the 5 s wait named", got.stderr)
 				}
-				if wait := took - answered; wait < 3*time.Second || wait > 12*time.Second {
-					t.Errorf("hang: update gave up after %v, %v longer than a binary that answered; want about 5 s longer", took, wait)
+				if took := ended.Sub(started); took < 5*time.Second {
+					t.Errorf("hang: update gave up after %v; want at least 5 s", took)
+				}
+				if b, err := os.ReadFile(hangStarted); err != nil {
+					t.Errorf("hang: the new binary never started: %v", err)
+				} else if at, err := time.Parse(time.RFC3339Nano, string(b)); err != nil {
+					t.Errorf("hang: start time %q: %v", b, err)
+				} else if wait := ended.Sub(at); wait > 12*time.Second {
+					t.Errorf("hang: update gave up %v after the new binary started; want about 5 s", wait)
 				}
 			}
 			if why := in.untouched(); why != "" {

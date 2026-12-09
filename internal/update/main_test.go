@@ -29,10 +29,12 @@ import (
 // The test binary also plays a downloaded agentbell: asked `version --json`, it answers as
 // fakeVar says (a version, "exit1" or "hang"). With helperVar set it runs `agentbell update`
 // itself, in a process of its own: for the proxy of AC-34, which Go reads from the environment
-// once per process.
+// once per process. A hanging fake first writes the time it started to the file hangStartedVar
+// names, if any.
 const (
-	fakeVar   = "AGENTBELL_TEST_FAKE_VERSION"
-	helperVar = "AGENTBELL_TEST_UPDATE_HELPER"
+	fakeVar        = "AGENTBELL_TEST_FAKE_VERSION"
+	helperVar      = "AGENTBELL_TEST_UPDATE_HELPER"
+	hangStartedVar = "AGENTBELL_TEST_HANG_STARTED"
 )
 
 func TestMain(m *testing.M) {
@@ -41,6 +43,9 @@ func TestMain(m *testing.M) {
 		case "exit1":
 			os.Exit(1)
 		case "hang":
+			if f := os.Getenv(hangStartedVar); f != "" {
+				_ = os.WriteFile(f, []byte(time.Now().Format(time.RFC3339Nano)), 0o600)
+			}
 			time.Sleep(time.Hour)
 		}
 		fmt.Printf(`{"schemaVersion":1,"version":%q}`+"\n", v)
