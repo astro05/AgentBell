@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: MIT
+
+package desktop_test
+
+import (
+	"bufio"
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/godbus/dbus/v5"
+
+	"github.com/astro05/AgentBell/internal/alert/desktop"
+)
+
+// privateBus starts a session bus of the test's own and returns its address. Nothing of the
+// machine's real session is touched.
+func privateBus(t *testing.T) string {
+	t.Helper()
+	daemon, err := exec.LookPath("dbus-daemon")
+	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("dbus-daemon is not installed on this CI runner")
+		}
+		t.Skip("needs dbus-daemon")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	cmd := exec.CommandContext(ctx, daemon, "--session", "--nofork", "--print-address", "--address=unix:tmpdir="+t.TempDir())
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		_ = cmd.Wait()
+	})
+	address, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil {
+		t.Fatalf("dbus-daemon printed no address: %v", err)
+	}
+	return strings.TrimSpace(address)
+}
+
+// call is what one Notify call carried.
+type call struct {
+	AppName  string
+	Replaces uint32
+	Icon     string
+	Summary  string
+	Body     string
+	Actions  []string
+	Urgency  any
+	Timeout  int32
+}
+
+// notifications is a fake org.freedesktop.Notifications: it notes each call and hands out ids.
+type notifications struct {
+	mu    sync.Mutex
+	next  uint32
+	calls []call
+}
+
+func (s *notifications) Notify(appName string, replaces uint32, icon, summary, body string, actions []string, hints map[string]dbus.Variant, timeout int32) (uint32, *dbus.Error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, call{appName, replaces, icon, summary, body, actions, hints["urgency"].Value(), timeout})
+	s.next++
+	return s.next, nil
+}
+
+func TestBus(t *testing.T) {
+	t.Run("SPEC-Alert-001-AC-31 an Agent's next notification replaces its last one", func(t *testing.T) {
+		address := privateBus(t)
+		conn, err := dbus.Connect(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		server := &notifications{next: 6} // the ids will be 7, 8, 9
+		if err := conn.Export(server, "/org/freedesktop/Notifications", "org.freedesktop.Notifications"); err != nil {
+			t.Fatal(err)
+		}
+		if reply, err := conn.RequestName("org.freedesktop.Notifications", dbus.NameFlagDoNotQueue); err != nil || reply != dbus.RequestNameReplyPrimaryOwner {
+			t.Fatalf("the fake notification service didn't get its name: %v, %v", reply, err)
+		}
+		state := filepath.Join(t.TempDir(), "José Núñez", "agentbell") // not there yet
+		vars := map[string]string{"DBUS_SESSION_BUS_ADDRESS": address}
+		got := desktop.Select("linux", false, state, func(name string) string { return vars[name] }, noPrograms, os.Stat)
+		if len(got) != 1 || got[0].Name() != "D-Bus" {
+			t.Fatalf("selected %q; want [D-Bus]", names(got))
+		}
+
+		for _, n := range []desktop.Notification{
+			{AgentID: "a", Title: "A: finished", Body: "The agent finished its turn."},
+			{AgentID: "a", Title: "A: needs your input", Body: "Allow <b>rm</b> & more?"},
+			{AgentID: "b", Title: "B: error", Body: "The agent stopped with an error."},
+		} {
+			if err := got[0].Show(t.Context(), n); err != nil {
+				t.Fatalf("%s: %v", n.Title, err)
+			}
+		}
+
+		one := byte(1)
+		want := []call{
+			{"AgentBell", 0, "", "A: finished", "The agent finished its turn.", []string{}, one, -1},
+			{"AgentBell", 7, "", "A: needs your input", "Allow &lt;b&gt;rm&lt;/b&gt; &amp; more?", []string{}, one, -1},
+			{"AgentBell", 0, "", "B: error", "The agent stopped with an error.", []string{}, one, -1},
+		}
+		server.mu.Lock()
+		calls := server.calls
+		server.mu.Unlock()
+		if !reflect.DeepEqual(calls, want) {
+			t.Errorf("the service was called as\n%+v\nwant\n%+v", calls, want)
+		}
+		// The id is kept with the service that gave it: its unique name on the bus.
+		owner := conn.Names()[0]
+		for agent, id := range map[string]string{"a": "8", "b": "9"} {
+			if b, err := os.ReadFile(filepath.Join(state, "desktop", agent+".id")); err != nil || string(b) != id+" "+owner {
+				t.Errorf("<state>/desktop/%s.id holds %q (%v); want %q", agent, b, err, id+" "+owner)
+			}
+		}
+
+		// Without an Agent there is nothing to replace, and nothing to remember.
+		if err := got[0].Show(t.Context(), desktop.Notification{Title: "AgentBell: finished", Body: "x"}); err != nil {
+			t.Fatal(err)
+		}
+		if entries, err := os.ReadDir(filepath.Join(state, "desktop")); err != nil || len(entries) != 2 {
+			t.Errorf("<state>/desktop holds %v (%v); want the two Agents' files only", entries, err)
+		}
+
+		// Another notification service takes over (a new login, a restart): its ids start again,
+		// and an id of the old one may now be some other program's notification.
+		_ = conn.Close()
+		next, err := dbus.Connect(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer next.Close()
+		restarted := &notifications{next: 40}
+		if err := next.Export(restarted, "/org/freedesktop/Notifications", "org.freedesktop.Notifications"); err != nil {
+			t.Fatal(err)
+		}
+		if reply, err := next.RequestName("org.freedesktop.Notifications", dbus.NameFlagDoNotQueue); err != nil || reply != dbus.RequestNameReplyPrimaryOwner {
+			t.Fatalf("the second fake notification service didn't get its name: %v, %v", reply, err)
+		}
+		for range 2 {
+			if err := got[0].Show(t.Context(), desktop.Notification{AgentID: "a", Title: "A: finished", Body: "x"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		restarted.mu.Lock()
+		calls = restarted.calls
+		restarted.mu.Unlock()
+		if len(calls) != 2 || calls[0].Replaces != 0 || calls[1].Replaces != 41 {
+			t.Errorf("the new service was called as %+v; want replaces_id 0, then 41: the old service's id 8 is not used", calls)
+		}
+	})
+}

@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT
+
+//go:build !windows
+
+package desktop
+
+// toastNotifier is the Windows toast, which only Windows has. Select doesn't ask for it
+// elsewhere, except in a test of Windows' rules that runs on another OS.
+func toastNotifier() Notifier { return unsupported{name: "toast"} }
+
+// RemoveAppRegistration deletes the app ID that Desktop notifications registered on Windows.
+// There is none on other OSes.
+func RemoveAppRegistration() error { return nil }

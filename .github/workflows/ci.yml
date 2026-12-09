@@ -38,6 +38,9 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           version: v2.15.0
+      - name: dbus-daemon, for the private session bus of the D-Bus notifier's test
+        if: runner.os == 'Linux'
+        run: command -v dbus-daemon || (sudo apt-get update && sudo apt-get install -y dbus)
       - name: go test
         shell: bash
         run: |
