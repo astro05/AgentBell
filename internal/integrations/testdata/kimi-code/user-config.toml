@@ -1,0 +1,8 @@
+# Kimi Code settings of a user
+default_model = "kimi-k2.5"
+
+[[hooks]]
+event = "PreToolUse"
+matcher = "Bash"
+command = "~/.kimi-code/guard.sh" # my guard
+timeout = 5

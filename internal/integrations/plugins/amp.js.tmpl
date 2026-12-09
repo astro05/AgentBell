@@ -1,0 +1,34 @@
+// AgentBell plugin: managed by agentbell setup; remove with agentbell uninstall.
+// It tells AgentBell when Amp's agent ends a turn: done, or error (SPEC-Integrations-001 D10).
+import { spawn } from "node:child_process";
+
+const exe = AGENTBELL_EXE;
+
+function notify(event, session) {
+  try {
+    const arg = JSON.stringify({ session: typeof session === "string" ? session : "", message: "" });
+    const child = spawn(exe, ["notify", "--agent", "amp", "--event", event, arg], { detached: true, stdio: "ignore" });
+    child.on("error", () => {});
+    child.unref();
+  } catch {
+    // AgentBell missing or not startable: Amp carries on.
+  }
+}
+
+export default function (amp) {
+  try {
+    amp.on("agent.end", (event) => {
+      try {
+        const status = event && event.status;
+        if (status === "cancelled") {
+          return; // the user stopped the turn
+        }
+        notify(status === "error" ? "error" : "done", event && event.thread && event.thread.id);
+      } catch {
+        // never into Amp
+      }
+    });
+  } catch {
+    // an Amp without this event: the plugin does nothing
+  }
+}

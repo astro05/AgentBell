@@ -1,0 +1,30 @@
+{
+  // Devin CLI config of a user
+  "model": "swe-2",
+  "read_config_from": { "claude": true },
+  "hooks": {
+    "PermissionRequest": [
+      { "matcher": "exec", "hooks": [ { "type": "command", "command": "~/bin/audit.sh", "timeout": 5 } ] },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agentbell notify --agent devin --event waiting",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agentbell notify --agent devin --event done",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

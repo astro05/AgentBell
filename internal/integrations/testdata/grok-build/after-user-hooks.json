@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "hooks": {
+    "stop": [
+      { "command": "make test" },
+      {
+        "command": "agentbell notify --agent grok-build"
+      }
+    ],
+    "afterFileEdit": [
+      { "command": "./format.sh" }
+    ]
+  }
+}

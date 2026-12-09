@@ -63,10 +63,10 @@ const claudeCodeTimeout = 10
 var claudeCodeGroups = hookGroups{
 	id: claudeCodeID,
 	lists: []hookList{
-		{alert.EventDone, "Stop", ""},
+		{alert.EventDone, "Stop", "", false},
 		// idle_prompt is left out: it repeats the end of the turn a minute later.
-		{alert.EventWaiting, "Notification", "permission_prompt|elicitation_dialog|agent_needs_input"},
-		{alert.EventError, "StopFailure", ""},
+		{alert.EventWaiting, "Notification", "permission_prompt|elicitation_dialog|agent_needs_input", false},
+		{alert.EventError, "StopFailure", "", false},
 	},
 	entry: func(cmd setup.HookCommand, l hookList) []byte {
 		argv := cmd.Argv(claudeCodeID, l.event)
@@ -87,16 +87,7 @@ func (c claudeCode) Remove(_ context.Context, sys setup.System) ([]edit.Change, 
 }
 
 func (c claudeCode) Check(_ context.Context, sys setup.System, cmd setup.HookCommand) setup.HookStatus {
-	path := c.file(sys)
-	st := setup.HookStatus{Files: []string{path}}
-	_, doc, _, err := claudeCodeGroups.open(sys, path)
-	if err != nil {
-		st.State, st.Problem, st.Events = setup.HookBlocked, edit.CodeParse, map[alert.Event]setup.HookState{}
-		return st
-	}
-	st.Events = claudeCodeGroups.states(sys, doc, cmd)
-	st.State = overall(st.Events)
-	return st
+	return claudeCodeGroups.check(sys, c.file(sys), cmd)
 }
 
 // one is a list of the change, or none.

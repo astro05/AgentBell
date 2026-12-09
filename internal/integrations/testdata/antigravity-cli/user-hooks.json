@@ -1,0 +1,7 @@
+{
+  "lint-on-stop": {
+    "Stop": [
+      { "type": "command", "command": "npm run lint", "timeout": 60 }
+    ]
+  }
+}

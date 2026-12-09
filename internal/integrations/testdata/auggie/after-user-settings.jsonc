@@ -1,0 +1,44 @@
+{
+  // Auggie settings of a user
+  "model": "claude-sonnet-5",
+  "mcpServers": {
+    "github": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"] }
+  },
+  "hooks": {
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "/usr/local/bin/log-turn", "timeout": 5000 } ] },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/agent bell é/agentbell",
+            "args": [
+              "notify",
+              "--agent",
+              "auggie"
+            ],
+            "timeout": 10000
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/agent bell é/agentbell",
+            "args": [
+              "notify",
+              "--agent",
+              "auggie",
+              "--event",
+              "waiting"
+            ],
+            "timeout": 10000
+          }
+        ]
+      }
+    ]
+  }
+}

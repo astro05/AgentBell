@@ -1,0 +1,37 @@
+# my Vibe hooks
+[[hooks]]
+name = "log-turns"
+type = "notification"
+match = "turn_completed"
+command = "echo done >> ~/vibe.log"
+timeout = 5
+
+# >>> agentbell >>>
+[[hooks]]
+name = "agentbell-done"
+type = "notification"
+match = "turn_completed"
+command = "agentbell notify --agent vibe --event done"
+timeout = 10
+
+[[hooks]]
+name = "agentbell-waiting"
+type = "notification"
+match = "approval_requested"
+command = "agentbell notify --agent vibe --event waiting"
+timeout = 10
+
+[[hooks]]
+name = "agentbell-question"
+type = "notification"
+match = "question_asked"
+command = "agentbell notify --agent vibe --event waiting"
+timeout = 10
+
+[[hooks]]
+name = "agentbell-error"
+type = "notification"
+match = "turn_failed"
+command = "agentbell notify --agent vibe --event error"
+timeout = 10
+# <<< agentbell <<<

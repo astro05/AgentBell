@@ -1,0 +1,1 @@
+{ "lint-on-stop": { "Stop": [ { "type": "command" ] } }

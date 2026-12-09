@@ -117,72 +117,34 @@ func (copilotCLI) content(cmd setup.HookCommand) []byte {
 	return out.Bytes()
 }
 
-func (c copilotCLI) Install(_ context.Context, sys setup.System, cmd setup.HookCommand) ([]edit.Change, error) {
-	path := c.file(sys)
-	before, err := sys.File(path)
-	if err != nil {
-		return nil, err
+// copilotOwn is AgentBell's file for Copilot CLI.
+var copilotOwn = func() ownFile {
+	o := ownFile{
+		// Copilot reads its hook files when it starts (1.0.123), and status can't tell whether it
+		// started since (Q6).
+		notes: []string{copilotRestartNote},
+		stale: func(sys setup.System, now []byte) bool {
+			var f copilotFile
+			return json.Unmarshal(now, &f) == nil && len(f.Hooks.AgentStop) > 0 && gone(sys, f.Hooks.AgentStop[0].Exec)
+		},
 	}
-	want := c.content(cmd)
-	if bytes.Equal(before, want) {
-		return nil, nil
-	}
-	verb := "add"
-	if before != nil {
-		verb = "update"
-	}
-	change := edit.Change{Path: path, Format: edit.FormatOwn, Before: before, After: want, Mode: 0o644}
 	for _, h := range copilotHooks {
-		change.Summary = append(change.Summary, verb+" "+h.name+" hook: "+strings.Join(alert.NotifyArgs(copilotCLIID, h.event), " "))
+		o.events = append(o.events, h.event)
+		o.hooks = append(o.hooks, h.name+" hook: "+strings.Join(alert.NotifyArgs(copilotCLIID, h.event), " "))
 	}
-	return []edit.Change{change}, nil
+	return o
+}()
+
+func (c copilotCLI) Install(_ context.Context, sys setup.System, cmd setup.HookCommand) ([]edit.Change, error) {
+	return copilotOwn.install(sys, c.file(sys), c.content(cmd))
 }
 
 func (c copilotCLI) Remove(_ context.Context, sys setup.System) ([]edit.Change, error) {
-	path := c.file(sys)
-	before, err := sys.File(path)
-	if err != nil || before == nil {
-		return nil, err
-	}
-	// The file is AgentBell's as a whole (SPEC-Setup-001 D7 c): it goes.
-	change := edit.Change{Path: path, Format: edit.FormatOwn, Before: before}
-	for _, h := range copilotHooks {
-		change.Summary = append(change.Summary, "remove "+h.name+" hook")
-	}
-	return []edit.Change{change}, nil
+	return copilotOwn.remove(sys, c.file(sys))
 }
 
 const copilotRestartNote = "Restart Copilot CLI to load the hook"
 
 func (c copilotCLI) Check(_ context.Context, sys setup.System, cmd setup.HookCommand) setup.HookStatus {
-	path := c.file(sys)
-	st := setup.HookStatus{Files: []string{path}, Events: map[alert.Event]setup.HookState{}}
-	before, err := sys.File(path)
-	if err != nil {
-		st.State, st.Problem = setup.HookBlocked, edit.CodeParse
-		return st
-	}
-	state := setup.HookAbsent
-	switch {
-	case before == nil:
-	case bytes.Equal(before, c.content(cmd)):
-		state = setup.HookInstalled
-	default:
-		state = setup.HookOutdated
-		var f copilotFile
-		if json.Unmarshal(before, &f) == nil && len(f.Hooks.AgentStop) > 0 && f.Hooks.AgentStop[0].Exec != "" {
-			if _, err := sys.Stat(f.Hooks.AgentStop[0].Exec); err != nil {
-				state = setup.HookStale // the program the Hooks run is gone
-			}
-		}
-	}
-	for _, h := range copilotHooks {
-		st.Events[h.event] = state
-	}
-	st.State = state
-	if state != setup.HookAbsent {
-		// Copilot reads its hook files when it starts (1.0.123).
-		st.Notes = []string{copilotRestartNote}
-	}
-	return st
+	return copilotOwn.check(sys, c.file(sys), c.content(cmd))
 }

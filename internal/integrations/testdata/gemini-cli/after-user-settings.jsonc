@@ -1,0 +1,39 @@
+// Gemini CLI settings of a user.
+{
+  "general": {
+    "vimMode": true, // keys as the user likes them
+    "enableNotifications": true,
+  },
+  /* the user's own hook */
+  "hooks": {
+    "AfterAgent": [
+      {
+        "hooks": [
+          { "type": "command", "command": "echo done >> ~/turns.log", "timeout": 5000 },
+        ],
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agentbell notify --agent gemini-cli --event done",
+            "timeout": 10000
+          }
+        ]
+      },
+    ],
+    "Notification": [
+      {
+        "matcher": "ToolPermission",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agentbell notify --agent gemini-cli --event waiting",
+            "timeout": 10000
+          }
+        ]
+      }
+    ],
+  },
+  "theme": "GitHub",
+}

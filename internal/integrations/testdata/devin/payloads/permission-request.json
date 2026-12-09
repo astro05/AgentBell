@@ -1,0 +1,1 @@
+{"hook_event_name":"PermissionRequest","session_id":"dv-1","prompt_id":"p-3","tool_name":"exec","tool_input":{"command":"make test"}}

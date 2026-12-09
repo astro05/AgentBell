@@ -1,0 +1,19 @@
+##########################################################
+# Sample .aider.conf.yml of a user
+##########################################################
+
+## Use a dark theme
+dark-mode: true
+
+## Models
+model: sonnet   # the main one
+#weak-model: haiku
+
+## Read these files in every chat
+read:
+  - CONVENTIONS.md
+
+# >>> agentbell >>>
+notifications: true
+notifications-command: agentbell notify --agent aider --event waiting
+# <<< agentbell <<<

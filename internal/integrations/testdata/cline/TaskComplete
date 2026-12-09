@@ -1,0 +1,4 @@
+#!/bin/bash
+# my TaskComplete hook: keeps the payload
+cat > "$CLINE_TEST_OUT/user.json"
+exit 0

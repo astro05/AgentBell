@@ -1,0 +1,16 @@
+{
+  "lint-on-stop": {
+    "Stop": [
+      { "type": "command", "command": "npm run lint", "timeout": 60 }
+    ]
+  },
+  "agentbell": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "agentbell notify --agent antigravity-cli",
+        "timeout": 10
+      }
+    ]
+  }
+}

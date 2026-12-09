@@ -1,0 +1,7 @@
+# my Vibe hooks
+[[hooks]]
+name = "log-turns"
+type = "notification"
+match = "turn_completed"
+command = "echo done >> ~/vibe.log"
+timeout = 5

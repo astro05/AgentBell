@@ -1,0 +1,25 @@
+# Kimi Code settings of a user
+default_model = "kimi-k2.5"
+
+[[hooks]]
+event = "PreToolUse"
+matcher = "Bash"
+command = "~/.kimi-code/guard.sh" # my guard
+timeout = 5
+
+# >>> agentbell >>>
+[[hooks]]
+event = "Stop"
+command = "agentbell notify --agent kimi-code --event done"
+timeout = 10
+
+[[hooks]]
+event = "PermissionRequest"
+command = "agentbell notify --agent kimi-code --event waiting"
+timeout = 10
+
+[[hooks]]
+event = "StopFailure"
+command = "agentbell notify --agent kimi-code --event error"
+timeout = 10
+# <<< agentbell <<<

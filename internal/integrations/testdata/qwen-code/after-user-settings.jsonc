@@ -1,0 +1,42 @@
+{
+  // Qwen Code settings of a user
+  "general": { "terminalBell": true },
+  "hooks": {
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "say finished", "timeout": 5 } ] }, // mine
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agentbell notify --agent qwen-code --event done",
+            "timeout": 10
+          }
+        ]
+      },
+    ],
+    "Notification": [
+      {
+        "matcher": "permission_prompt",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agentbell notify --agent qwen-code --event waiting",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agentbell notify --agent qwen-code --event error",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+  },
+  "model": { "name": "qwen3-coder-plus" },
+}

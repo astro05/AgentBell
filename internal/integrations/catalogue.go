@@ -10,6 +10,21 @@ func All() []setup.Integration {
 	return []setup.Integration{
 		claudeCode{},
 		codex{},
+		geminiCLI{},
+		antigravityCLI{},
 		copilotCLI{},
+		opencode{},
+		grokBuild{},
+		qwenCode{},
+		kimiCode{},
+		auggie{},
+		devin{},
+		kiro{},
+		vibe{},
+		aider{},
+		cline{},
+		amp{},
+		rooCode,
+		zed,
 	}
 }

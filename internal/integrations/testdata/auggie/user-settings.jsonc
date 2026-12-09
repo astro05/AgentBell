@@ -1,0 +1,12 @@
+{
+  // Auggie settings of a user
+  "model": "claude-sonnet-5",
+  "mcpServers": {
+    "github": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"] }
+  },
+  "hooks": {
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "/usr/local/bin/log-turn", "timeout": 5000 } ] }
+    ]
+  }
+}

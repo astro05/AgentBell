@@ -67,8 +67,8 @@ func (c codex) Detect(ctx context.Context, sys setup.System) setup.Detection {
 var codexGroups = hookGroups{
 	id: codexID,
 	lists: []hookList{
-		{alert.EventDone, "Stop", ""},
-		{alert.EventWaiting, "PermissionRequest", ""},
+		{alert.EventDone, "Stop", "", false},
+		{alert.EventWaiting, "PermissionRequest", "", false},
 	},
 	entry: func(cmd setup.HookCommand, l hookList) []byte {
 		return compact(hookGroup{Hooks: []groupHook{{Type: "command", Command: cmd.Line(codexID, l.event), Async: true}}})

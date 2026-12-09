@@ -1,0 +1,10 @@
+{
+  // Qwen Code settings of a user
+  "general": { "terminalBell": true },
+  "hooks": {
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "say finished", "timeout": 5 } ] }, // mine
+    ],
+  },
+  "model": { "name": "qwen3-coder-plus" },
+}

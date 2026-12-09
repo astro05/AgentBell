@@ -1,0 +1,10 @@
+{
+  // Devin CLI config of a user
+  "model": "swe-2",
+  "read_config_from": { "claude": true },
+  "hooks": {
+    "PermissionRequest": [
+      { "matcher": "exec", "hooks": [ { "type": "command", "command": "~/bin/audit.sh", "timeout": 5 } ] }
+    ]
+  }
+}
