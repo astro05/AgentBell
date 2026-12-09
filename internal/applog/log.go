@@ -5,7 +5,9 @@
 package applog
 
 import (
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -80,15 +82,45 @@ func Open(stateDir string) *Logger {
 // Path is the log file's path, also when the file can't be written; "" without a state folder.
 func (l *Logger) Path() string { return l.path }
 
-// Problem is "" when logging works, else a short reason for doctor's Log section.
+// Problem is "" when logging works, else a short reason for doctor's Log section. Asked before
+// any record was written, it looks whether one could be, and writes nothing to find out: doctor
+// changes nothing on disk (SPEC-Setup-001 INV-07).
 func (l *Logger) Problem() string {
-	if l.problem == "" && !l.opened {
-		// No record was written yet: see whether one could be.
-		if f, err := l.open(); err == nil {
-			_ = f.Close()
-		}
+	if l.problem != "" || l.opened {
+		return l.problem
 	}
-	return l.problem
+	return probe(l.path)
+}
+
+// probe says why the log file at path couldn't be written, as far as can be told without writing:
+// the file is there and can't be opened for writing, or a file sits where a folder on its path
+// should be. A folder that can't be written to is found out only by the first record.
+func probe(path string) string {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err == nil {
+		_ = f.Close()
+		return ""
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return "the log file can't be written: " + err.Error()
+	}
+	// No log file yet: the nearest folder on its path that exists must be a folder.
+	for dir := filepath.Dir(path); ; {
+		info, err := os.Stat(dir)
+		switch {
+		case err == nil && !info.IsDir():
+			return "the state folder can't be made: " + dir + " is a file"
+		case err == nil:
+			return ""
+		case !errors.Is(err, fs.ErrNotExist):
+			return "the state folder can't be made: " + err.Error()
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
 }
 
 // open opens the log file for appending, making the state folder if need be, and keeps the

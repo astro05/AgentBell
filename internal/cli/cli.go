@@ -31,7 +31,10 @@ type Command struct {
 	Flags   func(fs *flag.FlagSet) // registers the command's own flags
 	Silent  bool                   // never writes to stdout or stderr; always exits 0 (INV-01)
 	Hidden  bool                   // not listed in help (internal commands)
-	Run     func(ctx context.Context, env Env, args []string) error
+	// Passthrough: the first argument that isn't one of the command's flags starts its arguments,
+	// and everything from there on is passed as it is, flags included (the Wrapper's command).
+	Passthrough bool
+	Run         func(ctx context.Context, env Env, args []string) error
 }
 
 // Env is what a command gets from the shell: its streams, the environment and the build.
@@ -134,7 +137,7 @@ func run(ctx context.Context, cmd Command, args []string, env Env, started time.
 	if cmd.Flags != nil {
 		cmd.Flags(fs)
 	}
-	flags, arguments := split(fs, args)
+	flags, arguments := split(fs, args, cmd.Passthrough)
 	err := fs.Parse(flags)
 	if env.Verbose {
 		env.Log.EchoTo(env.Stderr) // for a Silent command, that is nowhere
@@ -150,6 +153,10 @@ func run(ctx context.Context, cmd Command, args []string, env Env, started time.
 	}
 	if err == nil {
 		return 0
+	}
+	var code ExitCode
+	if errors.As(err, &code) {
+		return int(code) // the command has said all there is to say
 	}
 	if errors.Is(err, ErrInterrupted) || (ctx.Err() != nil && errors.Is(err, context.Canceled)) {
 		return exitInterrupted // Ctrl+C: the user knows; nothing to print or log
@@ -167,8 +174,9 @@ func run(ctx context.Context, cmd Command, args []string, env Env, started time.
 
 // split sorts a command line into its flags, each with its value, and its arguments, so that
 // flags may come before or after arguments (SPEC-001 §3.2, EC-03). Everything after "--" is an
-// argument, whatever it looks like.
-func split(fs *flag.FlagSet, args []string) (flags, arguments []string) {
+// argument, whatever it looks like, and so, with passthrough, is everything from the first
+// argument on.
+func split(fs *flag.FlagSet, args []string, passthrough bool) (flags, arguments []string) {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
@@ -176,6 +184,9 @@ func split(fs *flag.FlagSet, args []string) (flags, arguments []string) {
 		}
 		// "-" alone is an argument (by custom, stdin), and so is a negative number.
 		if _, err := strconv.ParseFloat(arg, 64); len(arg) < 2 || arg[0] != '-' || err == nil {
+			if passthrough {
+				return flags, append(arguments, args[i:]...)
+			}
 			arguments = append(arguments, arg)
 			continue
 		}
@@ -358,6 +369,12 @@ func editDistance(a, b string) int {
 	}
 	return rows[len(x)][len(y)]
 }
+
+// ExitCode is the error of a command that ends with this exit code and has nothing to print or
+// log: the Wrapper exits with its command's code (SPEC-Setup-001 INV-10).
+type ExitCode int
+
+func (c ExitCode) Error() string { return "exit status " + strconv.Itoa(int(c)) }
 
 // UsageError is the error of a command line that a command can't accept: E_USAGE, exit 2, and
 // Run adds the pointer to the command's help.

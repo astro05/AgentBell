@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -66,6 +67,7 @@ type machine struct {
 	stdin      io.Reader         // nil: empty
 	state      string            // the folder that holds the state folder; "": one of this run's own
 	now        func() time.Time  // the clock; nil: the real one
+	host       *alert.Host       // what the doctor section reads of the machine; nil: this one
 }
 
 // ran is what one command did, as far as anyone outside can tell.
@@ -119,6 +121,12 @@ func (m machine) exec(t *testing.T, other func(*alert.Alerter) cli.Command, args
 			return []alert.Player{idlePlayer{}}
 		},
 		Notifiers: func(cli.Env) []alert.Notifier { return m.notifiers },
+		Host: func(cli.Env) alert.Host {
+			if m.host != nil {
+				return *m.host
+			}
+			return alert.Host{GOOS: runtime.GOOS}
+		},
 	})
 	if m.deadline != 0 {
 		alerter.SetDeadline(m.deadline)

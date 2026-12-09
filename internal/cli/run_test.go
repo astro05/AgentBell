@@ -337,6 +337,15 @@ func TestExitCodes(t *testing.T) {
 			t.Error("interrupted: the command changed something")
 		}
 
+		// A command that ends with an exit code of its own (the Wrapper): that code, and nothing
+		// printed or logged.
+		exits := []cli.Command{{Name: "exits", Run: func(context.Context, cli.Env, []string) error { return cli.ExitCode(42) }}}
+		s = streams{}
+		env0, log0 := withState(testEnv(&s, ""), t.TempDir())
+		if got := cli.Run(context.Background(), exits, []string{"exits"}, env0); got != 42 || s.stdout.Len()+s.stderr.Len() != 0 || logLines(t, log0) != nil {
+			t.Errorf("ExitCode(42): exit %d, stdout %q, stderr %q, log %q; want 42 and nothing", got, s.stdout.String(), s.stderr.String(), logLines(t, log0))
+		}
+
 		// Cancelled by a key at a prompt (Esc, q, Ctrl+C read in raw mode): 130 too, and nothing
 		// printed or logged, as after the signal.
 		cancelled := []cli.Command{{Name: "cancelled", Run: func(context.Context, cli.Env, []string) error { return cli.ErrInterrupted }}}
@@ -393,6 +402,32 @@ func TestFlagsAndArguments(t *testing.T) {
 			if joined := strings.Join(got, "|"); joined != tc.want || loud != tc.wantLoud || name != tc.wantName {
 				t.Errorf("%v: the command got the arguments %q, --loud %t, --name %q; want %q, %t, %q",
 					tc.args, joined, loud, name, tc.want, tc.wantLoud, tc.wantName)
+			}
+		}
+
+		// A Passthrough command (the Wrapper) takes everything from its first argument on as it is.
+		var agent string
+		wrapper := []cli.Command{{
+			Name:        "w",
+			Passthrough: true,
+			Flags:       func(fs *flag.FlagSet) { agent = ""; fs.StringVar(&agent, "agent", "", "") },
+			Run: func(_ context.Context, _ cli.Env, args []string) error {
+				got = args
+				return nil
+			},
+		}}
+		for _, tc := range []struct {
+			args        []string
+			want, agent string
+		}{
+			{[]string{"w", "--agent", "a", "tool", "--agent", "b", "-x"}, "tool|--agent|b|-x", "a"},
+			{[]string{"w", "--", "tool", "--verbose"}, "tool|--verbose", ""},
+			{[]string{"--verbose", "w", "tool", "--", "x"}, "tool|--|x", ""},
+		} {
+			var s streams
+			got = nil
+			if code := cli.Run(t.Context(), wrapper, tc.args, testEnv(&s, "")); code != 0 || strings.Join(got, "|") != tc.want || agent != tc.agent {
+				t.Errorf("%v: exit %d, arguments %q, --agent %q; want %q, %q", tc.args, code, strings.Join(got, "|"), agent, tc.want, tc.agent)
 			}
 		}
 

@@ -190,7 +190,7 @@ func (b box) exec(wrap func(io.Writer) io.Writer, args ...string) ran {
 	if b.answer != "" {
 		terminal = platform.TerminalLine
 	}
-	got.exit = cli.Run(context.Background(), s.Commands(), args, cli.Env{
+	got.exit = cli.Run(context.Background(), append(s.Commands(), cli.Doctor(s.DoctorSection)), args, cli.Env{
 		Terminal: terminal,
 		Stdin:    strings.NewReader(b.answer),
 		Stdout:   out,

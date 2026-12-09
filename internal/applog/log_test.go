@@ -126,6 +126,10 @@ func TestProblem(t *testing.T) {
 		if log.Problem() != "" {
 			t.Errorf("a state folder that can be made: Problem is %q; want none", log.Problem())
 		}
+		// Asking writes nothing either (doctor changes nothing, SPEC-Setup-001 INV-07).
+		if _, err := os.Stat(fresh); !os.IsNotExist(err) {
+			t.Errorf("after Problem, the state folder exists (stat error: %v); want nothing made", err)
+		}
 		log.Write(record)
 		if got := readLog(t, log.Path()); strings.Count(got, "\n") != 1 {
 			t.Errorf("a state folder that can be made: the log holds %q; want the one record", got)
@@ -135,6 +139,9 @@ func TestProblem(t *testing.T) {
 		taken := filepath.Join(t.TempDir(), "state")
 		if err := os.WriteFile(taken, []byte("in the way"), 0o600); err != nil {
 			t.Fatal(err)
+		}
+		if problem := applog.Open(taken).Problem(); problem == "" {
+			t.Error("a file in the state folder's place, asked before any record: Problem is empty; want a reason")
 		}
 		log = applog.Open(taken)
 		log.Write(record)

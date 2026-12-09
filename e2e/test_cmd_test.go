@@ -71,9 +71,11 @@ func (s playerSetup) shown(t *testing.T) []string {
 
 // withPlayers gives agentbell a fresh home and, on Linux and macOS, a PATH that holds only the
 // fake players named (none: no player at all) and a fake notifier. Windows' player and notifier
-// are part of the OS and stay real.
+// are part of the OS and stay real. In WSL the test is skipped: there AgentBell plays through the
+// Windows host, which no fake on PATH stands in for.
 func withPlayers(t *testing.T, names ...string) playerSetup {
 	t.Helper()
+	skipInWSL(t)
 	home := t.TempDir()
 	s := playerSetup{environ: isolatedEnv(home), home: home, player: "PlaySound"}
 	if runtime.GOOS == "windows" {

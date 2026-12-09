@@ -532,6 +532,7 @@ func TestNotifyTerminalBell(t *testing.T) {
 		if runtime.GOOS != "linux" {
 			t.Skip("needs a pseudo-terminal made by the test: Linux")
 		}
+		skipInWSL(t)
 		for _, tc := range []struct {
 			name     string
 			terminal bool

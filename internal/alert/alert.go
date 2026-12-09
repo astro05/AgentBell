@@ -5,6 +5,7 @@
 package alert
 
 import (
+	"runtime"
 	"time"
 
 	"github.com/astro05/AgentBell/internal/alert/desktop"
@@ -27,6 +28,7 @@ type Deps struct {
 	Mappers   []EventMapper                // the Integrations, in registration order
 	Players   func(env cli.Env) []Player   // usable players, in order (alert/sound.Select)
 	Notifiers func(env cli.Env) []Notifier // usable notifiers, in order (alert/desktop.Select); nil: none
+	Host      func(env cli.Env) Host       // what the doctor section reads of the machine; nil: this OS, not WSL
 }
 
 // Alerter holds Alert's commands.
@@ -43,6 +45,9 @@ type Alerter struct {
 func New(d Deps) *Alerter {
 	if d.Notifiers == nil {
 		d.Notifiers = func(cli.Env) []Notifier { return nil }
+	}
+	if d.Host == nil {
+		d.Host = func(cli.Env) Host { return Host{GOOS: runtime.GOOS} }
 	}
 	return &Alerter{deps: d, start: platform.StartDetached, bell: ringBell, deadline: alertDeadline}
 }

@@ -49,7 +49,7 @@ func TestShortHelp(t *testing.T) {
 			t.Errorf("first line %q is not the usage line", first)
 		}
 		listed := listedCommands(r.stdout)
-		commands := []string{"notify", "test", "setup", "uninstall", "status", "config", "help", "version"}
+		commands := []string{"notify", "test", "setup", "uninstall", "status", "run", "doctor", "update", "config", "help", "version"}
 		for _, name := range commands {
 			if listed[name] == "" {
 				t.Errorf("command %q is not listed with a summary", name)
@@ -150,11 +150,10 @@ func TestFlagOrder(t *testing.T) {
 }
 
 func TestOutputRules(t *testing.T) {
-	// The doctor command joins both tests below when it exists (plan T-16).
 	t.Run("SPEC-001-AC-09 with --json, stdout is exactly one JSON document", func(t *testing.T) {
 		environ, file := configIn(t.TempDir())
 		writeFile(t, file, `{"colour": 1}`) // an unknown key: a problem to tell the user about
-		for _, args := range [][]string{{"version", "--json"}, {"config", "list", "--json"}} {
+		for _, args := range [][]string{{"version", "--json"}, {"config", "list", "--json"}, {"doctor", "--json"}} {
 			r := runIn(t, environ, agentbell, args...)
 			dec := json.NewDecoder(strings.NewReader(r.stdout))
 			var doc map[string]any
@@ -183,12 +182,15 @@ func TestOutputRules(t *testing.T) {
 		}{
 			{"stdout is not a terminal", environ, nil},
 			{"stdout is not a terminal", environ, []string{"config", "list"}},
+			{"stdout is not a terminal", environ, []string{"doctor"}},
 			{"NO_COLOR=1", with(environ, map[string]string{"NO_COLOR": "1"}), nil},
 			{"NO_COLOR=1", with(environ, map[string]string{"NO_COLOR": "1"}), []string{"config", "list"}},
+			{"NO_COLOR=1", with(environ, map[string]string{"NO_COLOR": "1"}), []string{"doctor"}},
 			{"--no-color", environ, []string{"--no-color"}},
 			{"--no-color", environ, []string{"config", "list", "--no-color"}},
 			{"--no-color", environ, []string{"--no-color", "config", "list"}},
 			{"--no-color", environ, []string{"--no-color=true", "config", "list"}},
+			{"--no-color", environ, []string{"doctor", "--no-color"}},
 		} {
 			r := runIn(t, tc.environ, agentbell, tc.args...)
 			if r.code != 0 || r.stdout == "" || strings.ContainsRune(r.stdout+r.stderr, '\x1b') {

@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/astro05/AgentBell/internal/cli"
 	"github.com/astro05/AgentBell/internal/platform"
 	"github.com/astro05/AgentBell/internal/setup"
+	"github.com/astro05/AgentBell/internal/update"
 )
 
 // Set by release builds with -ldflags -X (SPEC-Distribution-001 D3); empty in development builds.
@@ -37,24 +39,29 @@ func main() {
 	// The signal is taken and dropped, not ignored: an ignored signal stays ignored in every
 	// program AgentBell starts, and a player or a wrapped command must keep its own behaviour.
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+	// A Windows update or reinstall leaves the copy that was running as agentbell.exe.old.
+	update.CleanupOld()
 	known := agents()
 	mappers := make([]alert.EventMapper, len(known))
 	for i, in := range known {
 		mappers[i] = in
 	}
-	alerter := alert.New(alert.Deps{Mappers: mappers, Players: players, Notifiers: notifiers})
+	alerter := alert.New(alert.Deps{Mappers: mappers, Players: players, Notifiers: notifiers, Host: host})
 	installer := setup.New(setup.Deps{
 		Integrations:          known,
 		System:                system,
 		Hook:                  hook,
 		RemoveAppRegistration: removeAppRegistration,
+		Dispatch:              dispatcher(alerter),
 	})
-	code := cli.Run(ctx, append(alerter.Commands(), installer.Commands()...), os.Args[1:], cli.Env{
+	commands := append(alerter.Commands(), installer.Commands()...)
+	commands = append(commands, cli.Doctor(alerter.DoctorSection, installer.DoctorSection), update.Command(update.Deps{}))
+	code := cli.Run(ctx, commands, os.Args[1:], cli.Env{
 		Stdin:  os.Stdin,
 		Stdout: os.Stdout,
 		Stderr: os.Stderr,
 		Getenv: os.Getenv,
-		Build:  cli.BuildInfo{Version: version, Commit: commit, Date: date},
+		Build:  cli.BuildInfo{Version: buildVersion(version, debug.ReadBuildInfo), Commit: commit, Date: date},
 	})
 	stop()
 	os.Exit(code)
@@ -115,12 +122,25 @@ func hook(_ cli.Env, sys setup.System) setup.HookCommand {
 
 // players returns the players that can play a Sound on this machine right now.
 func players(env cli.Env) []alert.Player {
-	const wsl = false // WSL gets its own players with SPEC-Alert-001 AC-35
-	return sound.Select(runtime.GOOS, wsl, env.Getenv, exec.LookPath, os.Stat, filepath.Glob)
+	return sound.Select(runtime.GOOS, isWSL(env), env.Getenv, exec.LookPath, os.Stat, filepath.Glob)
 }
 
 // notifiers returns the notifiers that can show a Desktop notification on this machine right now.
 func notifiers(env cli.Env) []alert.Notifier {
-	const wsl = false // as for the players
-	return desktop.Select(runtime.GOOS, wsl, env.Dirs.State, env.Getenv, exec.LookPath, os.Stat)
+	return desktop.Select(runtime.GOOS, isWSL(env), env.Dirs.State, env.Getenv, exec.LookPath, os.Stat)
+}
+
+// isWSL reports whether this is a WSL distribution, where Alerts go to the Windows desktop
+// (SPEC-Alert-001 D8).
+func isWSL(env cli.Env) bool {
+	return runtime.GOOS == "linux" && platform.IsWSL(os.ReadFile, env.Getenv)
+}
+
+// host is what the Alert doctor section reads of this machine.
+func host(env cli.Env) alert.Host {
+	h := alert.Host{GOOS: runtime.GOOS, WSL: isWSL(env), AppID: desktop.AppIDState()}
+	if h.WSL {
+		h.PowerShell = platform.HostPowerShell(exec.LookPath, os.Stat)
+	}
+	return h
 }

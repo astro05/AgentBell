@@ -2,7 +2,14 @@
 
 package sound
 
-import "io/fs"
+import (
+	"io/fs"
+
+	"github.com/astro05/AgentBell/internal/platform"
+)
+
+// wslgPulse is the PulseAudio server of WSLg.
+const wslgPulse = "/mnt/wslg/PulseServer"
 
 // Select returns the players that can work on this machine right now, in the order to try them
 // (SPEC-Alert-001 §3.1 "Usable players"). Everything it reads from the system comes in as an
@@ -35,6 +42,14 @@ func Select(goos string, wsl bool, getenv func(string) string,
 	case "darwin":
 		add("afplay", true)
 	case "linux":
+		if wsl {
+			// WSLg's PulseAudio server, else the Windows host's PowerShell (D8).
+			add("paplay", getenv("PULSE_SERVER") != "" || exists(wslgPulse))
+			if path := platform.HostPowerShell(lookPath, stat); path != "" {
+				players = append(players, newHostPlayer(path))
+			}
+			break
+		}
 		add("pw-play", getenv("PIPEWIRE_REMOTE") != "" || inRuntimeDir("pipewire-0"))
 		add("paplay", getenv("PULSE_SERVER") != "" || inRuntimeDir("pulse/native"))
 		devices, _ := glob("/dev/snd/pcmC*D*p") // playback devices; no match and a bad pattern are both "none"

@@ -1,0 +1,133 @@
+# Release builds (SPEC-Distribution-001 D1, D3, D4, D7, D13).
+#
+# release.yml runs `goreleaser release --clean --skip=publish`: GoReleaser builds the six archives,
+# checksums.txt, an SBOM per archive, the release notes and the Scoop and WinGet manifests into
+# dist/. release.yml then checks sizes, signs checksums.txt, attests the archives, and publishes
+# last (packaging/publish.sh), so a failing step publishes nothing. CI runs the same build as a
+# snapshot and checks dist/ with tools/releasecheck.
+version: 2
+project_name: agentbell
+
+before:
+  hooks:
+    - go mod verify
+    # THIRD_PARTY_NOTICES.txt, from go-licenses; fails on a licence outside the allowed list.
+    - go run ./tools/notices
+
+builds:
+  - id: agentbell
+    main: ./cmd/agentbell
+    binary: agentbell
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}} -X main.date={{.CommitDate}}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: agentbell
+    ids: [agentbell]
+    name_template: "agentbell_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    wrap_in_directory: false
+    builds_info:
+      mtime: "{{ .CommitDate }}"
+    files:
+      - src: LICENSE
+        info:
+          mtime: "{{ .CommitDate }}"
+      - src: README.md
+        info:
+          mtime: "{{ .CommitDate }}"
+      - src: THIRD_PARTY_NOTICES.txt
+        info:
+          mtime: "{{ .CommitDate }}"
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+  ids: [agentbell] # the six archives only (§3.1)
+
+sboms:
+  - id: archives
+    artifacts: archive
+    documents:
+      - "{{ .ArtifactName }}.sbom.json"
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-snapshot"
+
+changelog:
+  use: git
+  sort: asc
+  groups:
+    - title: Features
+      regexp: '^.*?feat(\(.+\))?!?:.+$'
+      order: 0
+    - title: Bug fixes
+      regexp: '^.*?fix(\(.+\))?!?:.+$'
+      order: 1
+    - title: Other changes
+      order: 999
+  filters:
+    exclude:
+      - '^.*?docs(\(.+\))?!?:'
+      - '^.*?chore(\(.+\))?!?:'
+      - '^.*?test(\(.+\))?!?:'
+      - '^.*?ci(\(.+\))?!?:'
+      - '^.*?style(\(.+\))?!?:'
+
+release:
+  github:
+    owner: astro05
+    name: AgentBell
+  name_template: "AgentBell {{ .Tag }}"
+  prerelease: auto
+
+scoops:
+  - name: agentbell
+    ids: [agentbell]
+    repository:
+      owner: astro05
+      name: scoop-bucket
+    directory: bucket
+    homepage: https://github.com/astro05/AgentBell
+    description: Plays a sound when your AI coding agent is done, waiting for you, or stopped on an error.
+    license: MIT
+    skip_upload: auto
+
+winget:
+  - name: AgentBell
+    package_identifier: astro05.AgentBell
+    publisher: astro05
+    publisher_url: https://github.com/astro05
+    author: astro05
+    short_description: Plays a sound when your AI coding agent is done, waiting for you, or stopped on an error.
+    description: |-
+      AgentBell plays a sound, and can show a desktop notification, when an AI coding agent
+      finishes its turn, needs your input or permission, or stops on an error. Run
+      `agentbell setup` to add its hook to the agents on your machine.
+    homepage: https://github.com/astro05/AgentBell
+    license: MIT
+    license_url: https://github.com/astro05/AgentBell/blob/main/LICENSE
+    release_notes_url: "https://github.com/astro05/AgentBell/releases/tag/{{ .Tag }}"
+    tags: [ai, agents, cli, notifications, sound]
+    ids: [agentbell]
+    skip_upload: auto
+    repository:
+      owner: astro05
+      name: winget-pkgs
+      branch: "agentbell-{{ .Version }}"
+      pull_request:
+        enabled: true
+        base:
+          owner: microsoft
+          name: winget-pkgs
+          branch: master

@@ -92,3 +92,22 @@ func removeRegistration(appID string) error {
 // RemoveAppRegistration deletes the app ID that Desktop notifications registered for this user.
 // It is safe to call when there is none.
 func RemoveAppRegistration() error { return removeRegistration(toastAppID) }
+
+// AppIDState is the state of the toast app ID, for doctor: "registered", "not registered" (it is
+// registered with the first toast), or why it can't be told.
+func AppIDState() string { return appIDState(toastAppID) }
+
+func appIDState(appID string) string {
+	key, err := registry.OpenKey(registry.CURRENT_USER, appIDsKey+`\`+appID, registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return "not registered"
+	}
+	if err != nil {
+		return "can't be read: " + err.Error()
+	}
+	defer func() { _ = key.Close() }()
+	if _, _, err := key.GetStringValue("DisplayName"); err != nil {
+		return "not registered"
+	}
+	return "registered"
+}

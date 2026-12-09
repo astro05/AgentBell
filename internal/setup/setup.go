@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/astro05/AgentBell/internal/alert"
 	"github.com/astro05/AgentBell/internal/applog"
 	"github.com/astro05/AgentBell/internal/cli"
 	"github.com/astro05/AgentBell/internal/setup/edit"
@@ -21,6 +22,8 @@ type Deps struct {
 	Hook         func(env cli.Env, sys System) HookCommand // how Hooks call AgentBell (NewHookCommand)
 	// RemoveAppRegistration is alert.RemoveAppRegistration: what `uninstall --purge` also undoes.
 	RemoveAppRegistration func() error
+	// Dispatch is Alerter.Dispatch: how the Wrapper gives its Alert (D12).
+	Dispatch func(ctx context.Context, env cli.Env, r alert.Request) alert.Outcome
 }
 
 // Setup holds Setup's commands.
@@ -31,7 +34,7 @@ func New(d Deps) *Setup { return &Setup{deps: d} }
 
 // Commands returns the commands Setup adds to the command line.
 func (s *Setup) Commands() []cli.Command {
-	return []cli.Command{s.setupCommand(), s.uninstallCommand(), s.statusCommand()}
+	return []cli.Command{s.setupCommand(), s.uninstallCommand(), s.statusCommand(), s.runCommand()}
 }
 
 // The codes Setup gives itself (SPEC-Setup-001 §4.2), and SPEC-001's for a missing terminal.

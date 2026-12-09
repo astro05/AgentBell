@@ -1,0 +1,118 @@
+# Release on a version tag (SPEC-Distribution-001 D4, D5, D14). The same checks as CI run first on
+# all three OSes; GoReleaser then builds into dist/ without publishing; the sizes are checked,
+# checksums.txt is signed and the archives attested; publishing comes last, so a failing step
+# publishes nothing. A pre-release tag (v1.1.0-rc.1) makes a GitHub pre-release only.
+#
+# Secrets: TAP_GITHUB_TOKEN only, a token that can write to astro05/homebrew-tap,
+# astro05/scoop-bucket and the fork astro05/winget-pkgs. Signing is keyless.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+jobs:
+  checks:
+    name: checks (${{ matrix.os }})
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+      - name: gofmt
+        shell: bash
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: go vet
+        run: go vet ./...
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+      - name: dbus-daemon, for the D-Bus notifier's test
+        if: runner.os == 'Linux'
+        run: command -v dbus-daemon || (sudo apt-get update && sudo apt-get install -y dbus)
+      - name: PSScriptAnalyzer, for the install.ps1 test
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+      - name: go test
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then go test ./...; else go test -race ./...; fi
+
+  release:
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the GitHub release
+      id-token: write # keyless signing and provenance
+      attestations: write # provenance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the release notes read the history since the previous tag
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: go-licenses, for THIRD_PARTY_NOTICES.txt
+        run: go install github.com/google/go-licenses/v2@v2.0.1
+      - name: syft, for the SBOMs
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+      - name: goreleaser (builds into dist/, publishes nothing)
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: v2.20.5
+          args: release --clean --skip=publish
+      - name: size gate (10 MiB per binary)
+        run: go run ./tools/checksize dist
+      - name: Scoop manifest with checkver and autoupdate
+        run: sh packaging/publish.sh scoop-manifest dist
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: sign checksums.txt (cosign sign-blob, keyless)
+        run: cosign sign-blob --yes --bundle dist/checksums.txt.sigstore.json dist/checksums.txt
+      - name: attest the archives' provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.zip
+      - name: publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -- --verify-tag --title "AgentBell $TAG"
+          case "$TAG" in *-*) set -- "$@" --prerelease ;; esac
+          if [ -s dist/CHANGELOG.md ]; then set -- "$@" --notes-file dist/CHANGELOG.md; else set -- "$@" --generate-notes; fi
+          gh release create "$TAG" "$@" dist/*.tar.gz dist/*.zip dist/checksums.txt dist/checksums.txt.sigstore.json dist/*.sbom.json
+      - name: publish the Homebrew formula to astro05/homebrew-tap
+        if: ${{ !contains(github.ref_name, '-') }}
+        env:
+          GH_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: sh packaging/publish.sh formula "${TAG#v}" dist
+      - name: publish the Scoop manifest to astro05/scoop-bucket
+        if: ${{ !contains(github.ref_name, '-') }}
+        env:
+          GH_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: sh packaging/publish.sh scoop "${TAG#v}" dist
+      - name: publish the WinGet manifests (pull request from astro05/winget-pkgs to microsoft/winget-pkgs)
+        if: ${{ !contains(github.ref_name, '-') }}
+        env:
+          GH_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: sh packaging/publish.sh winget "${TAG#v}" dist

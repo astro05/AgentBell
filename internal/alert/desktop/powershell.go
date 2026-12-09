@@ -4,8 +4,8 @@ package desktop
 
 import (
 	"encoding/base64"
-	"encoding/binary"
-	"unicode/utf16"
+
+	"github.com/astro05/AgentBell/internal/platform"
 )
 
 // The app ID of Windows PowerShell itself: Windows knows it on every machine, so a toast shown
@@ -45,13 +45,7 @@ $toast.Group = '` + toastGroup + `'
 `
 }
 
-// encodedCommand returns script as the value of PowerShell's -EncodedCommand: base64 of UTF-16,
-// low byte first. The script then needs no quoting on any command line.
-func encodedCommand(script string) string {
-	units := utf16.Encode([]rune(script))
-	b := make([]byte, 0, 2*len(units))
-	for _, u := range units {
-		b = binary.LittleEndian.AppendUint16(b, u)
-	}
-	return base64.StdEncoding.EncodeToString(b)
+// powerShellArgs are the arguments, after its path, with which Windows PowerShell shows n.
+func powerShellArgs(n Notification) []string {
+	return []string{"-NoProfile", "-NonInteractive", "-EncodedCommand", platform.PowerShellEncoded(toastScript(n))}
 }

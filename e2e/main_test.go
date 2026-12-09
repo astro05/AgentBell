@@ -15,7 +15,18 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/astro05/AgentBell/internal/platform"
 )
+
+// skipInWSL skips a test of the Linux players and notifiers when it runs in WSL, where AgentBell
+// uses the Windows host's (SPEC-Alert-001 D8). CI runs it on plain Linux.
+func skipInWSL(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "linux" && platform.IsWSL(os.ReadFile, os.Getenv) {
+		t.Skip("WSL alerts through the Windows host: this test of the Linux players runs on plain Linux")
+	}
+}
 
 // How long a build, and one run of agentbell, may take before the test gives up on it.
 const (
@@ -39,6 +50,9 @@ const (
 )
 
 func TestMain(m *testing.M) {
+	fakeAgentbell()          // the agentbell the installers download
+	sleepHelper(os.Args[1:]) // a program that keeps running
+	runHelper(os.Args[1:])   // the Wrapper's command
 	if len(os.Args) == 2 {
 		switch os.Args[1] {
 		case helperVersion:

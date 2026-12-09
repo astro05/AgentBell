@@ -44,6 +44,10 @@ jobs:
       - name: dbus-daemon, for the private session bus of the D-Bus notifier's test
         if: runner.os == 'Linux'
         run: command -v dbus-daemon || (sudo apt-get update && sudo apt-get install -y dbus)
+      - name: PSScriptAnalyzer, which the install.ps1 test runs (SPEC-Distribution-001-AC-22)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
       - name: go test
         shell: bash
         run: |
@@ -52,6 +56,39 @@ jobs:
           else
             go test -race ./...
           fi
+
+  installers: # SPEC-Distribution-001-AC-17; the installers themselves run in the e2e tests above
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: shellcheck install.sh and the release's publish script as POSIX sh
+        run: shellcheck --version && shellcheck -s sh install/install.sh packaging/publish.sh
+
+  release-check: # SPEC-Distribution-001 E1: the release as release.yml builds it, unpublished
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: go-licenses, for THIRD_PARTY_NOTICES.txt
+        run: go install github.com/google/go-licenses/v2@v2.0.1
+      - name: syft, for the SBOMs
+        uses: anchore/sbom-action/download-syft@v0.24.4
+      - name: goreleaser snapshot
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: v2.20.5
+          args: release --snapshot --clean --skip=publish,sign
+      - name: Scoop manifest with checkver and autoupdate
+        run: sh packaging/publish.sh scoop-manifest dist
+      - name: releasecheck
+        env:
+          AGENTBELL_RELEASE_DIST: ${{ github.workspace }}/dist
+        run: go test -count=1 -v ./tools/releasecheck
 
   cross-build: # SPEC-001-AC-42
     runs-on: ubuntu-latest

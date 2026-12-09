@@ -36,7 +36,6 @@ const appName = "AgentBell"
 // script or a command line (INV-06).
 func Select(goos string, wsl bool, stateDir string, getenv func(string) string,
 	lookPath func(string) (string, error), stat func(string) (fs.FileInfo, error)) []Notifier {
-	_ = wsl // WSL gets the Windows host's notifier with SPEC-Alert-001 AC-35
 	exists := func(path string) bool {
 		_, err := stat(path)
 		return err == nil
@@ -55,7 +54,7 @@ func Select(goos string, wsl bool, stateDir string, getenv func(string) string,
 		if root := getenv("SystemRoot"); root != "" {
 			if path := root + `\System32\WindowsPowerShell\v1.0\powershell.exe`; exists(path) {
 				notifiers = append(notifiers, program{name: "PowerShell", argv: func(n Notification) []string {
-					return []string{path, "-NoProfile", "-NonInteractive", "-EncodedCommand", encodedCommand(toastScript(n))}
+					return append([]string{path}, powerShellArgs(n)...)
 				}})
 			}
 		}
@@ -64,6 +63,15 @@ func Select(goos string, wsl bool, stateDir string, getenv func(string) string,
 			return []string{path, "-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", n.Title, n.Body}
 		})
 	case "linux":
+		if wsl {
+			// The toast of the Windows host's Windows PowerShell, under its own app ID (D8).
+			if path := platform.HostPowerShell(lookPath, stat); path != "" {
+				notifiers = append(notifiers, program{name: "powershell.exe", argv: func(n Notification) []string {
+					return append([]string{path}, powerShellArgs(n)...)
+				}})
+			}
+			break
+		}
 		address := getenv("DBUS_SESSION_BUS_ADDRESS")
 		if runtimeDir := getenv("XDG_RUNTIME_DIR"); address == "" && runtimeDir != "" && exists(runtimeDir+"/bus") {
 			address = "unix:path=" + runtimeDir + "/bus"

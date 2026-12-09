@@ -11,3 +11,6 @@ func toastNotifier() Notifier { return unsupported{name: "toast"} }
 // RemoveAppRegistration deletes the app ID that Desktop notifications registered on Windows.
 // There is none on other OSes.
 func RemoveAppRegistration() error { return nil }
+
+// AppIDState is the state of the toast app ID, for doctor: "" on OSes without one.
+func AppIDState() string { return "" }
