@@ -186,6 +186,8 @@ func TestCline(t *testing.T) {
 			args, _ := os.ReadFile(filepath.Join(out, "args"))
 			stdin, _ := os.ReadFile(filepath.Join(out, "stdin"))
 			got, _ := os.ReadFile(filepath.Join(out, "user.json"))
+			// No data on stdin: PowerShell may still write its encoding's byte order mark.
+			stdin = bytes.TrimPrefix(stdin, []byte{0xEF, 0xBB, 0xBF})
 			if string(args) != "notify\x1f--agent\x1fcline\x1f--event\x1fdone\n" || strings.TrimSpace(string(stdin)) != "" || string(got) != payload {
 				t.Errorf("agentbell got %q with stdin %q, the user's lines %q; want notify --agent cline --event done, no stdin, and the whole payload", args, stdin, got)
 			}
