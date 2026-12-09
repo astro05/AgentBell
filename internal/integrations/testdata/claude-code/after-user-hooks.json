@@ -1,0 +1,75 @@
+{
+  "permissions": {
+    "allow": ["Bash(npm run test:*)"],
+    "deny": []
+  },
+  "env": {
+    "EXAMPLE_API_KEY": "fixture-key-0123456789"
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "say done" }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/agent bell é/agentbell",
+            "args": [
+              "notify",
+              "--agent",
+              "claude-code",
+              "--event",
+              "done"
+            ],
+            "async": true,
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "permission_prompt|elicitation_dialog|agent_needs_input",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/agent bell é/agentbell",
+            "args": [
+              "notify",
+              "--agent",
+              "claude-code",
+              "--event",
+              "waiting"
+            ],
+            "async": true,
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/agent bell é/agentbell",
+            "args": [
+              "notify",
+              "--agent",
+              "claude-code",
+              "--event",
+              "error"
+            ],
+            "async": true,
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "model": "opus"
+}

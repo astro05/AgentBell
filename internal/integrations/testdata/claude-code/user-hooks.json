@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "allow": ["Bash(npm run test:*)"],
+    "deny": []
+  },
+  "env": {
+    "EXAMPLE_API_KEY": "fixture-key-0123456789"
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "say done" }
+        ]
+      }
+    ]
+  },
+  "model": "opus"
+}

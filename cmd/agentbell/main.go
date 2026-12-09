@@ -5,18 +5,24 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
+	"time"
+	"unicode"
 
 	"github.com/astro05/AgentBell/internal/alert"
 	"github.com/astro05/AgentBell/internal/alert/desktop"
 	"github.com/astro05/AgentBell/internal/alert/sound"
 	"github.com/astro05/AgentBell/internal/cli"
+	"github.com/astro05/AgentBell/internal/platform"
+	"github.com/astro05/AgentBell/internal/setup"
 )
 
 // Set by release builds with -ldflags -X (SPEC-Distribution-001 D3); empty in development builds.
@@ -31,8 +37,19 @@ func main() {
 	// The signal is taken and dropped, not ignored: an ignored signal stays ignored in every
 	// program AgentBell starts, and a player or a wrapped command must keep its own behaviour.
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
-	alerter := alert.New(alert.Deps{Players: players, Notifiers: notifiers})
-	code := cli.Run(ctx, alerter.Commands(), os.Args[1:], cli.Env{
+	known := agents()
+	mappers := make([]alert.EventMapper, len(known))
+	for i, in := range known {
+		mappers[i] = in
+	}
+	alerter := alert.New(alert.Deps{Mappers: mappers, Players: players, Notifiers: notifiers})
+	installer := setup.New(setup.Deps{
+		Integrations:          known,
+		System:                system,
+		Hook:                  hook,
+		RemoveAppRegistration: removeAppRegistration,
+	})
+	code := cli.Run(ctx, append(alerter.Commands(), installer.Commands()...), os.Args[1:], cli.Env{
 		Stdin:  os.Stdin,
 		Stdout: os.Stdout,
 		Stderr: os.Stderr,
@@ -41,6 +58,59 @@ func main() {
 	})
 	stop()
 	os.Exit(code)
+}
+
+// system returns what Integrations may read of this machine.
+func system(env cli.Env) setup.System {
+	home, _ := os.UserHomeDir() // "" without one: no Agent's folder is found there
+	return setup.NewSystem(runtime.GOOS, home, env.Getenv, agentVersion)
+}
+
+// How long an Agent's version command may take (SPEC-Setup-001 D13).
+const versionWait = 2 * time.Second
+
+// agentVersion runs an Agent's version command and returns the first line it prints; "" when it
+// fails, prints nothing, or takes longer than versionWait.
+func agentVersion(ctx context.Context, argv []string) string {
+	ctx, cancel := context.WithTimeout(ctx, versionWait)
+	defer cancel()
+	out := &firstBytes{max: versionLength}
+	if code, err := platform.RunBounded(ctx, argv, platform.RunOptions{Stdout: out}); err != nil || code != 0 {
+		return ""
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(out.kept.String()), "\n")
+	// What another program printed goes to the user's terminal only as plain text.
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, line))
+}
+
+// The most of a version command's output that is kept: a version is short.
+const versionLength = 200
+
+// firstBytes keeps the first max bytes written to it and drops the rest.
+type firstBytes struct {
+	kept bytes.Buffer
+	max  int
+}
+
+func (f *firstBytes) Write(p []byte) (int, error) {
+	if room := f.max - f.kept.Len(); room > 0 {
+		f.kept.Write(p[:min(room, len(p))])
+	}
+	return len(p), nil
+}
+
+// hook returns how Hooks call this program (SPEC-Setup-001 D6).
+func hook(_ cli.Env, sys setup.System) setup.HookCommand {
+	running, err := os.Executable()
+	if err != nil {
+		running = os.Args[0]
+	}
+	return setup.NewHookCommand(running, sys.LookPath, setup.SameFile)
 }
 
 // players returns the players that can play a Sound on this machine right now.

@@ -49,14 +49,15 @@ func TestShortHelp(t *testing.T) {
 			t.Errorf("first line %q is not the usage line", first)
 		}
 		listed := listedCommands(r.stdout)
-		for _, name := range []string{"notify", "test", "config", "help", "version"} {
+		commands := []string{"notify", "test", "setup", "uninstall", "status", "config", "help", "version"}
+		for _, name := range commands {
 			if listed[name] == "" {
 				t.Errorf("command %q is not listed with a summary", name)
 			}
 		}
 		// The internal command of the background alert process is Hidden.
-		if len(listed) != 5 || strings.Contains(r.stdout, "_alert") {
-			t.Errorf("listed commands %v, in %q; want exactly notify, test, config, help and version", listed, r.stdout)
+		if len(listed) != len(commands) || strings.Contains(r.stdout, "_alert") {
+			t.Errorf("listed commands %v, in %q; want exactly %q", listed, r.stdout, commands)
 		}
 	})
 }

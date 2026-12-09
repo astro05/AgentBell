@@ -1,0 +1,8 @@
+{
+  "session_id": "0b7c1a52-5e0f-4b8e-9a51-3f6f6f1d2c11",
+  "transcript_path": "/home/dev/.claude/projects/app/0b7c1a52.jsonl",
+  "cwd": "/home/dev/app",
+  "permission_mode": "default",
+  "hook_event_name": "Stop",
+  "stop_hook_active": false
+}

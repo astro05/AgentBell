@@ -1,0 +1,17 @@
+{
+    "model": "sonnet",
+    "hooks": {
+        "Notification": [
+            {
+                "matcher": "idle_prompt",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "notify-send idle"
+                    }
+                ]
+            }
+        ]
+    },
+    "includeCoAuthoredBy": false
+}

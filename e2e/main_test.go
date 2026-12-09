@@ -31,7 +31,26 @@ var agentbell string
 // agentbell are then both cross-compiled elsewhere). Tests that need to build are skipped.
 const prebuiltVar = "AGENTBELL_E2E_BIN"
 
+// The test binary also plays the version command of a fake Agent: one that answers, and one that
+// never does.
+const (
+	helperVersion = "e2e-agent-version"
+	helperHang    = "e2e-agent-hangs"
+)
+
 func TestMain(m *testing.M) {
+	if len(os.Args) == 2 {
+		switch os.Args[1] {
+		case helperVersion:
+			fmt.Println("fake-agent 4.5.6")
+			fmt.Println("a second line that nobody wants")
+			_ = os.Stdout.Close() // not left to the exit: a -race binary sleeps before it exits
+			os.Exit(0)
+		case helperHang:
+			time.Sleep(2 * runTimeout)
+			os.Exit(0)
+		}
+	}
 	dir, err := os.MkdirTemp("", "agentbell-e2e-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -56,8 +75,9 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// build compiles cmd/agentbell into dir the way releases do (CGO_ENABLED=0), with optional -ldflags.
-func build(ctx context.Context, dir, ldflags string) (string, error) {
+// build compiles cmd/agentbell into dir the way releases do (CGO_ENABLED=0), with optional -ldflags
+// and build tags.
+func build(ctx context.Context, dir, ldflags string, tags ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, buildTimeout)
 	defer cancel()
 	out := filepath.Join(dir, "agentbell")
@@ -67,6 +87,9 @@ func build(ctx context.Context, dir, ldflags string) (string, error) {
 	args := []string{"build", "-o", out}
 	if ldflags != "" {
 		args = append(args, "-ldflags", ldflags)
+	}
+	if len(tags) > 0 {
+		args = append(args, "-tags", strings.Join(tags, ","))
 	}
 	args = append(args, "github.com/astro05/AgentBell/cmd/agentbell")
 	cmd := exec.CommandContext(ctx, "go", args...)
