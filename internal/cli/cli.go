@@ -155,7 +155,11 @@ func run(ctx context.Context, cmd Command, args []string, env Env, started time.
 	shown, record := failure(err, env.Log)
 	record.Cmd = strings.TrimPrefix(cmd.Name, "_") // an internal command, by its plain name
 	record.DurationMs = env.Now().Sub(started).Milliseconds()
-	env.Log.Write(record)
+	// A command run with --dry-run writes nothing anywhere, so not the record of its failure
+	// either (SPEC-Setup-001 INV-07).
+	if dry := fs.Lookup(flagDryRun); dry == nil || dry.Value.String() != "true" {
+		env.Log.Write(record)
+	}
 	return report(env.Stderr, shown, cmd.Name)
 }
 
@@ -265,6 +269,8 @@ func unknownCommand(name string, commands []Command) *Error {
 const (
 	flagVerbose = "verbose"
 	flagNoColor = "no-color"
+	// flagDryRun is no global flag: the commands that have it promise to write nothing with it.
+	flagDryRun = "dry-run"
 )
 
 func isGlobalFlag(arg string) bool {
@@ -318,6 +324,10 @@ func didYouMean(typed string, names []string) string {
 	}
 	return fmt.Sprintf("; did you mean %q?", best)
 }
+
+// Suggest is the end of an "unknown …" message for something typed that is none of names:
+// `; did you mean "x"?` for the closest name, or "" when none is close.
+func Suggest(typed string, names []string) string { return didYouMean(typed, names) }
 
 // editDistance counts the letters to add, drop or change to turn a into b, where two
 // neighbouring letters that swapped places count as one change ("hlep" → "help").

@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: MIT
+
+package setup
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/astro05/AgentBell/internal/cli"
+)
+
+func (s *Setup) uninstallCommand() cli.Command {
+	var o options
+	return cli.Command{
+		Name:    "uninstall",
+		Summary: "Take AgentBell's hooks out of your agents",
+		Usage: `Usage: agentbell uninstall (--agents <id,…> | --all) [--purge] [--dry-run] [--yes] [--json]
+
+Removes AgentBell's hooks from the settings of the agents you name, and nothing
+else in those files. A file that nothing else changed since setup is as it was
+before, byte for byte, and its backup is deleted; otherwise the backup stays
+and is named. The agentbell program itself is not removed: the README says how,
+under "Uninstall".
+
+Flags:
+  --agents <id,…>   the agents to take the hooks out of
+  --all             every agent that has a hook of AgentBell's
+  --purge           also delete AgentBell's own settings, log and cache
+  --dry-run         show what would change, and write nothing
+  --yes             don't ask before writing
+  --json            print one JSON document instead of text
+`,
+		Flags: func(fs *flag.FlagSet) {
+			o.flags(fs)
+			fs.BoolVar(&o.purge, "purge", false, "")
+		},
+		Run: func(ctx context.Context, env cli.Env, args []string) error {
+			if len(args) > 0 {
+				return cli.ExtraArgument(args[0])
+			}
+			picked, named, err := s.pick(env, o.sel)
+			if err != nil {
+				return err
+			}
+			sys := s.deps.System(env)
+			todo, touched := planRemoval(ctx, sys, picked, named)
+			out := env.Stdout
+			if o.asJSON {
+				out = io.Discard // the one JSON document is all that stdout gets
+			}
+			if len(todo) == 0 {
+				fmt.Fprintln(out, "Nothing to remove.")
+			}
+			also := ""
+			if o.purge {
+				also = "AgentBell's own settings, log and cache"
+			}
+			applied, err := s.carryOut(ctx, env, "uninstall", o, todo, touched, also, nil)
+			if !applied && !o.dryRun {
+				return err // nobody to ask, or the answer was no
+			}
+			switch {
+			case !o.purge || !applied:
+			case err != nil:
+				// The log tells what went wrong, and the settings are needed to try again.
+				fmt.Fprintln(env.Stderr, "agentbell: AgentBell's own settings, log and cache are kept: not every agent's hooks could be removed")
+			default:
+				s.purge(env, out)
+			}
+			fmt.Fprintln(out, `To remove the agentbell program itself, see "Uninstall" in the README.`)
+			return err
+		},
+	}
+}
+
+// planRemoval works out, for each picked Agent, what uninstall would do. Every file it changes
+// holds AgentBell's entries, so none is backed up now.
+func planRemoval(ctx context.Context, sys System, picked []Integration, named bool) (todo []*work, touched map[string]bool) {
+	touched = map[string]bool{}
+	for _, in := range picked {
+		w := &work{in: in}
+		if in.Unsupported() != "" {
+			if named {
+				todo = append(todo, unsupported(w))
+			}
+			continue
+		}
+		changes, err := in.Remove(ctx, sys)
+		switch {
+		case err != nil:
+			w.failed(err, "")
+		case len(changes) == 0 && !named:
+			continue // --all is every Agent that has a Hook
+		case len(changes) == 0:
+			w.result = resultNothing
+		default:
+			w.result, w.changes = resultRemoved, changes
+			for _, c := range changes {
+				touched[c.Path] = true
+			}
+		}
+		todo = append(todo, w)
+	}
+	return todo, touched
+}
+
+// purge deletes what AgentBell keeps for itself: its config file, its state and cache folders,
+// and the app ID of its Desktop notifications on Windows (§3.3). Never the program.
+func (s *Setup) purge(env cli.Env, out io.Writer) {
+	failed := false
+	if file := env.Dirs.ConfigFile; file != "" {
+		if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
+			failed = true
+		}
+	}
+	// The cache first: on Windows it lies inside the state folder.
+	for _, dir := range []string{env.Dirs.Cache, env.Dirs.State} {
+		if dir == "" {
+			continue // an unknown folder is no path (SPEC-001 EC-21)
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			failed = true
+		}
+	}
+	if s.deps.RemoveAppRegistration != nil && s.deps.RemoveAppRegistration() != nil {
+		failed = true
+	}
+	if failed {
+		fmt.Fprintln(env.Stderr, "agentbell: warning: some of AgentBell's own files couldn't be deleted")
+		return
+	}
+	fmt.Fprintln(out, "Deleted AgentBell's own settings, log and cache.")
+}
