@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"time"
 )
@@ -17,23 +18,50 @@ const (
 	formatExtensible = 0xFFFE // the real tag is the start of the sub-format field
 )
 
-var errNotWAV = errors.New("not a WAV file")
+// maxFileSize is the largest Sound file AgentBell plays (SPEC-Alert-001 §3.1).
+const maxFileSize = 10 << 20
 
-// File reads the header of the WAV file at path and returns it as a Sound. A file that can't be
-// read, or isn't RIFF/WAVE with PCM or IEEE-float data, gives an *Error with CodeSoundFile.
+// Why a Sound file can't be used. The texts go into the log and into `test`'s output: they are
+// in the user's words, and never hold the file's path.
+var (
+	errNotFound   = errors.New("file not found")
+	errUnreadable = errors.New("the file can't be read")
+	errTooLarge   = errors.New("larger than 10 MiB")
+	errNotWAV     = errors.New("not a WAV file")
+)
+
+// File reads the header of the WAV file at path and returns it as a Sound. A file that is
+// missing, can't be read, is larger than 10 MiB, or isn't RIFF/WAVE with PCM or IEEE-float data
+// gives an *Error with CodeSoundFile, whose Err says which of these it is.
 func File(path string) (Sound, error) {
+	reject := func(why error) (Sound, error) { return Sound{}, &Error{Code: CodeSoundFile, Err: why} }
+	// Looked at before it is opened: opening a named pipe would wait for its writer.
+	info, err := os.Stat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return reject(errNotFound)
+	case err != nil:
+		return reject(errUnreadable)
+	case !info.Mode().IsRegular():
+		return reject(errNotWAV)
+	case info.Size() > maxFileSize:
+		return reject(errTooLarge)
+	}
 	f, err := os.Open(path)
 	if err != nil {
-		return Sound{}, &Error{Code: CodeSoundFile, Err: err}
+		return reject(errUnreadable)
 	}
 	defer f.Close() //nolint:errcheck // read-only: nothing is lost if the close fails
-	info, err := f.Stat()
-	if err != nil {
-		return Sound{}, &Error{Code: CodeSoundFile, Err: err}
+	// Its size again, of the file that was opened: it may not be the one looked at above.
+	if info, err = f.Stat(); err != nil {
+		return reject(errUnreadable)
+	}
+	if info.Size() > maxFileSize {
+		return reject(errTooLarge)
 	}
 	d, err := duration(f, info.Size())
 	if err != nil {
-		return Sound{}, &Error{Code: CodeSoundFile, Err: err}
+		return reject(err)
 	}
 	return Sound{Name: path, Path: path, Duration: d}, nil
 }

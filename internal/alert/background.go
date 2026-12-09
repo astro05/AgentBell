@@ -47,8 +47,16 @@ func (a *Alerter) alert(ctx context.Context, env cli.Env, r Request) {
 	ctx, cancel := context.WithTimeout(ctx, a.deadline)
 	defer cancel()
 
-	// Which Sound an Event gets comes with the configuration; until then it is the default one.
-	chime, _ := sound.BuiltIn(sound.Chime)
-	played := sound.Play(ctx, a.deps.Players(env), chime, env.Dirs.Cache)
-	logOutcome(env, logAlert, r, played.Outcome, played.Code, started)
+	if !env.Config.Sound.Enabled {
+		return // started for a Desktop notification alone, or by hand
+	}
+	// A file that can't be used is not the end of the Alert: chime plays instead, and the one
+	// record says so, unless playing has a failure of its own to report.
+	s, unusable := sound.Resolve(soundRef(env, r.Event))
+	played := sound.Play(ctx, a.deps.Players(env), s, env.Dirs.Cache)
+	code := played.Code
+	if code == "" && unusable != nil {
+		code = sound.CodeSoundFile
+	}
+	logOutcome(env, logAlert, r, played.Outcome, code, started)
 }

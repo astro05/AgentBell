@@ -61,6 +61,7 @@ type machine struct {
 	bell       bool              // there is a terminal whose bell can ring
 	startFails bool              // the background process can't be started
 	vars       map[string]string // environment variables
+	config     string            // the text of the config file; "": there is none
 	stdin      io.Reader         // nil: empty
 }
 
@@ -137,14 +138,24 @@ func (m machine) exec(t *testing.T, other func(*alert.Alerter) cli.Command, args
 	if other != nil {
 		commands = append(commands, other(alerter))
 	}
+	configFile := ""
+	if m.config != "" {
+		configFile = filepath.Join(state, "config.json")
+		if err := os.WriteFile(configFile, []byte(m.config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var stdout, stderr bytes.Buffer
 	got.exit = cli.Run(context.Background(), commands, args, cli.Env{
 		Stdin:  stdin,
 		Stdout: &stdout,
 		Stderr: &stderr,
 		Getenv: func(name string) string {
-			if name == "XDG_STATE_HOME" || name == "XDG_CACHE_HOME" || name == "LOCALAPPDATA" {
+			switch name {
+			case "XDG_STATE_HOME", "XDG_CACHE_HOME", "LOCALAPPDATA":
 				return state
+			case "AGENTBELL_CONFIG":
+				return configFile
 			}
 			return m.vars[name]
 		},

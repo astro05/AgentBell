@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"runtime"
+	"slices"
 
 	"github.com/astro05/AgentBell/internal/alert/sound"
 	"github.com/astro05/AgentBell/internal/cli"
@@ -30,7 +31,8 @@ func (a *Alerter) testCommand() cli.Command {
 		Summary: "Play each Sound, to check that alerts work on this machine",
 		Usage: `Usage: agentbell test [--json]
 
-Plays each Sound in turn and says how it was played, or why it wasn't.
+Plays each Sound in turn and says how it was played, or why it wasn't: the
+built-in Sounds, then each Sound file the configuration names.
 
 Flags:
   --json   print one JSON document instead of text
@@ -57,7 +59,7 @@ type testReport struct {
 // testStep is one thing `test` tried, and how it went.
 type testStep struct {
 	Step   string `json:"step"`   // "sound"
-	Sound  string `json:"sound"`  // the Sound's name
+	Sound  string `json:"sound"`  // the Sound's name: "chime", "bell", or a file's path
 	Result string `json:"result"` // "played", "beep", "bell" or "failed"
 	Method string `json:"method"` // the player that made a sound; "" when none did
 	Code   string `json:"code"`   // "" when the Sound played
@@ -67,10 +69,29 @@ type testStep struct {
 
 func (a *Alerter) runTest(ctx context.Context, env cli.Env, asJSON bool) error {
 	players := a.deps.Players(env)
+	// The steps, in order (§3.2): the built-in Sounds, then the files the user chose.
+	var steps []func() testStep
+	for _, s := range sound.BuiltIns() {
+		steps = append(steps, func() testStep { return testSound(ctx, players, s, env.Dirs.Cache) })
+	}
+	for _, path := range chosenFiles(env) {
+		steps = append(steps, func() testStep {
+			s, err := sound.File(path)
+			if err != nil {
+				step := testStep{Step: "sound", Sound: path, Result: "failed", Code: sound.CodeSoundFile, reason: "the file can't be used"}
+				if coded := (*sound.Error)(nil); errors.As(err, &coded) {
+					step.reason = coded.Err.Error()
+				}
+				return step
+			}
+			return testSound(ctx, players, s, env.Dirs.Cache)
+		})
+	}
+
 	report := testReport{SchemaVersion: 1}
 	// A failed write below means stdout was closed (`| head -1`): not an error (SPEC-001 EC-17).
-	for _, s := range sound.BuiltIns() {
-		step := testSound(ctx, players, s, env.Dirs.Cache)
+	for _, run := range steps {
+		step := run()
 		if err := ctx.Err(); err != nil {
 			return err // Ctrl+C
 		}
@@ -106,6 +127,23 @@ func (a *Alerter) runTest(ctx context.Context, env cli.Env, asJSON bool) error {
 		Exit:    exit,
 		Message: fmt.Sprintf("%d of %d test steps failed", report.Failed, len(report.Steps)),
 	}
+}
+
+// chosenFiles returns the Sound files the configuration names (sound.default, then the Events'
+// own, in the order done, waiting, error), each once.
+func chosenFiles(env cli.Env) []string {
+	// An Event without a Sound of its own names the default one again, which is listed once.
+	refs := []string{string(env.Config.Sound.Default)}
+	for _, e := range []Event{EventDone, EventWaiting, EventError} {
+		refs = append(refs, soundRef(env, e))
+	}
+	var files []string
+	for _, ref := range refs {
+		if _, builtIn := sound.BuiltIn(ref); !builtIn && !slices.Contains(files, ref) {
+			files = append(files, ref)
+		}
+	}
+	return files
 }
 
 // testSound plays s as an Alert would. With no usable player, the terminal bell stands in, and

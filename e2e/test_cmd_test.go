@@ -4,13 +4,16 @@ package e2e
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // playerSetup is an isolated environment for agentbell and what its fake players wrote.
@@ -66,6 +69,34 @@ func (s playerSetup) played(t *testing.T) []string {
 	return strings.Split(strings.TrimSpace(string(b)), "\n")
 }
 
+// wavFile writes a WAV file of silence, length long, as <dir>/<name>, and returns its path.
+func wavFile(t *testing.T, dir, name string, length time.Duration) string {
+	t.Helper()
+	const rate = 8000 // 8-bit mono: one byte a sample
+	le := binary.LittleEndian
+	data := bytes.Repeat([]byte{0x80}, int(length.Seconds()*rate)) // 8-bit silence is the middle value
+	file := append([]byte("RIFF"), le.AppendUint32(nil, uint32(36+len(data)))...)
+	file = append(file, "WAVEfmt "...)
+	file = le.AppendUint32(file, 16)
+	file = le.AppendUint16(file, 1) // PCM
+	file = le.AppendUint16(file, 1) // mono
+	file = le.AppendUint32(file, rate)
+	file = le.AppendUint32(file, rate) // bytes a second
+	file = le.AppendUint16(file, 1)    // bytes a frame
+	file = le.AppendUint16(file, 8)    // bits a sample
+	file = append(file, "data"...)
+	file = le.AppendUint32(file, uint32(len(data)))
+	file = append(file, data...)
+	path := filepath.Join(dir, name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, file, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func TestTestCommand(t *testing.T) {
 	t.Run("SPEC-Alert-001-AC-37 agentbell test plays each Sound and says how", func(t *testing.T) {
 		s := withPlayers(t, "pw-play", "afplay")
@@ -102,6 +133,89 @@ func TestTestCommand(t *testing.T) {
 			if b, err := os.ReadFile(strings.TrimPrefix(played[i], s.player+" ")); err != nil || !bytes.HasPrefix(b, []byte("RIFF")) {
 				t.Errorf("%s: the file the player got is not a WAV file (read error: %v)", name, err)
 			}
+		}
+	})
+
+	// The Desktop notification step of this AC comes with T-05.
+	t.Run("SPEC-Alert-001-AC-37 agentbell test also plays the Sound files the user chose", func(t *testing.T) {
+		s := withPlayers(t, "pw-play", "afplay")
+		s.environ = with(s.environ, map[string]string{configVar: filepath.Join(s.home, "config.json")})
+		set := func(key, value string) {
+			t.Helper()
+			if r := runIn(t, s.environ, agentbell, "config", "set", key, value); r.code != 0 {
+				t.Fatalf("config set %s %s: exit %d, stderr %q", key, value, r.code, r.stderr)
+			}
+		}
+		// A step's line when its Sound plays: on a Windows machine without an audio device
+		// (GitHub's runner) the OS beeps instead, and the step counts as failed (A3).
+		beeps := false
+		line := func(name string) string {
+			if beeps {
+				return `Sound "` + name + `"  not played: Windows played its default beep instead (E_SOUND_FAILED)` + "\n"
+			}
+			return `Sound "` + name + `"  played with ` + s.player + "\n"
+		}
+		failed := func(n, of int) string {
+			return "agentbell: " + strconv.Itoa(n) + " of " + strconv.Itoa(of) + " test steps failed (E_TEST_FAILED)\n"
+		}
+		// A folder with a space and letters outside ASCII (EC-30).
+		sounds := filepath.Join(t.TempDir(), "José Núñez", "Música 🔔")
+		own := wavFile(t, sounds, "my sound.wav", 200*time.Millisecond)
+		set("sound.done", own)
+		set("sound.error", own) // the same file for two Events: one step
+
+		r := runIn(t, s.environ, agentbell, "test")
+
+		beeps = runtime.GOOS == "windows" && r.code != 0
+		wantCode, wantErr := 0, ""
+		if beeps {
+			wantCode, wantErr = 1, failed(3, 3)
+		}
+		if want := line("chime") + line("bell") + line(own); r.code != wantCode || r.stdout != want || r.stderr != wantErr {
+			t.Fatalf("got exit %d, stdout %q, stderr %q; want exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr, wantCode, want, wantErr)
+		}
+		if runtime.GOOS != "windows" {
+			// The player got the user's file itself, not a copy.
+			if got := s.played(t); len(got) != 3 || got[2] != s.player+" "+own {
+				t.Errorf("the fake player ran as %q; want three runs, the last with %q", got, own)
+			}
+		}
+
+		// Files that can't be played: one that is no WAV file, and one that has gone since it was chosen.
+		mp3 := filepath.Join(sounds, "song.wav")
+		writeFile(t, mp3, "ID3\x04\x00\x00\x00\x00\x00\x00\xff\xfb\x90\x00 not a WAV")
+		gone := wavFile(t, sounds, "gone.wav", 200*time.Millisecond)
+		set("sound.default", mp3)
+		set("sound.waiting", gone)
+		if err := os.Remove(gone); err != nil {
+			t.Fatal(err)
+		}
+
+		r = runIn(t, s.environ, agentbell, "test")
+
+		// In the order default, done, waiting, error, after the built-in Sounds.
+		want := line("chime") + line("bell") +
+			`Sound "` + mp3 + `"  not played: not a WAV file (E_SOUND_FILE)` + "\n" +
+			line(own) +
+			`Sound "` + gone + `"  not played: file not found (E_SOUND_FILE)` + "\n"
+		wantCode, wantErr = 3, failed(2, 5)
+		if beeps {
+			wantCode, wantErr = 1, failed(5, 5)
+		}
+		if r.code != wantCode || r.stdout != want || r.stderr != wantErr {
+			t.Errorf("with two unusable files: exit %d, stdout %q, stderr %q; want exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr, wantCode, want, wantErr)
+		}
+
+		r = runIn(t, s.environ, agentbell, "test", "--json")
+		var doc testDocument
+		if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
+			t.Fatalf("test --json: stdout %q is not one JSON document: %v", r.stdout, err)
+		}
+		unusable := func(name string) testStep {
+			return testStep{Step: "sound", Sound: name, Result: "failed", Method: "", Code: "E_SOUND_FILE"}
+		}
+		if len(doc.Steps) != 5 || doc.Steps[2] != unusable(mp3) || doc.Steps[3].Sound != own || doc.Steps[3].Code == "E_SOUND_FILE" || doc.Steps[4] != unusable(gone) || r.code != wantCode {
+			t.Errorf("test --json: exit %d, steps %+v; want exit %d and, after chime and bell, %+v, the step of %q, and %+v", r.code, doc.Steps, wantCode, unusable(mp3), own, unusable(gone))
 		}
 	})
 

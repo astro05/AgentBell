@@ -5,6 +5,7 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -192,7 +193,6 @@ func TestNotifyByHand(t *testing.T) {
 }
 
 func TestNotifyIsSilent(t *testing.T) {
-	// The broken config.json of this AC comes with the configuration (T-04).
 	t.Run("SPEC-Alert-001-AC-01 notify exits 0 and prints nothing, whatever it is given", func(t *testing.T) {
 		send := func(text string) func(io.WriteCloser) {
 			return func(stdin io.WriteCloser) {
@@ -240,8 +240,27 @@ func TestNotifyIsSilent(t *testing.T) {
 			backgroundAlerts(t, s.home, 1)
 		}
 
-		// A state folder that can't be written: a file is in its place. No log, and still silent.
+		// A config file that can't be read: the Alert is given as on a machine without one, and
+		// the file is left as it is.
 		s := withPlayers(t, "pw-play", "afplay")
+		const broken = `{ "sound": { "enabled": false, ` // off, had it been readable
+		config := filepath.Join(s.home, "config.json")
+		writeFile(t, config, broken)
+		s.environ = with(s.environ, map[string]string{configVar: config})
+		r, _ := hook(t, s, nil, "notify", "--agent", "claude-code")
+		r.silent(t, "a broken config file")
+		if got := records(s.home, "notify"); !slices.Equal(got, handedOff("claude-code", "")) {
+			t.Errorf("a broken config file: the log has %q; want %q", got, handedOff("claude-code", ""))
+		}
+		if got := backgroundAlerts(t, s.home, 1); !slices.Contains(played(s, "claude-code", "done"), got[0]) {
+			t.Errorf("a broken config file: the background alert logged %q; want one of %q", got, played(s, "claude-code", "done"))
+		}
+		if got := readFile(t, config); got != broken {
+			t.Errorf("a broken config file: it now holds %q; want it untouched", got)
+		}
+
+		// A state folder that can't be written: a file is in its place. No log, and still silent.
+		s = withPlayers(t, "pw-play", "afplay")
 		state := filepath.Dir(logFile(s.home))
 		if err := os.MkdirAll(filepath.Dir(state), 0o755); err != nil {
 			t.Fatal(err)
@@ -249,7 +268,7 @@ func TestNotifyIsSilent(t *testing.T) {
 		if err := os.WriteFile(state, []byte("in the way"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		r, _ := hook(t, s, nil, "notify", "--agent", "claude-code")
+		r, _ = hook(t, s, nil, "notify", "--agent", "claude-code")
 		r.silent(t, "a state folder that can't be written")
 		if runtime.GOOS != "windows" { // the Alert still happens; only a fake player can show it
 			for range 250 {
@@ -330,8 +349,8 @@ func alive(dir string, wait time.Duration) (player, child bool) {
 }
 
 func TestBackgroundAlertEnds(t *testing.T) {
-	// The hanging notifier and the 30 s Sound of this AC come with T-05 and T-04. On Windows the
-	// player is the OS's own; internal/alert/background_test.go covers _alert there.
+	// The hanging notifier of this AC comes with T-05. On Windows the player is the OS's own;
+	// internal/alert/background_test.go covers _alert there.
 	const hung = "level=error cmd=alert agent=claude-code event=done outcome=sound-failed code=E_DEADLINE"
 	left := func(t *testing.T, beats string) {
 		t.Helper()
@@ -361,6 +380,39 @@ func TestBackgroundAlertEnds(t *testing.T) {
 		}
 		if got := s.played(t); len(got) != 1 {
 			t.Errorf("the players ran as %q; want one run", got)
+		}
+	})
+
+	// The built-in Sounds are short, so the player's own limit (the Sound's length + 2 s) ends a
+	// hanging player before _alert's deadline does. A Sound of the user's own can be longer.
+	t.Run("SPEC-Alert-001-AC-24 a Sound longer than the deadline is stopped at 5 s", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("needs fake players: Linux and macOS")
+		}
+		s := withPlayers(t, "pw-play", "afplay")
+		beats := t.TempDir()
+		long := wavFile(t, t.TempDir(), "long.wav", 30*time.Second)
+		config := filepath.Join(s.home, "config.json")
+		quoted, err := json.Marshal(long)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, config, `{"sound": {"default": `+string(quoted)+`}}`)
+		// The fake player "plays" for as long as the clip lasts: it hangs for 30 s.
+		s.environ = with(s.environ, map[string]string{"FAKE_PLAYER_HANGS": beats, configVar: config})
+
+		r, took := hook(t, s, nil, "_alert", "--agent", "claude-code", "--event", "done")
+
+		r.silent(t, "_alert")
+		if took < 4500*time.Millisecond || took > 5500*time.Millisecond {
+			t.Errorf("_alert took %v; want it to stop the Sound at its deadline of 5 s", took)
+		}
+		left(t, beats)
+		if got := records(s.home, "alert"); !slices.Equal(got, []string{hung}) {
+			t.Errorf("the log has %q; want %q", got, hung)
+		}
+		if got := s.played(t); !slices.Equal(got, []string{s.player + " " + long}) {
+			t.Errorf("the players ran as %q; want one run with %q", got, long)
 		}
 	})
 

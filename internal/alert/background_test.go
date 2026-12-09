@@ -4,8 +4,12 @@ package alert_test
 
 import (
 	"context"
+	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -44,11 +48,23 @@ func (p hangingPlayer) Play(ctx context.Context, _ alert.Sound) error {
 	return &platform.Error{Code: platform.CodeDeadline, Err: context.Cause(ctx)}
 }
 
+// timedPlayer is a player that notes how long it was given, and plays nothing.
+type timedPlayer struct {
+	until *time.Time // the deadline it was given
+}
+
+func (timedPlayer) Name() string { return "timed" }
+
+func (p timedPlayer) Play(ctx context.Context, _ alert.Sound) error {
+	*p.until, _ = ctx.Deadline()
+	return nil
+}
+
 func TestBackgroundAlertEnds(t *testing.T) {
 	// e2e/notify_test.go runs the binary against hanging programs on Linux and macOS, where the
 	// player's own cap (the Sound's length + 2 s) ends them. This is the deadline of _alert
-	// itself, on every OS, shortened so the test needn't wait for it. The hanging notifier and
-	// the 30 s Sound of this AC come with T-05 and T-04.
+	// itself, on every OS, shortened so the test needn't wait for it. The hanging notifier of
+	// this AC comes with T-05.
 	t.Run("SPEC-Alert-001-AC-24 _alert ends at its deadline when its player hangs", func(t *testing.T) {
 		if alert.AlertDeadline != 5*time.Second {
 			t.Errorf("the background alert process may run for %v; want 5 s (INV-03)", alert.AlertDeadline)
@@ -67,6 +83,22 @@ func TestBackgroundAlertEnds(t *testing.T) {
 			t.Errorf("the player was given until %v after the start; want the deadline of _alert, %v", until.Sub(started), deadline)
 		}
 		if want := []string{"level=error cmd=alert agent=codex event=done outcome=sound-failed code=E_DEADLINE"}; !slices.Equal(got.log, want) {
+			t.Errorf("the log has %q; want %q", got.log, want)
+		}
+	})
+
+	t.Run("SPEC-Alert-001-AC-24 a 30 s Sound is given until _alert's deadline, not its own length", func(t *testing.T) {
+		long := wavFile(t, 30*time.Second)
+		var until time.Time
+		started := time.Now()
+
+		got := machine{players: []alert.Player{timedPlayer{&until}}, config: soundConfig(t, map[string]any{"default": long})}.run(t, "_alert", "--agent", "codex", "--event", "done")
+
+		got.silent(t, "_alert")
+		if given := until.Sub(started); given < 4*time.Second || given > 6*time.Second {
+			t.Errorf("the player was given %v for a 30 s Sound; want _alert's deadline of 5 s", given)
+		}
+		if want := []string{"level=info cmd=alert agent=codex event=done outcome=sound-played:timed code="}; !slices.Equal(got.log, want) {
 			t.Errorf("the log has %q; want %q", got.log, want)
 		}
 	})
@@ -99,6 +131,109 @@ func TestBackgroundAlertArguments(t *testing.T) {
 		got := machine{players: []alert.Player{scriptedPlayer{"pw-play", nil, &asked}}}.run(t, "_alert", "--agent", "", "--event", "waiting")
 		if want := []string{"level=info cmd=alert agent= event=waiting outcome=sound-played:pw-play code="}; !slices.Equal(got.log, want) || len(asked) != 1 {
 			t.Errorf("no Agent: the log has %q, %d Sounds played; want %q and one", got.log, len(asked), want)
+		}
+	})
+}
+
+// wavFile writes a WAV file of silence, length long, and returns its path.
+func wavFile(t *testing.T, length time.Duration) string {
+	t.Helper()
+	const rate = 8000 // 8-bit mono: one byte a sample
+	le := binary.LittleEndian
+	data := make([]byte, int(length.Seconds()*rate))
+	file := append([]byte("RIFF"), le.AppendUint32(nil, uint32(36+len(data)))...)
+	file = append(file, "WAVEfmt "...)
+	file = le.AppendUint32(file, 16)
+	file = le.AppendUint16(file, 1) // PCM
+	file = le.AppendUint16(file, 1) // mono
+	file = le.AppendUint32(file, rate)
+	file = le.AppendUint32(file, rate) // bytes a second
+	file = le.AppendUint16(file, 1)    // bytes a frame
+	file = le.AppendUint16(file, 8)    // bits a sample
+	file = append(file, "data"...)
+	file = le.AppendUint32(file, uint32(len(data)))
+	file = append(file, data...)
+	path := filepath.Join(t.TempDir(), "my sound.wav")
+	if err := os.WriteFile(path, file, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// soundConfig is a config file with these values under "sound".
+func soundConfig(t *testing.T, settings map[string]any) string {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{"sound": settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// The sound package's test checks which Sound a SoundRef names. This checks the other half: the
+// background process plays the Sound of its Event, and logs a file it couldn't use.
+func TestBackgroundAlertSound(t *testing.T) {
+	t.Run("SPEC-Alert-001-AC-18 _alert plays the Event's own Sound, else the default one, and chime for a file it can't use", func(t *testing.T) {
+		wav := wavFile(t, 300*time.Millisecond)
+		missing := filepath.Join(t.TempDir(), "missing.wav")
+		mp3 := filepath.Join(t.TempDir(), "song.wav")
+		if err := os.WriteFile(mp3, []byte("ID3\x04\x00\x00\x00\x00\x00\x00\xff\xfb\x90\x00 not a WAV"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		huge := wavFile(t, 300*time.Millisecond)
+		if err := os.Truncate(huge, 50<<20); err != nil {
+			t.Fatal(err)
+		}
+		failed := errors.New("exit status 1")
+
+		for _, tc := range []struct {
+			name   string
+			config map[string]any
+			event  string
+			fails  bool // the player fails
+			asked  []string
+			log    []string
+		}{
+			{"the Event's own file", map[string]any{"default": "bell", "done": wav}, "done", false,
+				[]string{"pw-play " + wav},
+				[]string{"level=info cmd=alert agent=codex event=done outcome=sound-played:pw-play code="}},
+			{"no Sound of its own: the default", map[string]any{"default": "bell", "done": wav}, "waiting", false,
+				[]string{"pw-play bell"},
+				[]string{"level=info cmd=alert agent=codex event=waiting outcome=sound-played:pw-play code="}},
+			{"the Event's own built-in", map[string]any{"default": wav, "waiting": "bell"}, "waiting", false,
+				[]string{"pw-play bell"},
+				[]string{"level=info cmd=alert agent=codex event=waiting outcome=sound-played:pw-play code="}},
+			{"a missing file", map[string]any{"default": "bell", "error": missing}, "error", false,
+				[]string{"pw-play chime"},
+				[]string{"level=warn cmd=alert agent=codex event=error outcome=sound-played:pw-play code=E_SOUND_FILE"}},
+			{"an MP3", map[string]any{"default": "bell", "error": mp3}, "error", false,
+				[]string{"pw-play chime"},
+				[]string{"level=warn cmd=alert agent=codex event=error outcome=sound-played:pw-play code=E_SOUND_FILE"}},
+			{"a 50 MiB WAV", map[string]any{"default": "bell", "error": huge}, "error", false,
+				[]string{"pw-play chime"},
+				[]string{"level=warn cmd=alert agent=codex event=error outcome=sound-played:pw-play code=E_SOUND_FILE"}},
+			// What became of playing says more than the file that wasn't used.
+			{"a missing file, and chime doesn't play either", map[string]any{"error": missing}, "error", true,
+				[]string{"pw-play chime"},
+				[]string{"level=error cmd=alert agent=codex event=error outcome=sound-failed code=E_SOUND_FAILED"}},
+			// Started by hand, or for a Desktop notification alone.
+			{"the Sound is off", map[string]any{"enabled": false, "done": wav}, "done", false, nil, nil},
+		} {
+			var asked []string
+			player := scriptedPlayer{"pw-play", nil, &asked}
+			if tc.fails {
+				player.err = failed
+			}
+
+			got := machine{players: []alert.Player{player}, config: soundConfig(t, tc.config)}.run(t, "_alert", "--agent", "codex", "--event", tc.event)
+
+			got.silent(t, tc.name)
+			if !slices.Equal(asked, tc.asked) {
+				t.Errorf("%s: the player was asked as %q; want %q", tc.name, asked, tc.asked)
+			}
+			if !slices.Equal(got.log, tc.log) {
+				t.Errorf("%s: the log has %q; want %q", tc.name, got.log, tc.log)
+			}
 		}
 	})
 }

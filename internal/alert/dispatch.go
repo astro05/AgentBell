@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 	"time"
 
+	"github.com/astro05/AgentBell/internal/alert/sound"
 	"github.com/astro05/AgentBell/internal/applog"
 	"github.com/astro05/AgentBell/internal/cli"
 	"github.com/astro05/AgentBell/internal/platform"
@@ -62,7 +63,22 @@ func (a *Alerter) give(env cli.Env, r Request, ignored string, started time.Time
 }
 
 func (a *Alerter) dispatch(env cli.Env, r Request) (Outcome, string) {
-	if len(a.deps.Players(env)) == 0 {
+	// The settings come first, in this order (§3.1): a skipped Alert rings no bell and starts
+	// nothing.
+	c := env.Config
+	wantSound, wantNotification := c.Sound.Enabled, c.DesktopNotification.Enabled
+	switch {
+	case !eventOn(env, r.Event):
+		return OutcomeSkippedEventOff, ""
+	case c.Agents[r.Agent].Muted:
+		return OutcomeSkippedMuted, ""
+	case !wantSound && !wantNotification:
+		return OutcomeSkippedDisabled, ""
+	}
+
+	// Without a player the background process has no Sound to play. Whether it still has a
+	// Desktop notification to show comes with those.
+	if wantSound && len(a.deps.Players(env)) == 0 {
 		// Only the foreground has the Agent's terminal, so the bell rings here (D6). With no
 		// player there is nothing for a background process to do.
 		if a.bell() {
@@ -80,6 +96,37 @@ func (a *Alerter) dispatch(env cli.Env, r Request) (Outcome, string) {
 	return OutcomeHandedOff, ""
 }
 
+// eventOn reports whether the user wants Alerts for e (events.<event>).
+func eventOn(env cli.Env, e Event) bool {
+	on := env.Config.Events
+	switch e {
+	case EventDone:
+		return on.Done
+	case EventWaiting:
+		return on.Waiting
+	case EventError:
+		return on.Error
+	}
+	return true
+}
+
+// soundRef is the SoundRef in effect for e (SPEC-Alert-001 §3.1 Sound resolution): the one the
+// user gave e itself (sound.done, sound.waiting, sound.error), else sound.default.
+func soundRef(env cli.Env, e Event) string {
+	chosen := env.Config.Sound
+	own := chosen.Done
+	switch e {
+	case EventWaiting:
+		own = chosen.Waiting
+	case EventError:
+		own = chosen.Error
+	}
+	if own == nil {
+		return string(chosen.Default)
+	}
+	return string(*own)
+}
+
 // logOutcome writes the record of a notify run (cmd: cmdNotify) or of a background alert
 // (logAlert). outcome is an Outcome, or what sound.Play reported.
 func logOutcome(env cli.Env, cmd string, r Request, outcome, code string, started time.Time) {
@@ -87,7 +134,7 @@ func logOutcome(env cli.Env, cmd string, r Request, outcome, code string, starte
 	switch code {
 	case "":
 		level = applog.Info
-	case codeNotifyInput, codePayloadLimit: // the Alert went ahead
+	case codeNotifyInput, codePayloadLimit, sound.CodeSoundFile: // the Alert went ahead
 		level = applog.Warn
 	}
 	env.Log.Write(applog.Record{
