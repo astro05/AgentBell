@@ -3,7 +3,13 @@
 package e2e
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"regexp"
 	"runtime"
 	"strings"
@@ -43,14 +49,14 @@ func TestShortHelp(t *testing.T) {
 			t.Errorf("first line %q is not the usage line", first)
 		}
 		listed := listedCommands(r.stdout)
-		for _, name := range []string{"notify", "test", "help", "version"} {
+		for _, name := range []string{"notify", "test", "config", "help", "version"} {
 			if listed[name] == "" {
 				t.Errorf("command %q is not listed with a summary", name)
 			}
 		}
 		// The internal command of the background alert process is Hidden.
-		if len(listed) != 4 || strings.Contains(r.stdout, "_alert") {
-			t.Errorf("listed commands %v, in %q; want exactly notify, test, help and version", listed, r.stdout)
+		if len(listed) != 5 || strings.Contains(r.stdout, "_alert") {
+			t.Errorf("listed commands %v, in %q; want exactly notify, test, config, help and version", listed, r.stdout)
 		}
 	})
 }
@@ -89,6 +95,139 @@ func TestCommandHelp(t *testing.T) {
 			r := run(t, agentbell, args...)
 			if r.code != 2 || r.stdout != "" || !strings.Contains(r.stderr, "(E_USAGE)") || !strings.Contains(r.stderr, `"extra"`) {
 				t.Errorf("%v: got exit %d, stdout %q, stderr %q; want exit 2 and an E_USAGE message naming \"extra\"", args, r.code, r.stdout, r.stderr)
+			}
+		}
+	})
+}
+
+func TestUsageErrors(t *testing.T) {
+	t.Run("SPEC-001-AC-03 an unknown command or flag is a usage error that says what was meant", func(t *testing.T) {
+		for _, tc := range []struct {
+			args []string
+			want string
+		}{
+			{[]string{"confg", "list"}, "agentbell: unknown command \"confg\"; did you mean \"config\"? (E_USAGE)\nRun 'agentbell help' to see the commands.\n"},
+			{[]string{"config", "list", "--bogus"}, "agentbell: unknown flag --bogus (E_USAGE)\nRun 'agentbell help config' for its usage.\n"},
+			{[]string{"config", "lst"}, "agentbell: unknown config command \"lst\"; did you mean \"list\"? (E_USAGE)\nRun 'agentbell help config' for its usage.\n"},
+			{[]string{"nothing-like-it"}, "agentbell: unknown command \"nothing-like-it\" (E_USAGE)\nRun 'agentbell help' to see the commands.\n"},
+		} {
+			r := run(t, agentbell, tc.args...)
+			if r.code != 2 || r.stdout != "" || r.stderr != tc.want {
+				t.Errorf("%v: exit %d, stdout %q, stderr %q; want exit 2 and stderr %q", tc.args, r.code, r.stdout, r.stderr, tc.want)
+			}
+		}
+	})
+}
+
+func TestFlagOrder(t *testing.T) {
+	t.Run("SPEC-001-AC-05 flags may come before or after arguments, and -- ends the flags", func(t *testing.T) {
+		home := t.TempDir()
+		var first result
+		for i, args := range [][]string{
+			{"config", "get", "--json", "sound.enabled"},
+			{"config", "get", "sound.enabled", "--json"},
+			{"config", "--json", "get", "sound.enabled"},
+			{"--verbose", "config", "get", "sound.enabled"},
+		} {
+			r := runIn(t, isolatedEnv(home), agentbell, args...)
+			if r.code != 0 || r.stdout != "true\n" || r.stderr != "" {
+				t.Errorf("%v: exit %d, stdout %q, stderr %q; want exit 0 and stdout \"true\\n\"", args, r.code, r.stdout, r.stderr)
+			}
+			if i == 0 {
+				first = r
+			} else if r != first {
+				t.Errorf("%v gave %+v; want the same as with the flag first: %+v", args, r, first)
+			}
+		}
+
+		// After "--", a word that looks like a flag is an argument: here, a key that doesn't exist.
+		r := runIn(t, isolatedEnv(home), agentbell, "config", "get", "--", "--not-a-flag")
+		if r.code != 2 || !strings.HasPrefix(r.stderr, "agentbell: unknown key \"--not-a-flag\" (E_CONFIG_KEY)\n") {
+			t.Errorf("config get -- --not-a-flag: exit %d, stderr %q; want --not-a-flag taken as the key (E_CONFIG_KEY)", r.code, r.stderr)
+		}
+	})
+}
+
+func TestOutputRules(t *testing.T) {
+	// The doctor command joins both tests below when it exists (plan T-16).
+	t.Run("SPEC-001-AC-09 with --json, stdout is exactly one JSON document", func(t *testing.T) {
+		environ, file := configIn(t.TempDir())
+		writeFile(t, file, `{"colour": 1}`) // an unknown key: a problem to tell the user about
+		for _, args := range [][]string{{"version", "--json"}, {"config", "list", "--json"}} {
+			r := runIn(t, environ, agentbell, args...)
+			dec := json.NewDecoder(strings.NewReader(r.stdout))
+			var doc map[string]any
+			if err := dec.Decode(&doc); err != nil || dec.More() || doc["schemaVersion"] != 1.0 || r.code != 0 {
+				t.Errorf("%v: exit %d, stdout %q (%v); want exactly one JSON document with schemaVersion 1", args, r.code, r.stdout, err)
+			}
+			if !strings.HasPrefix(r.stdout, "{") || !strings.HasSuffix(r.stdout, "}\n") || strings.Count(r.stdout, "\n") != 1 {
+				t.Errorf("%v: stdout %q; want the document on one line, with nothing before or after it", args, r.stdout)
+			}
+		}
+		// The problem is in the document, where a script can read it.
+		if l := list(t, environ); l.problems() != `"colour" E_CONFIG_KEY` {
+			t.Errorf("config list --json: problems %s; want the unknown key", l.problems())
+		}
+	})
+
+	t.Run("SPEC-001-AC-10 no colour codes with NO_COLOR, with --no-color, or when stdout is not a terminal", func(t *testing.T) {
+		environ, file := configIn(t.TempDir())
+		// Problems are what colour would mark. A key and a value of the file that hold an ESC
+		// byte themselves must not put one on the screen either.
+		writeFile(t, file, `{"colour": 1, "cooldownSeconds": 99, "\u001b[31mred": 1, "agents": {"codex": {"muted": "\u001b[31m"}}}`)
+		for _, tc := range []struct {
+			name    string
+			environ []string
+			args    []string
+		}{
+			{"stdout is not a terminal", environ, nil},
+			{"stdout is not a terminal", environ, []string{"config", "list"}},
+			{"NO_COLOR=1", with(environ, map[string]string{"NO_COLOR": "1"}), nil},
+			{"NO_COLOR=1", with(environ, map[string]string{"NO_COLOR": "1"}), []string{"config", "list"}},
+			{"--no-color", environ, []string{"--no-color"}},
+			{"--no-color", environ, []string{"config", "list", "--no-color"}},
+			{"--no-color", environ, []string{"--no-color", "config", "list"}},
+			{"--no-color", environ, []string{"--no-color=true", "config", "list"}},
+		} {
+			r := runIn(t, tc.environ, agentbell, tc.args...)
+			if r.code != 0 || r.stdout == "" || strings.ContainsRune(r.stdout+r.stderr, '\x1b') {
+				t.Errorf("%s, agentbell %v: exit %d, stdout %q, stderr %q; want exit 0, some output, and no ESC byte", tc.name, tc.args, r.code, r.stdout, r.stderr)
+			}
+		}
+	})
+
+	t.Run("SPEC-001-AC-31 a reader that closes stdout early is not an error", func(t *testing.T) {
+		// Enough settings to fill any pipe: agentbell is still writing when its reader goes away.
+		environ, file := configIn(t.TempDir())
+		var settings strings.Builder
+		settings.WriteString(`{"agents": {"agent-0": {"muted": true}`)
+		for i := 1; i < 20000; i++ {
+			fmt.Fprintf(&settings, `, "agent-%d": {"muted": true}`, i)
+		}
+		settings.WriteString("}}")
+		writeFile(t, file, settings.String())
+
+		for _, args := range [][]string{{"config", "list"}, {"config", "list", "--json"}} {
+			ctx, cancel := context.WithTimeout(t.Context(), runTimeout)
+			cmd := exec.CommandContext(ctx, agentbell, args...)
+			cmd.Env = environ
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.ReadFull(stdout, make([]byte, 1)); err != nil {
+				t.Errorf("%v printed nothing: %v", args, err)
+			}
+			_ = stdout.Close() // like `| head -c 1`
+			err = cmd.Wait()
+			cancel()
+			if err != nil || strings.Contains(stderr.String(), "panic") || strings.Contains(stderr.String(), "goroutine") {
+				t.Errorf("%v with its stdout closed after one byte: %v, stderr %q; want exit 0 and no panic text", args, err, stderr.String())
 			}
 		}
 	})

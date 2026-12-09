@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: MIT
+
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"strings"
+	"unicode"
+
+	"github.com/astro05/AgentBell/internal/config"
+)
+
+// The subcommands of `agentbell config` (SPEC-001 §3.2).
+const (
+	configPath  = "path"
+	configList  = "list"
+	configGet   = "get"
+	configSet   = "set"
+	configUnset = "unset"
+)
+
+// configCommand shows the settings and where they are kept.
+func configCommand() Command {
+	var asJSON bool
+	return Command{
+		Name:    "config",
+		Summary: "Show or change AgentBell's settings",
+		Usage: `Usage: agentbell config path
+       agentbell config list [--json]
+       agentbell config get <key>
+       agentbell config set <key> <value>
+       agentbell config unset <key>
+
+  path    print where the config file is
+  list    show every setting, its value, and whether it is the default or from the file
+  get     print one setting's value, as JSON: true, 3, "chime"
+  set     change one setting in the config file; the rest of the file stays as it is
+  unset   take one setting out of the config file, so it has its default again
+
+Keys:
+  sound.enabled                  true or false: Alerts make a Sound
+  sound.default                  the Sound: chime, bell, or the full path of a .wav file
+  sound.done, sound.waiting, sound.error
+                                 the Sound of one Event, when it differs
+  desktopNotification.enabled    true or false: Alerts show a Desktop notification
+  events.done, events.waiting, events.error
+                                 true or false: alert on this Event
+  cooldownSeconds                0 to 60: Alerts of one Agent closer together merge into one
+  agents.<agent-id>.muted        true or false: no Alerts for this Agent
+
+Flags:
+  --json   with list: print one JSON document instead of text
+`,
+		Flags: func(fs *flag.FlagSet) { fs.BoolVar(&asJSON, "json", false, "") },
+		Run: func(_ context.Context, env Env, args []string) error {
+			if len(args) == 0 {
+				return UsageError("config needs to know what to do: path, list, get, set or unset")
+			}
+			sub, args := args[0], args[1:]
+			want := map[string]int{configPath: 0, configList: 0, configGet: 1, configSet: 2, configUnset: 1}
+			n, ok := want[sub]
+			switch {
+			case !ok:
+				return UsageError(fmt.Sprintf("unknown config command %q", sub) +
+					didYouMean(sub, []string{configPath, configList, configGet, configSet, configUnset}))
+			case len(args) > n:
+				return ExtraArgument(args[n])
+			case len(args) < n && len(args) == 0:
+				return UsageError("config " + sub + " needs a key")
+			case len(args) < n:
+				return UsageError("config set needs a value for " + args[0])
+			case asJSON && sub != configList && sub != configGet:
+				// --json promises one JSON document on stdout (INV-02), and these print none.
+				return UsageError("--json goes with config list and config get")
+			}
+			switch sub {
+			case configPath:
+				if env.Dirs.ConfigFile == "" {
+					return configError(config.ErrNoFile)
+				}
+				fmt.Fprintln(env.Stdout, env.Dirs.ConfigFile)
+				return nil
+			case configList:
+				listSettings(env, asJSON)
+				return nil
+			case configSet:
+				return configError(config.Set(env.Dirs.ConfigFile, args[0], args[1]))
+			case configUnset:
+				return configError(config.Unset(env.Dirs.ConfigFile, args[0]))
+			}
+			value, err := config.Get(env.Config, args[0])
+			if err != nil {
+				return configError(err)
+			}
+			writeJSON(env.Stdout, value)
+			return nil
+		},
+	}
+}
+
+// settingsList is the `config list --json` document; the field order is the contract (§3.2).
+type settingsList struct {
+	SchemaVersion int             `json:"schemaVersion"`
+	File          string          `json:"file"`
+	Settings      []listedSetting `json:"settings"`
+	Problems      []listedProblem `json:"problems"`
+}
+
+type listedSetting struct {
+	Key    string `json:"key"`
+	Value  any    `json:"value"`
+	Source string `json:"source"`
+}
+
+type listedProblem struct {
+	Key     string `json:"key"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// listSettings prints every setting with its effective value and source, then what is wrong
+// with the config file. A failed write means stdout was closed (`| head -1`): not an error (EC-17).
+func listSettings(env Env, asJSON bool) {
+	settings := env.Config.Settings()
+	if asJSON {
+		doc := settingsList{SchemaVersion: 1, File: env.Dirs.ConfigFile, Settings: []listedSetting{}, Problems: []listedProblem{}}
+		for _, s := range settings {
+			doc.Settings = append(doc.Settings, listedSetting(s))
+		}
+		for _, p := range env.ConfigProblems {
+			doc.Problems = append(doc.Problems, listedProblem(p))
+		}
+		writeJSON(env.Stdout, doc)
+		return
+	}
+	width := 0
+	for _, s := range settings {
+		width = max(width, len(s.Key))
+	}
+	var b strings.Builder
+	for _, s := range settings {
+		fmt.Fprintf(&b, "%-*s  %s  (%s)\n", width, printable(s.Key), printable(fmt.Sprint(s.Value)), s.Source)
+	}
+	if len(env.ConfigProblems) > 0 {
+		fmt.Fprintf(&b, "\nProblems in %s:\n", env.Dirs.ConfigFile)
+		for _, p := range env.ConfigProblems {
+			if p.Key == "" {
+				fmt.Fprintf(&b, "  %s (%s)\n", p.Message, p.Code)
+				continue
+			}
+			fmt.Fprintf(&b, "  %s: %s (%s)\n", printable(p.Key), p.Message, p.Code)
+		}
+	}
+	_, _ = io.WriteString(env.Stdout, b.String())
+}
+
+// printable is s as it may be shown on a terminal: a key or a value comes from the user's file,
+// and a control character in it (an escape sequence, a line break) must not reach the screen.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return unicode.ReplacementChar
+		}
+		return r
+	}, s)
+}
+
+// writeJSON prints v as one line of JSON. Paths keep their own characters: nothing is HTML here.
+func writeJSON(w io.Writer, v any) {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v) // a failed write means the stream was closed (EC-17)
+}
+
+// configError turns an error of the config package into what the shell shows, with the exit code
+// of its kind (SPEC-001 §4.2).
+func configError(err error) error {
+	var e *config.Error
+	if !errors.As(err, &e) {
+		return err // nil, or a mistake of AgentBell's own
+	}
+	shown := &Error{Code: e.Code, Exit: exitFailure, Message: e.Message}
+	switch e.Code {
+	case config.CodeKey:
+		shown.Exit = exitUsage
+		shown.hint = "The keys are: " + strings.Join(config.Keys(), ", ")
+	case config.CodeValue:
+		shown.Exit = exitUsage
+	}
+	return shown
+}

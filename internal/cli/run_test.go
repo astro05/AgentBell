@@ -329,3 +329,88 @@ func TestExitCodes(t *testing.T) {
 		}
 	})
 }
+
+func TestFlagsAndArguments(t *testing.T) {
+	t.Run("SPEC-001-AC-05 flags may come before or after arguments, and -- ends the flags", func(t *testing.T) {
+		var (
+			got  []string
+			loud bool
+			name string
+		)
+		commands := []cli.Command{{
+			Name: "x",
+			Flags: func(fs *flag.FlagSet) {
+				loud, name = false, ""
+				fs.BoolVar(&loud, "loud", false, "")
+				fs.StringVar(&name, "name", "", "")
+			},
+			Run: func(_ context.Context, _ cli.Env, args []string) error {
+				got = args
+				return nil
+			},
+		}}
+		for _, tc := range []struct {
+			args     []string
+			want     string // the arguments the command receives, joined with "|"
+			wantLoud bool
+			wantName string
+		}{
+			{[]string{"x", "--", "--not-a-flag"}, "--not-a-flag", false, ""},
+			{[]string{"x", "a", "--loud", "b"}, "a|b", true, ""},
+			{[]string{"x", "--loud", "a", "b"}, "a|b", true, ""},
+			{[]string{"x", "a", "--name", "n", "b", "--", "--loud", "--"}, "a|b|--loud|--", false, "n"},
+			{[]string{"x", "a", "--name=n"}, "a", false, "n"},
+			{[]string{"x", "--name", "--loud", "a"}, "a", false, "--loud"}, // a flag's value is whatever follows it
+			{[]string{"x", "-", "a"}, "-|a", false, ""},                    // "-" alone is an argument
+			{[]string{"--verbose", "x", "a"}, "a", false, ""},              // a global flag may come first
+			{[]string{"--no-color", "--verbose", "x", "--loud"}, "", true, ""},
+			{[]string{"x", "a", "--no-color"}, "a", false, ""},
+		} {
+			var s streams
+			got = nil
+			if code := cli.Run(t.Context(), commands, tc.args, testEnv(&s, "")); code != 0 || s.stderr.Len() != 0 {
+				t.Errorf("%v: exit %d, stderr %q; want exit 0", tc.args, code, s.stderr.String())
+				continue
+			}
+			if joined := strings.Join(got, "|"); joined != tc.want || loud != tc.wantLoud || name != tc.wantName {
+				t.Errorf("%v: the command got the arguments %q, --loud %t, --name %q; want %q, %t, %q",
+					tc.args, joined, loud, name, tc.want, tc.wantLoud, tc.wantName)
+			}
+		}
+
+		// With no command at all, a global flag changes nothing: the short help.
+		var s streams
+		if code := cli.Run(t.Context(), commands, []string{"--no-color"}, testEnv(&s, "")); code != 0 || !strings.HasPrefix(s.stdout.String(), "Usage: agentbell <command>") {
+			t.Errorf("--no-color alone: exit %d, stdout %q; want the short help", code, s.stdout.String())
+		}
+	})
+
+	t.Run("SPEC-001-AC-03 an unknown command or flag is a usage error that says what was meant", func(t *testing.T) {
+		commands := []cli.Command{
+			{Name: "status", Flags: func(fs *flag.FlagSet) { fs.String("name", "", "") }, Run: func(context.Context, cli.Env, []string) error { return nil }},
+			{Name: "_inner", Hidden: true, Run: func(context.Context, cli.Env, []string) error { return nil }},
+		}
+		for _, tc := range []struct {
+			args []string
+			want string // the first line on stderr
+		}{
+			{[]string{"statsu"}, `agentbell: unknown command "statsu"; did you mean "status"? (E_USAGE)`},
+			{[]string{"stat"}, `agentbell: unknown command "stat"; did you mean "status"? (E_USAGE)`},
+			{[]string{"hlep"}, `agentbell: unknown command "hlep"; did you mean "help"? (E_USAGE)`},
+			{[]string{"st"}, `agentbell: unknown command "st" (E_USAGE)`},       // too far from any command
+			{[]string{"inner"}, `agentbell: unknown command "inner" (E_USAGE)`}, // an internal command is never suggested
+			{[]string{"status", "--bogus"}, `agentbell: unknown flag --bogus (E_USAGE)`},
+			{[]string{"status", "-b"}, `agentbell: unknown flag -b (E_USAGE)`},
+			{[]string{"status", "x", "--bogus=1"}, `agentbell: unknown flag --bogus (E_USAGE)`},
+			{[]string{"status", "--name"}, `agentbell: flag --name needs a value (E_USAGE)`},
+			{[]string{"status", "--verbose=perhaps"}, `agentbell: flag --verbose is true or false (E_USAGE)`},
+		} {
+			var s streams
+			code := cli.Run(t.Context(), commands, tc.args, testEnv(&s, ""))
+			first, _, _ := strings.Cut(s.stderr.String(), "\n")
+			if code != 2 || first != tc.want || s.stdout.Len() != 0 {
+				t.Errorf("%v: exit %d, stdout %q, stderr %q; want exit 2 and the first line %q", tc.args, code, s.stdout.String(), s.stderr.String(), tc.want)
+			}
+		}
+	})
+}

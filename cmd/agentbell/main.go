@@ -25,6 +25,11 @@ func main() {
 	// A request to end (Ctrl+C, a closed terminal, a logout) ends the context and not the process:
 	// the command stops what it started, a player for one, and then exits (SPEC-Alert-001 INV-03).
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	// A reader that goes away early (`agentbell config list | head -1`) is not an error: without
+	// this, the first write to the closed pipe would end the process with SIGPIPE (SPEC-001 EC-17).
+	// The signal is taken and dropped, not ignored: an ignored signal stays ignored in every
+	// program AgentBell starts, and a player or a wrapped command must keep its own behaviour.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 	alerter := alert.New(alert.Deps{Players: players})
 	code := cli.Run(ctx, alerter.Commands(), os.Args[1:], cli.Env{
 		Stdin:  os.Stdin,

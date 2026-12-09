@@ -13,10 +13,13 @@ import (
 	"os"
 	"runtime"
 	"runtime/debug"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/astro05/AgentBell/internal/applog"
+	"github.com/astro05/AgentBell/internal/config"
 	"github.com/astro05/AgentBell/internal/platform"
 )
 
@@ -37,6 +40,8 @@ type Env struct {
 	Stdout, Stderr io.Writer
 	Terminal       platform.TerminalMode // filled by Run
 	Verbose        bool                  // --verbose; filled by Run
+	Config         config.Config         // the effective settings; filled by Run
+	ConfigProblems []config.Problem      // what Run found wrong with the config file
 	Dirs           platform.Dirs         // filled by Run, from Getenv
 	Log            *applog.Logger        // filled by Run
 	Getenv         func(string) string
@@ -80,15 +85,21 @@ func Run(ctx context.Context, commands []Command, args []string, env Env) int {
 	started := env.Now()
 	env.Terminal = detectTerminal(env)
 	env.Dirs = platform.ResolveDirs(runtime.GOOS, env.Getenv, homeDir(env.Getenv))
+	env.Config, env.ConfigProblems = config.Load(env.Dirs.ConfigFile)
 	env.Log = applog.Open(env.Dirs.State)
 	env.interrupted = ctx.Done()
-	env.commands = append(append([]Command{}, commands...), helpCommand(), versionCommand())
-	if len(args) == 0 {
+	env.commands = append(append([]Command{}, commands...), configCommand(), helpCommand(), versionCommand())
+	// A global flag may stand before the command: it goes to the command with the rest.
+	at := 0
+	for at < len(args) && isGlobalFlag(args[at]) {
+		at++
+	}
+	if at == len(args) {
 		writeShortHelp(env.Stdout, env.commands)
 		return 0
 	}
 
-	name, rest := args[0], args[1:]
+	name, rest := args[at], slices.Concat(args[:at], args[at+1:])
 	switch name {
 	case "--version":
 		name = "version"
@@ -97,7 +108,7 @@ func Run(ctx context.Context, commands []Command, args []string, env Env) int {
 	}
 	cmd, ok := find(env.commands, name)
 	if !ok {
-		return report(env.Stderr, unknownCommand(name), "")
+		return report(env.Stderr, unknownCommand(name, env.commands), "")
 	}
 	help := env.Stdout // where --help prints the command's usage
 	if cmd.Silent {
@@ -115,11 +126,14 @@ func Run(ctx context.Context, commands []Command, args []string, env Env) int {
 func run(ctx context.Context, cmd Command, args []string, env Env, started time.Time, help io.Writer) int {
 	fs := flag.NewFlagSet(cmd.Name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	fs.BoolVar(&env.Verbose, "verbose", false, "") // a global flag: every command takes it
+	// The global flags: every command takes them.
+	fs.BoolVar(&env.Verbose, flagVerbose, false, "")
+	fs.Bool(flagNoColor, false, "") // nothing prints colour yet, so there is none to turn off
 	if cmd.Flags != nil {
 		cmd.Flags(fs)
 	}
-	err := fs.Parse(args)
+	flags, arguments := split(fs, args)
+	err := fs.Parse(flags)
 	if env.Verbose {
 		env.Log.EchoTo(env.Stderr) // for a Silent command, that is nowhere
 	}
@@ -128,9 +142,9 @@ func run(ctx context.Context, cmd Command, args []string, env Env, started time.
 		_, _ = io.WriteString(help, cmd.Usage)
 		return 0
 	case err != nil:
-		err = UsageError(err.Error())
+		err = flagError(err, flags)
 	default:
-		err = call(ctx, cmd, env, fs.Args())
+		err = call(ctx, cmd, env, arguments)
 	}
 	if err == nil {
 		return 0
@@ -143,6 +157,35 @@ func run(ctx context.Context, cmd Command, args []string, env Env, started time.
 	record.DurationMs = env.Now().Sub(started).Milliseconds()
 	env.Log.Write(record)
 	return report(env.Stderr, shown, cmd.Name)
+}
+
+// split sorts a command line into its flags, each with its value, and its arguments, so that
+// flags may come before or after arguments (SPEC-001 §3.2, EC-03). Everything after "--" is an
+// argument, whatever it looks like.
+func split(fs *flag.FlagSet, args []string) (flags, arguments []string) {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			return flags, append(arguments, args[i+1:]...)
+		}
+		// "-" alone is an argument (by custom, stdin), and so is a negative number.
+		if _, err := strconv.ParseFloat(arg, 64); len(arg) < 2 || arg[0] != '-' || err == nil {
+			arguments = append(arguments, arg)
+			continue
+		}
+		flags = append(flags, arg)
+		// A flag that takes a value, and doesn't carry it after "=", takes the next word.
+		f := fs.Lookup(strings.TrimLeft(arg, "-"))
+		if f == nil || i+1 == len(args) {
+			continue
+		}
+		if b, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && b.IsBoolFlag() {
+			continue
+		}
+		i++
+		flags = append(flags, args[i])
+	}
+	return flags, arguments
 }
 
 // call runs cmd; a panic comes back as an error instead of ending the process.
@@ -201,13 +244,107 @@ func find(commands []Command, name string) (Command, bool) {
 	return Command{}, false
 }
 
-func unknownCommand(name string) *Error {
+// unknownCommand is the usage error for a command that isn't one of commands. It names the
+// command the user may have meant.
+func unknownCommand(name string, commands []Command) *Error {
+	var names []string
+	for _, c := range commands {
+		if !c.Hidden {
+			names = append(names, c.Name)
+		}
+	}
 	return &Error{
 		Code:    codeUsage,
 		Exit:    exitUsage,
-		Message: fmt.Sprintf("unknown command %q", name),
+		Message: fmt.Sprintf("unknown command %q", name) + didYouMean(name, names),
 		hint:    "Run 'agentbell help' to see the commands.",
 	}
+}
+
+// The global flags.
+const (
+	flagVerbose = "verbose"
+	flagNoColor = "no-color"
+)
+
+func isGlobalFlag(arg string) bool {
+	arg, _, _ = strings.Cut(arg, "=") // --verbose=true
+	for _, dashes := range []string{"--", "-"} {
+		if name, ok := strings.CutPrefix(arg, dashes); ok {
+			return name == flagVerbose || name == flagNoColor
+		}
+	}
+	return false
+}
+
+// flagError turns an error of the flag package into a usage error in AgentBell's own words.
+// flags is what was parsed: a flag is named as it was typed (--bogus, -b).
+func flagError(err error, flags []string) *Error {
+	typed := func(name string) string {
+		for _, f := range flags {
+			if rest := strings.TrimLeft(f, "-"); rest != f && (rest == name || strings.HasPrefix(rest, name+"=")) {
+				return f[:len(f)-len(rest)] + name
+			}
+		}
+		return "--" + name
+	}
+	// The flag package has no typed errors: its messages are read by their fixed beginnings.
+	msg := err.Error()
+	if name, ok := strings.CutPrefix(msg, "flag provided but not defined: -"); ok {
+		return UsageError("unknown flag " + typed(name))
+	}
+	if name, ok := strings.CutPrefix(msg, "flag needs an argument: -"); ok {
+		return UsageError("flag " + typed(name) + " needs a value")
+	}
+	if _, rest, ok := strings.Cut(msg, " for -"); ok && strings.HasPrefix(msg, "invalid boolean value ") {
+		name, _, _ := strings.Cut(rest, ":")
+		return UsageError("flag " + typed(name) + " is true or false")
+	}
+	return UsageError(msg)
+}
+
+// didYouMean is the end of an "unknown …" message: the one of names that is closest to typed,
+// when it is at most two edits away (SPEC-001 §4.2 E_USAGE), else nothing.
+func didYouMean(typed string, names []string) string {
+	const farthest = 2
+	best, bestDistance := "", farthest+1
+	for _, name := range names {
+		if d := editDistance(typed, name); d < bestDistance {
+			best, bestDistance = name, d
+		}
+	}
+	if best == "" {
+		return ""
+	}
+	return fmt.Sprintf("; did you mean %q?", best)
+}
+
+// editDistance counts the letters to add, drop or change to turn a into b, where two
+// neighbouring letters that swapped places count as one change ("hlep" → "help").
+func editDistance(a, b string) int {
+	x, y := []rune(a), []rune(b)
+	// rows[i][j] is the distance between the first i letters of x and the first j of y.
+	rows := make([][]int, len(x)+1)
+	for i := range rows {
+		rows[i] = make([]int, len(y)+1)
+		rows[i][0] = i
+	}
+	for j := range rows[0] {
+		rows[0][j] = j
+	}
+	for i := 1; i <= len(x); i++ {
+		for j := 1; j <= len(y); j++ {
+			change := 1
+			if x[i-1] == y[j-1] {
+				change = 0
+			}
+			rows[i][j] = min(rows[i-1][j]+1, rows[i][j-1]+1, rows[i-1][j-1]+change)
+			if i > 1 && j > 1 && x[i-1] == y[j-2] && x[i-2] == y[j-1] {
+				rows[i][j] = min(rows[i][j], rows[i-2][j-2]+1)
+			}
+		}
+	}
+	return rows[len(x)][len(y)]
 }
 
 // UsageError is the error of a command line that a command can't accept: E_USAGE, exit 2, and

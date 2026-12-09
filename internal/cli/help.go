@@ -28,7 +28,7 @@ usage, flags and examples. 'agentbell <command> --help' is the same.
 			case 1:
 				c, ok := find(env.commands, args[0])
 				if !ok || c.Hidden { // an internal command has no help: for the user it doesn't exist
-					return unknownCommand(args[0])
+					return unknownCommand(args[0], env.commands)
 				}
 				_, _ = io.WriteString(env.Stdout, c.Usage)
 				return nil

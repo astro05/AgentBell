@@ -1,0 +1,14 @@
+// AgentBell settings
+{
+    /* Events come first here */
+    "events": {
+        "done": true, // the agent finished
+        "waiting": true
+    },
+    "cooldownSeconds": 5,
+    "sound": {
+        "default": "bell", /* the low one */
+    },
+    // per-agent settings
+    "agents": { "codex": { "muted": false } },
+}
