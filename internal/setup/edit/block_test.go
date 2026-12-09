@@ -33,14 +33,14 @@ func TestBlock(t *testing.T) {
 		}{
 			{"a script with a shebang", "#!/bin/sh\necho done\n",
 				"#!/bin/sh\n\n# >>> agentbell >>>\n" + fakeLine + "# <<< agentbell <<<\necho done\n"},
-			{"a script without a shebang", "echo done\n",
-				"echo done\n\n# >>> agentbell >>>\n" + fakeLine + "# <<< agentbell <<<\n"},
+			{"a script without a shebang: the block goes first", "echo done\nexit 0\n",
+				"# >>> agentbell >>>\n" + fakeLine + "# <<< agentbell <<<\necho done\nexit 0\n"},
 			{"a script that is its shebang alone, without a line break", "#!/bin/sh",
 				"#!/bin/sh\n# >>> agentbell >>>\n" + fakeLine + "# <<< agentbell <<<\n"},
 			{"a script with CRLF", "#!/bin/sh\r\necho done\r\n",
 				"#!/bin/sh\r\n\r\n# >>> agentbell >>>\r\nagentbell notify --agent fake --event done\r\n# <<< agentbell <<<\r\necho done\r\n"},
 			{"an empty file", "", "# >>> agentbell >>>\n" + fakeLine + "# <<< agentbell <<<\n"},
-			{"a file that is one line break", "\n", "\n\n# >>> agentbell >>>\n" + fakeLine + "# <<< agentbell <<<\n"},
+			{"a file that is one line break", "\n", "# >>> agentbell >>>\n" + fakeLine + "# <<< agentbell <<<\n\n"},
 		} {
 			out, err := edit.SetBlock([]byte(tc.before), fakeLine, edit.BlockAfterFirstLine, nil)
 			if err != nil || string(out) != tc.want {

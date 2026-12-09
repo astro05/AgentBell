@@ -58,6 +58,9 @@ type System struct {
 	// Version runs argv (e.g. ["codex", "--version"]) through platform.RunBounded, capped at 2 s,
 	// and returns its first line of output, or "".
 	Version func(ctx context.Context, argv []string) string
+	// Documents is the user's Documents folder as the OS names it (Windows: FOLDERID_Documents,
+	// which may be redirected to OneDrive); "" when it names none. nil: the same as "".
+	Documents func() string
 }
 
 // File reads one of an Agent's files for an Integration: nil without an error when there is no

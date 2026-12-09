@@ -23,7 +23,7 @@ type BlockPos int
 // The places of a block.
 const (
 	BlockAtEnd          BlockPos = iota // after everything else
-	BlockAfterFirstLine                 // after a script's shebang line; at the end without one
+	BlockAfterFirstLine                 // after a script's shebang line; before everything without one
 )
 
 // SetBlock puts body, the lines between the two marker lines, into b as its AgentBell block. A
@@ -49,12 +49,19 @@ func SetBlock(b []byte, body string, pos BlockPos, check func([]byte) error) ([]
 	case found:
 		out = append(append(bytes.Clone(b[:start]), block...), b[end:]...)
 	default:
-		at := len(b)
-		// A script without a shebang has no line that must stay first.
-		if first := bytes.IndexByte(b, '\n'); pos == BlockAfterFirstLine && first >= 0 && bytes.HasPrefix(b, []byte("#!")) {
-			at = first + 1
+		at, lead := len(b), len(b) > 0
+		if pos == BlockAfterFirstLine {
+			first := bytes.IndexByte(b, '\n')
+			switch {
+			case first >= 0 && bytes.HasPrefix(b, []byte("#!")):
+				at = first + 1
+			case !bytes.HasPrefix(b, []byte("#!")):
+				// A script without a shebang has no line that must stay first: the block goes
+				// before everything, so it runs even when the script exits early.
+				at, lead = 0, false
+			}
 		}
-		if len(b) > 0 {
+		if lead {
 			block = lineEnd + block
 		}
 		out = append(append(bytes.Clone(b[:at]), block...), b[at:]...)

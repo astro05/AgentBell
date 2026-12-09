@@ -186,7 +186,12 @@ func (s *Setup) planSetup(ctx context.Context, sys System, hook HookCommand, pic
 			todo = append(todo, unsupported(w))
 			continue
 		case !found[in.AgentID()].Installed:
-			todo = append(todo, w.fail(codeNotDetected, in.AgentName()+" isn't installed here; install it first"))
+			// What Detect found instead, when it found something (Kimi CLI 1.x for Kimi Code 2.x).
+			why := ""
+			if evidence := found[in.AgentID()].Evidence; evidence != "" {
+				why = " (" + evidence + ")"
+			}
+			todo = append(todo, w.fail(codeNotDetected, in.AgentName()+" isn't installed here"+why+"; install it first"))
 			continue
 		}
 		todo = append(todo, w)

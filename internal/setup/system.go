@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 
+	"github.com/astro05/AgentBell/internal/platform"
 	"github.com/astro05/AgentBell/internal/setup/edit"
 )
 
@@ -23,6 +24,9 @@ func NewSystem(goos, home string, getenv func(string) string, version func(ctx c
 		Stat:     os.Stat,
 		ReadDir:  os.ReadDir,
 		Version:  version,
+		// Only for the home of the user running AgentBell: a test's HOME has no Documents of
+		// Windows' own.
+		Documents: func() string { return platform.Documents(home) },
 	}
 }
 
