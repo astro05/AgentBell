@@ -7,21 +7,26 @@ package alert
 import (
 	"time"
 
+	"github.com/astro05/AgentBell/internal/alert/desktop"
 	"github.com/astro05/AgentBell/internal/alert/sound"
 	"github.com/astro05/AgentBell/internal/cli"
 	"github.com/astro05/AgentBell/internal/platform"
 )
 
-// A Sound and what plays one. The sound package declares them, next to the players it implements.
+// A Sound and what plays one, a Desktop notification and what shows one. The sound and desktop
+// packages declare them, next to the players and notifiers they implement.
 type (
-	Sound  = sound.Sound
-	Player = sound.Player
+	Sound        = sound.Sound
+	Player       = sound.Player
+	Notification = desktop.Notification
+	Notifier     = desktop.Notifier
 )
 
 // Deps is what cmd/agentbell hands an Alerter: the parts that differ per machine.
 type Deps struct {
-	Mappers []EventMapper              // the Integrations, in registration order
-	Players func(env cli.Env) []Player // usable players, in order (alert/sound.Select)
+	Mappers   []EventMapper                // the Integrations, in registration order
+	Players   func(env cli.Env) []Player   // usable players, in order (alert/sound.Select)
+	Notifiers func(env cli.Env) []Notifier // usable notifiers, in order (alert/desktop.Select); nil: none
 }
 
 // Alerter holds Alert's commands.
@@ -36,8 +41,16 @@ type Alerter struct {
 
 // New returns an Alerter that uses d.
 func New(d Deps) *Alerter {
+	if d.Notifiers == nil {
+		d.Notifiers = func(cli.Env) []Notifier { return nil }
+	}
 	return &Alerter{deps: d, start: platform.StartDetached, bell: ringBell, deadline: alertDeadline}
 }
+
+// RemoveAppRegistration deletes the Windows app ID that Desktop notifications registered for
+// this user. It does nothing on other OSes, or when the app ID isn't there. Setup's purge calls
+// it (SPEC-Alert-001 §3.4).
+func RemoveAppRegistration() error { return desktop.RemoveAppRegistration() }
 
 // Commands returns the commands Alert adds to the command line.
 func (a *Alerter) Commands() []cli.Command {

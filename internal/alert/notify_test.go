@@ -56,6 +56,7 @@ type machine struct {
 	mappers    []alert.EventMapper
 	players    []alert.Player    // the usable players; nil: one that is never asked to play
 	noPlayer   bool              // no usable player
+	notifiers  []alert.Notifier  // the usable notifiers; nil: none
 	broken     bool              // looking for players panics: a programming mistake
 	deadline   time.Duration     // how long the background alert process may run; 0: as in the product
 	bell       bool              // there is a terminal whose bell can ring
@@ -112,6 +113,7 @@ func (m machine) exec(t *testing.T, other func(*alert.Alerter) cli.Command, args
 			}
 			return []alert.Player{idlePlayer{}}
 		},
+		Notifiers: func(cli.Env) []alert.Notifier { return m.notifiers },
 	})
 	if m.deadline != 0 {
 		alerter.SetDeadline(m.deadline)
@@ -335,7 +337,6 @@ func TestNotifyOneRecord(t *testing.T) {
 }
 
 func TestNotifyAgent(t *testing.T) {
-	// The titles this AC names come with Desktop notifications (T-05).
 	t.Run("SPEC-Alert-001-AC-08 an Agent without a mapper keeps its ID, and a malformed ID is dropped", func(t *testing.T) {
 		got := machine{}.run(t, "notify", "--agent", "my-agent")
 		got.silent(t, "my-agent")
@@ -357,6 +358,32 @@ func TestNotifyAgent(t *testing.T) {
 			}
 			if wantArgs := []string{"_alert", "--agent", "", "--event", "error"}; len(got.started) != 1 || !slices.Equal(got.started[0], wantArgs) {
 				t.Errorf("--agent %q: the background process was started as %q; want %q", id, got.started, wantArgs)
+			}
+		}
+
+		// What the user reads: the background process that notify starts names the Agent by its
+		// ID, and an Alert without an Agent by AgentBell's own name.
+		for _, tc := range []struct {
+			args  []string
+			title string
+		}{
+			{[]string{"notify", "--agent", "my-agent"}, "my-agent: finished"},
+			{[]string{"notify", "--agent", "Bad Id", "--event", "error"}, "AgentBell: error"},
+		} {
+			var shown []alert.Notification
+			var played []string
+			m := machine{
+				config:    notificationsOn,
+				players:   []alert.Player{scriptedPlayer{"pw-play", nil, &played}},
+				notifiers: []alert.Notifier{scriptedNotifier{"D-Bus", nil, &shown}},
+			}
+			got := m.run(t, tc.args...)
+			if len(got.started) != 1 {
+				t.Fatalf("%q: %d background processes started; want one", tc.args, len(got.started))
+			}
+			m.run(t, got.started[0]...).silent(t, "the background process")
+			if len(shown) != 1 || shown[0].Title != tc.title {
+				t.Errorf("%q: the notification shown is %+v; want one titled %q", tc.args, shown, tc.title)
 			}
 		}
 	})

@@ -5,58 +5,117 @@ package alert
 import (
 	"context"
 	"flag"
+	"fmt"
+	"runtime/debug"
+	"sync"
 	"time"
 
+	"github.com/astro05/AgentBell/internal/alert/desktop"
 	"github.com/astro05/AgentBell/internal/alert/sound"
 	"github.com/astro05/AgentBell/internal/cli"
 )
 
 // alertDeadline is how long the background alert process may run (SPEC-Alert-001 INV-03). Its
-// players are killed with their process trees when it ends (platform.RunBounded).
+// players and notifiers are killed with their process trees when it ends (platform.RunBounded).
 const alertDeadline = 5 * time.Second
 
 // alertCommand is the background alert process: `notify` starts it detached and exits, and this
-// plays the Sound. It is internal, and may change in any release: both processes always come
-// from the same binary.
+// plays the Sound and shows the Desktop notification. It is internal, and may change in any
+// release: both processes always come from the same binary.
 func (a *Alerter) alertCommand() cli.Command {
-	var agent, event string
+	var agent, event, message string
+	var noSound bool
 	return cli.Command{
 		Name: cmdAlert,
 		Flags: func(fs *flag.FlagSet) {
 			fs.StringVar(&agent, "agent", "", "")
 			fs.StringVar(&event, "event", "", "")
+			fs.StringVar(&message, "message", "", "")
+			fs.BoolVar(&noSound, "no-sound", false, "")
 		},
 		Silent: true,
 		Hidden: true,
 		Run: func(ctx context.Context, env cli.Env, _ []string) error {
 			// notify sends an Agent ID or "", and an Event. Anything else was typed by hand, and
-			// is refused: no free text gets into the log this way.
+			// is refused: no free text gets into the log this way. The Message is free text, and
+			// goes to the notification only.
 			e, ok := ParseEvent(event)
 			if !ok || (agent != "" && !validAgentID(agent)) {
 				return cli.UsageError("_alert is started by notify, with the Agent and Event of the Alert")
 			}
-			a.alert(ctx, env, Request{Agent: agent, Event: e})
+			a.alert(ctx, env, Request{Agent: agent, Event: e, Message: message}, !noSound)
 			return nil
 		},
 	}
 }
 
-// alert gives the Alert for r and writes its log record (cmd=alert).
-func (a *Alerter) alert(ctx context.Context, env cli.Env, r Request) {
+// alert gives the Alert for r: the Sound, unless the foreground's bell already stood in for it
+// (withSound false), and the Desktop notification. The two run side by side, so a slow one
+// doesn't hold up the other, and each writes a log record of its own (cmd=alert).
+func (a *Alerter) alert(ctx context.Context, env cli.Env, r Request, withSound bool) {
 	started := env.Now()
 	ctx, cancel := context.WithTimeout(ctx, a.deadline)
 	defer cancel()
 
-	if !env.Config.Sound.Enabled {
-		return // started for a Desktop notification alone, or by hand
+	var writing sync.Mutex
+	record := func(outcome, code string) {
+		writing.Lock()
+		defer writing.Unlock()
+		logOutcome(env, logAlert, r, outcome, code, started)
 	}
-	// A file that can't be used is not the end of the Alert: chime plays instead, and the one
-	// record says so, unless playing has a failure of its own to report.
-	s, unusable := sound.Resolve(soundRef(env, r.Event))
-	played := sound.Play(ctx, a.deps.Players(env), s, env.Dirs.Cache)
-	code := played.Code
-	if code == "" && unusable != nil {
-		code = sound.CodeSoundFile
+	var parts sync.WaitGroup
+	part := func(run func() (outcome, code string)) {
+		parts.Go(func() {
+			defer func() {
+				if v := recover(); v != nil { // INV-01: this process never shows a failure
+					record(fmt.Sprintf("panic: %v\n%s", v, debug.Stack()), codeInternal)
+				}
+			}()
+			record(run())
+		})
 	}
-	logOutcome(env, logAlert, r, played.Outcome, code, started)
+
+	if withSound && env.Config.Sound.Enabled {
+		part(func() (string, string) {
+			// A file that can't be used is not the end of the Alert: chime plays instead, and
+			// the one record says so, unless playing has a failure of its own to report.
+			s, unusable := sound.Resolve(soundRef(env, r.Event))
+			played := sound.Play(ctx, a.deps.Players(env), s, env.Dirs.Cache)
+			if played.Code == "" && unusable != nil {
+				return played.Outcome, sound.CodeSoundFile
+			}
+			return played.Outcome, played.Code
+		})
+	}
+	if env.Config.DesktopNotification.Enabled {
+		part(func() (string, string) {
+			title, body := desktop.Text(kindOf(r.Event), a.displayName(r.Agent), r.Message)
+			shown := desktop.Show(ctx, a.deps.Notifiers(env), Notification{AgentID: r.Agent, Title: title, Body: body})
+			return shown.Outcome, shown.Code // why it failed stays out of the log: a notifier's own words
+		})
+	}
+	parts.Wait()
+}
+
+// kindOf is what a Desktop notification for e is about.
+func kindOf(e Event) desktop.Kind {
+	switch e {
+	case EventWaiting:
+		return desktop.Waiting
+	case EventError:
+		return desktop.Error
+	}
+	return desktop.Done
+}
+
+// displayName is how a Desktop notification names the Agent called id: as its Integration does,
+// else by the ID, and an Alert without an Agent by AgentBell's own name.
+func (a *Alerter) displayName(id string) string {
+	if m := a.mapper(id); m != nil && m.AgentName() != "" {
+		return m.AgentName()
+	}
+	if id != "" {
+		return id
+	}
+	return "AgentBell"
 }

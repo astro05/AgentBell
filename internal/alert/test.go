@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 
+	"github.com/astro05/AgentBell/internal/alert/desktop"
 	"github.com/astro05/AgentBell/internal/alert/sound"
 	"github.com/astro05/AgentBell/internal/cli"
 	"github.com/astro05/AgentBell/internal/platform"
@@ -25,28 +26,43 @@ const (
 )
 
 func (a *Alerter) testCommand() cli.Command {
-	var asJSON bool
+	var o testOptions
 	return cli.Command{
 		Name:    "test",
-		Summary: "Play each Sound, to check that alerts work on this machine",
-		Usage: `Usage: agentbell test [--json]
+		Summary: "Play each Sound and show a Desktop notification, to check that alerts work here",
+		Usage: `Usage: agentbell test [--no-sound] [--no-notification] [--json]
 
 Plays each Sound in turn and says how it was played, or why it wasn't: the
-built-in Sounds, then each Sound file the configuration names.
+built-in Sounds, then each Sound file the configuration names. Then shows a
+sample Desktop notification, also when Desktop notifications are off.
 
 Flags:
-  --json   print one JSON document instead of text
+  --no-sound          leave out the Sounds
+  --no-notification   leave out the Desktop notification
+  --json              print one JSON document instead of text
 
 Exit codes: 0 when every step worked, 3 when some failed, 1 when all failed.
 `,
-		Flags: func(fs *flag.FlagSet) { fs.BoolVar(&asJSON, "json", false, "") },
+		Flags: func(fs *flag.FlagSet) {
+			fs.BoolVar(&o.noSound, "no-sound", false, "")
+			fs.BoolVar(&o.noNotification, "no-notification", false, "")
+			fs.BoolVar(&o.asJSON, "json", false, "")
+		},
 		Run: func(ctx context.Context, env cli.Env, args []string) error {
-			if len(args) > 0 {
+			switch {
+			case len(args) > 0:
 				return cli.ExtraArgument(args[0])
+			case o.noSound && o.noNotification:
+				return cli.UsageError("--no-sound and --no-notification together leave nothing to test")
 			}
-			return a.runTest(ctx, env, asJSON)
+			return a.runTest(ctx, env, o)
 		},
 	}
+}
+
+// testOptions are the flags of `test`.
+type testOptions struct {
+	noSound, noNotification, asJSON bool
 }
 
 // testReport is the `test --json` document; the field order is the contract (§3.2).
@@ -58,23 +74,29 @@ type testReport struct {
 
 // testStep is one thing `test` tried, and how it went.
 type testStep struct {
-	Step   string `json:"step"`   // "sound"
-	Sound  string `json:"sound"`  // the Sound's name: "chime", "bell", or a file's path
-	Result string `json:"result"` // "played", "beep", "bell" or "failed"
-	Method string `json:"method"` // the player that made a sound; "" when none did
-	Code   string `json:"code"`   // "" when the Sound played
+	Step   string `json:"step"`   // "sound" or "notification"
+	Sound  string `json:"sound"`  // the Sound's name: "chime", "bell", or a file's path; "" for the notification
+	Result string `json:"result"` // "played", "beep", "bell", "shown" or "failed"
+	Method string `json:"method"` // the player that made a sound, or the notifier that showed the notification; "" when none did
+	Code   string `json:"code"`   // "" when the step worked
 
 	reason string // why it failed, in the user's words; text output only
 }
 
-func (a *Alerter) runTest(ctx context.Context, env cli.Env, asJSON bool) error {
-	players := a.deps.Players(env)
-	// The steps, in order (§3.2): the built-in Sounds, then the files the user chose.
+func (a *Alerter) runTest(ctx context.Context, env cli.Env, o testOptions) error {
+	asJSON := o.asJSON
+	var players []Player
+	// The steps, in order (§3.2): the built-in Sounds, the files the user chose, the notification.
 	var steps []func() testStep
-	for _, s := range sound.BuiltIns() {
-		steps = append(steps, func() testStep { return testSound(ctx, players, s, env.Dirs.Cache) })
+	var files []string
+	if !o.noSound {
+		players = a.deps.Players(env)
+		for _, s := range sound.BuiltIns() {
+			steps = append(steps, func() testStep { return testSound(ctx, players, s, env.Dirs.Cache) })
+		}
+		files = chosenFiles(env)
 	}
-	for _, path := range chosenFiles(env) {
+	for _, path := range files {
 		steps = append(steps, func() testStep {
 			s, err := sound.File(path)
 			if err != nil {
@@ -86,6 +108,9 @@ func (a *Alerter) runTest(ctx context.Context, env cli.Env, asJSON bool) error {
 			}
 			return testSound(ctx, players, s, env.Dirs.Cache)
 		})
+	}
+	if !o.noNotification {
+		steps = append(steps, func() testStep { return a.testNotification(ctx, env) })
 	}
 
 	report := testReport{SchemaVersion: 1}
@@ -102,17 +127,26 @@ func (a *Alerter) runTest(ctx context.Context, env cli.Env, asJSON bool) error {
 		// Text comes line by line, as each Sound ends: the user is listening along.
 		switch {
 		case asJSON:
+		case step.Step == stepNotification && step.Code == "":
+			fmt.Fprintf(env.Stdout, "Desktop notification  shown with %s\n", step.Method)
+		case step.Step == stepNotification:
+			fmt.Fprintf(env.Stdout, "Desktop notification  not shown: %s (%s)\n", step.reason, step.Code)
 		case step.Code == "":
 			fmt.Fprintf(env.Stdout, "Sound \"%s\"  played with %s\n", step.Sound, step.Method)
 		default:
 			fmt.Fprintf(env.Stdout, "Sound \"%s\"  not played: %s (%s)\n", step.Sound, step.reason, step.Code)
 		}
 	}
-	switch {
-	case asJSON:
+	if asJSON {
 		_ = json.NewEncoder(env.Stdout).Encode(report)
-	case len(players) == 0 && runtime.GOOS == "linux":
-		fmt.Fprintln(env.Stdout, "Install one of: pw-play (PipeWire), paplay (PulseAudio), aplay (ALSA)")
+	} else {
+		// The sample was shown whatever the setting says (D10): an Alert shows none until it is on.
+		if !o.noNotification && !env.Config.DesktopNotification.Enabled {
+			fmt.Fprintln(env.Stdout, "Desktop notifications are off. Turn them on with: agentbell config set desktopNotification.enabled true")
+		}
+		if !o.noSound && len(players) == 0 && runtime.GOOS == "linux" {
+			fmt.Fprintln(env.Stdout, "Install one of: pw-play (PipeWire), paplay (PulseAudio), aplay (ALSA)")
+		}
 	}
 
 	exit := exitSomeFailed
@@ -144,6 +178,29 @@ func chosenFiles(env cli.Env) []string {
 		}
 	}
 	return files
+}
+
+const stepNotification = "notification"
+
+// testNotification shows the sample Desktop notification as an Alert would show one, within the
+// time an Alert has.
+func (a *Alerter) testNotification(ctx context.Context, env cli.Env) testStep {
+	ctx, cancel := context.WithTimeout(ctx, a.deadline)
+	defer cancel()
+	notifiers := a.deps.Notifiers(env)
+	title, body := desktop.Text(desktop.Test, "", "")
+	shown := desktop.Show(ctx, notifiers, Notification{Title: title, Body: body})
+	step := testStep{Step: stepNotification, Result: "shown", Method: shown.Notifier, Code: shown.Code}
+	switch {
+	case shown.Code == "":
+	case len(notifiers) == 0:
+		step.Result, step.reason = "failed", "no usable notifier"
+	case shown.Code == platform.CodeDeadline:
+		step.Result, step.reason = "failed", "the notifier didn't finish in time"
+	default:
+		step.Result, step.reason = "failed", "every notifier failed"
+	}
+	return step
 }
 
 // testSound plays s as an Alert would. With no usable player, the terminal bell stands in, and

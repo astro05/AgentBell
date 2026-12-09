@@ -119,6 +119,25 @@ func backgroundAlerts(t *testing.T, home string, n int) []string {
 	return nil
 }
 
+// withNotifications turns Desktop notifications on for s, on Linux and macOS: there the notifier
+// is a fake one. Windows' notifier is part of the OS, and a test must not leave toasts on the
+// machine it runs on; internal/alert has _alert with a fake notifier on every OS.
+func withNotifications(t *testing.T, s playerSetup) (playerSetup, bool) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return s, false
+	}
+	config := filepath.Join(s.home, "config.json")
+	writeFile(t, config, `{"desktopNotification": {"enabled": true}}`)
+	s.environ = with(s.environ, map[string]string{configVar: config})
+	return s, true
+}
+
+// notified is the record of a background alert that showed its Desktop notification.
+func notified(s playerSetup, agent, event string) string {
+	return "level=info cmd=alert agent=" + agent + " event=" + event + " outcome=notification-shown:" + s.notifier + " code="
+}
+
 // played is the outcome of a background alert that played its Sound on this machine. A Windows
 // machine without an audio device (GitHub's runner) beeps instead (A3).
 func played(s playerSetup, agent, event string) []string {
@@ -176,9 +195,8 @@ func TestNotifyStdin(t *testing.T) {
 }
 
 func TestNotifyByHand(t *testing.T) {
-	// The Desktop notification of this AC comes with T-05.
 	t.Run("SPEC-Alert-001-AC-05 notify typed by hand gives a done Alert for no Agent", func(t *testing.T) {
-		s := withPlayers(t, "pw-play", "afplay")
+		s, notifications := withNotifications(t, withPlayers(t, "pw-play", "afplay"))
 
 		r, _ := hook(t, s, nil, "notify") // stdin: the null device
 
@@ -186,8 +204,20 @@ func TestNotifyByHand(t *testing.T) {
 		if got, want := records(s.home, "notify"), []string{"level=info cmd=notify agent= event=done outcome=handed-off code="}; !slices.Equal(got, want) {
 			t.Errorf("the log has %q; want %q", got, want)
 		}
-		if got := backgroundAlerts(t, s.home, 1); len(got) != 1 || !slices.Contains(played(s, "", "done"), got[0]) {
-			t.Errorf("the background alert logged %q; want one of %q", got, played(s, "", "done"))
+		if !notifications {
+			if got := backgroundAlerts(t, s.home, 1); len(got) != 1 || !slices.Contains(played(s, "", "done"), got[0]) {
+				t.Errorf("the background alert logged %q; want one of %q", got, played(s, "", "done"))
+			}
+			return
+		}
+		// The Sound and the notification: a record each, in the order they ended.
+		got := backgroundAlerts(t, s.home, 2)
+		slices.Sort(got)
+		if want := []string{notified(s, "", "done"), played(s, "", "done")[0]}; !slices.Equal(got, want) {
+			t.Errorf("the background alert logged %q; want %q", got, want)
+		}
+		if got, want := s.shown(t), []string{s.notifier + "\tAgentBell: finished\tThe agent finished its turn."}; !slices.Equal(got, want) {
+			t.Errorf("the fake notifier ran as %q; want %q", got, want)
 		}
 	})
 }
@@ -287,11 +317,10 @@ func TestNotifyIsSilent(t *testing.T) {
 }
 
 func TestNotifyReturnsAtOnce(t *testing.T) {
-	// The hanging notifier of this AC comes with T-05.
-	t.Run("SPEC-Alert-001-AC-02 notify exits within 300 ms while the player hangs", func(t *testing.T) {
-		s := withPlayers(t, "pw-play", "afplay")
-		beats := t.TempDir()
-		s.environ = with(s.environ, map[string]string{"FAKE_PLAYER_HANGS": beats}) // Linux and macOS
+	t.Run("SPEC-Alert-001-AC-02 notify exits within 300 ms while the player and the notifier hang", func(t *testing.T) {
+		s, notifications := withNotifications(t, withPlayers(t, "pw-play", "afplay"))
+		beats, shows := t.TempDir(), t.TempDir()                                                                 // apart: the child of each writes a file called child
+		s.environ = with(s.environ, map[string]string{"FAKE_PLAYER_HANGS": beats, "FAKE_NOTIFIER_HANGS": shows}) // Linux and macOS
 
 		const runs = 10
 		var took []time.Duration
@@ -310,6 +339,9 @@ func TestNotifyReturnsAtOnce(t *testing.T) {
 				if player, child := alive(beats, 2*time.Second); !player || !child {
 					t.Errorf("after notify exited, the hanging player runs: %v, its child: %v; want both", player, child)
 				}
+				if notifier, child := beating(shows, "notifier", 2*time.Second); notifications && (!notifier || !child) {
+					t.Errorf("after notify exited, the hanging notifier runs: %v, its child: %v; want both", notifier, child)
+				}
 			}
 		}
 		slices.Sort(took)
@@ -318,10 +350,16 @@ func TestNotifyReturnsAtOnce(t *testing.T) {
 		if got := records(s.home, "notify"); len(got) != runs {
 			t.Errorf("the log has %d notify records; want %d", len(got), runs)
 		}
-		// Every background alert ends: the hanging players are killed at their cap.
-		for _, record := range backgroundAlerts(t, s.home, runs) {
+		// Every background alert ends: the hanging players are killed at their cap, and the
+		// hanging notifiers at the deadline of _alert.
+		want := runs
+		if notifications {
+			want = 2 * runs
+		}
+		const stopped = "level=error cmd=alert agent=claude-code event=done outcome=notification-failed code=E_DEADLINE"
+		for _, record := range backgroundAlerts(t, s.home, want) {
 			hung := "level=error cmd=alert agent=claude-code event=done outcome=sound-failed code=E_DEADLINE"
-			if runtime.GOOS == "windows" && !slices.Contains(played(s, "claude-code", "done"), record) || runtime.GOOS != "windows" && record != hung {
+			if runtime.GOOS == "windows" && !slices.Contains(played(s, "claude-code", "done"), record) || runtime.GOOS != "windows" && record != hung && record != stopped {
 				t.Errorf("a background alert logged %q", record)
 			}
 		}
@@ -331,10 +369,16 @@ func TestNotifyReturnsAtOnce(t *testing.T) {
 // alive watches the heartbeats of a hanging fake player and of its child for up to wait, and
 // reports which of them moved: a process that is running moves its counter every 20 ms.
 func alive(dir string, wait time.Duration) (player, child bool) {
+	return beating(dir, "player", wait)
+}
+
+// beating is alive for the hanging fake program that writes the heartbeat file who (a player, or
+// a notifier) and for the child that the last of them started.
+func beating(dir, who string, wait time.Duration) (program, child bool) {
 	var first [2]string
 	var moved [2]bool
 	for end := time.Now().Add(wait); time.Now().Before(end) && (!moved[0] || !moved[1]); time.Sleep(5 * time.Millisecond) {
-		for i, name := range []string{"player", "child"} {
+		for i, name := range []string{who, "child"} {
 			b, _ := os.ReadFile(filepath.Join(dir, name))
 			switch beat := strings.TrimSpace(string(b)); {
 			case beat == "": // not written yet, or being rewritten
@@ -349,8 +393,8 @@ func alive(dir string, wait time.Duration) (player, child bool) {
 }
 
 func TestBackgroundAlertEnds(t *testing.T) {
-	// The hanging notifier of this AC comes with T-05. On Windows the player is the OS's own;
-	// internal/alert/background_test.go covers _alert there.
+	// On Windows the player and the notifier are the OS's own; internal/alert covers _alert
+	// there, with fake ones.
 	const hung = "level=error cmd=alert agent=claude-code event=done outcome=sound-failed code=E_DEADLINE"
 	left := func(t *testing.T, beats string) {
 		t.Helper()
@@ -362,11 +406,13 @@ func TestBackgroundAlertEnds(t *testing.T) {
 
 	t.Run("SPEC-Alert-001-AC-24 _alert ends in time and leaves no process behind", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
-			t.Skip("needs fake players: Linux and macOS")
+			t.Skip("needs fake players and notifiers: Linux and macOS")
 		}
-		s := withPlayers(t, "pw-play", "afplay")
-		beats := t.TempDir()
-		s.environ = with(s.environ, map[string]string{"FAKE_PLAYER_HANGS": beats})
+		s, _ := withNotifications(t, withPlayers(t, "pw-play", "afplay"))
+		// The player and the notifier both hang, and each has a child. Their heartbeats are kept
+		// apart: both children write a file called child.
+		beats, shows := t.TempDir(), t.TempDir()
+		s.environ = with(s.environ, map[string]string{"FAKE_PLAYER_HANGS": beats, "FAKE_NOTIFIER_HANGS": shows})
 
 		r, took := hook(t, s, nil, "_alert", "--agent", "claude-code", "--event", "done")
 
@@ -375,11 +421,20 @@ func TestBackgroundAlertEnds(t *testing.T) {
 			t.Errorf("_alert took %v; want at most 5.5 s", took)
 		}
 		left(t, beats)
-		if got := records(s.home, "alert"); !slices.Equal(got, []string{hung}) {
-			t.Errorf("the log has %q; want %q", got, hung)
+		if notifier, child := beating(shows, "notifier", 300*time.Millisecond); notifier || child {
+			t.Errorf("after _alert exited, the notifier runs: %v, its child: %v; want neither", notifier, child)
 		}
-		if got := s.played(t); len(got) != 1 {
-			t.Errorf("the players ran as %q; want one run", got)
+		want := []string{
+			"level=error cmd=alert agent=claude-code event=done outcome=notification-failed code=E_DEADLINE",
+			hung,
+		}
+		got := records(s.home, "alert")
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("the log has %q; want %q", got, want)
+		}
+		if played, shown := s.played(t), s.shown(t); len(played) != 1 || len(shown) != 1 {
+			t.Errorf("the players ran as %q and the notifiers as %q; want one run each", played, shown)
 		}
 	})
 
@@ -457,7 +512,8 @@ func TestBackgroundAlertEnds(t *testing.T) {
 }
 
 func TestNotifyTerminalBell(t *testing.T) {
-	// "Notifications off" is the only state there is until T-05.
+	// With notifications on, the bell rings and _alert shows the notification alone:
+	// internal/alert/alert_test.go.
 	t.Run("SPEC-Alert-001-AC-25 with no usable player notify rings the terminal bell", func(t *testing.T) {
 		if runtime.GOOS != "linux" {
 			t.Skip("needs a pseudo-terminal made by the test: Linux")
@@ -548,7 +604,8 @@ func TestNotifyFromWindowsShells(t *testing.T) {
 
 func TestNotifyKeepsThePayloadPrivate(t *testing.T) {
 	// The Message in the Desktop notification, the one place the marker may show, comes with the
-	// first Integration and T-05.
+	// first Integration: until then no Agent's payload has a Message. internal/alert/alert_test.go
+	// follows a Message from Dispatch to the notifier.
 	t.Run("SPEC-Alert-001-AC-41 nothing of the Agent's payload is kept on disk", func(t *testing.T) {
 		const marker = "SECRET-PAYLOAD-123"
 		const payload = `{"hook_event_name":"Notification","prompt":"` + marker + ` do it","transcript_path":"/home/u/` + marker + `.jsonl","cwd":"/work/` + marker + `","message":"` + marker + ` needs you"}`

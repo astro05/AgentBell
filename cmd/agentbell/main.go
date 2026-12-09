@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"github.com/astro05/AgentBell/internal/alert"
+	"github.com/astro05/AgentBell/internal/alert/desktop"
 	"github.com/astro05/AgentBell/internal/alert/sound"
 	"github.com/astro05/AgentBell/internal/cli"
 )
@@ -30,7 +31,7 @@ func main() {
 	// The signal is taken and dropped, not ignored: an ignored signal stays ignored in every
 	// program AgentBell starts, and a player or a wrapped command must keep its own behaviour.
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
-	alerter := alert.New(alert.Deps{Players: players})
+	alerter := alert.New(alert.Deps{Players: players, Notifiers: notifiers})
 	code := cli.Run(ctx, alerter.Commands(), os.Args[1:], cli.Env{
 		Stdin:  os.Stdin,
 		Stdout: os.Stdout,
@@ -46,4 +47,10 @@ func main() {
 func players(env cli.Env) []alert.Player {
 	const wsl = false // WSL gets its own players with SPEC-Alert-001 AC-35
 	return sound.Select(runtime.GOOS, wsl, env.Getenv, exec.LookPath, os.Stat, filepath.Glob)
+}
+
+// notifiers returns the notifiers that can show a Desktop notification on this machine right now.
+func notifiers(env cli.Env) []alert.Notifier {
+	const wsl = false // as for the players
+	return desktop.Select(runtime.GOOS, wsl, env.Dirs.State, env.Getenv, exec.LookPath, os.Stat)
 }

@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 	"time"
 
+	"github.com/astro05/AgentBell/internal/alert/desktop"
 	"github.com/astro05/AgentBell/internal/alert/sound"
 	"github.com/astro05/AgentBell/internal/applog"
 	"github.com/astro05/AgentBell/internal/cli"
@@ -76,24 +77,36 @@ func (a *Alerter) dispatch(env cli.Env, r Request) (Outcome, string) {
 		return OutcomeSkippedDisabled, ""
 	}
 
-	// Without a player the background process has no Sound to play. Whether it still has a
-	// Desktop notification to show comes with those.
-	if wantSound && len(a.deps.Players(env)) == 0 {
-		// Only the foreground has the Agent's terminal, so the bell rings here (D6). With no
-		// player there is nothing for a background process to do.
-		if a.bell() {
-			return OutcomeBell, codeNoPlayer
+	args := []string{cmdAlert, "--agent", r.Agent, "--event", string(r.Event)}
+	if wantNotification && r.Event == EventWaiting {
+		// Cut here, to what a notification shows: a long Message never travels.
+		if message := desktop.Message(r.Message); message != "" {
+			args = append(args, "--message", message)
 		}
-		return OutcomeSilent, codeNoPlayer
+	}
+	code := ""
+	if wantSound && len(a.deps.Players(env)) == 0 {
+		// Only the foreground has the Agent's terminal, so the bell rings here (D6). The
+		// background process is then left with the Desktop notification, if one is wanted.
+		rang := a.bell()
+		switch {
+		case wantNotification:
+			code = codeNoPlayer
+			args = append(args, "--no-sound")
+		case rang:
+			return OutcomeBell, codeNoPlayer
+		default:
+			return OutcomeSilent, codeNoPlayer
+		}
 	}
 	self, err := os.Executable()
 	if err == nil {
-		err = a.start([]string{self, cmdAlert, "--agent", r.Agent, "--event", string(r.Event)}, nil)
+		err = a.start(append([]string{self}, args...), nil)
 	}
 	if err != nil {
 		return OutcomeFailed, platform.CodeProcessStart
 	}
-	return OutcomeHandedOff, ""
+	return OutcomeHandedOff, code
 }
 
 // eventOn reports whether the user wants Alerts for e (events.<event>).
