@@ -36,11 +36,13 @@ func (s *Setup) setupCommand() cli.Command {
 	return cli.Command{
 		Name:    "setup",
 		Summary: "Add AgentBell's hooks to your agents",
-		Usage: `Usage: agentbell setup (--agents <id,…> | --all) [--include-overlaps] [--dry-run] [--yes] [--json]
+		Usage: `Usage: agentbell setup [--agents <id,…> | --all] [--include-overlaps] [--dry-run] [--yes] [--json]
 
-Adds AgentBell's hooks to the settings of the agents you name, so that each of
-them calls AgentBell when it finishes, needs you, or stops on an error. Run
-again, it changes only what is out of date. Each file is backed up once, as
+Adds AgentBell's hooks to the settings of the agents you pick, so that each of
+them calls AgentBell when it finishes, needs you, or stops on an error. Without
+--agents or --all it shows the agents to pick from, with those that are
+installed or have the hook ticked; an agent you untick has its hook taken out.
+Run again, it changes only what is out of date. Each file is backed up once, as
 <file>.agentbell.bak, before its first change. 'agentbell status' lists the
 agents and their IDs; 'agentbell uninstall' takes the hooks out again.
 
@@ -50,7 +52,8 @@ Flags:
   --include-overlaps   also add the hook of an agent that already runs the
                        hooks of another one you set up
   --dry-run            show what would change, and write nothing
-  --yes                don't ask before writing
+  --yes                don't ask before writing; Enter in the list of agents
+                       is the answer too
   --json               print one JSON document instead of text
 `,
 		Flags: func(fs *flag.FlagSet) {
@@ -61,20 +64,39 @@ Flags:
 			if len(args) > 0 {
 				return cli.ExtraArgument(args[0])
 			}
-			picked, named, err := s.pick(env, o.sel)
-			if err != nil {
+			if err := o.sel.check(); err != nil {
 				return err
 			}
 			sys := s.deps.System(env)
 			hook := s.deps.Hook(env, sys)
-			todo, touched := s.planSetup(ctx, sys, hook, picked, named, o.includeOverlaps)
-			if len(todo) == 0 && !o.asJSON {
-				fmt.Fprintln(env.Stdout, "Nothing to set up: none of the agents AgentBell supports is installed here.")
+			var todo []*work
+			var touched map[string]bool
+			if o.sel.none() {
+				if err := jsonNeedsYes(o); err != nil {
+					return err
+				}
+				var err error
+				if todo, touched, err = s.pickToSetup(ctx, env, sys, hook, o.includeOverlaps); err != nil {
+					return err
+				}
+				o.yes = true // Enter in the picker was the answer (§3.2)
+				if len(todo) == 0 && !o.asJSON {
+					fmt.Fprintln(env.Stdout, "Nothing changed.")
+				}
+			} else {
+				picked, named, err := s.pick(o.sel)
+				if err != nil {
+					return err
+				}
+				todo, touched = s.planSetup(ctx, sys, hook, picked, plan{named: named, includeOverlaps: o.includeOverlaps})
+				if len(todo) == 0 && !o.asJSON {
+					fmt.Fprintln(env.Stdout, "Nothing to set up: none of the agents AgentBell supports is installed here.")
+				}
 			}
-			_, err = s.carryOut(ctx, env, "setup", o, todo, touched, "", func() {
+			_, err := s.carryOut(ctx, env, "setup", o, todo, touched, "", func() {
 				// What the Agent itself says about its Hooks now, e.g. that one must be trusted.
 				for _, w := range todo {
-					if w.result != resultFailed && w.result != resultOverlap {
+					if w.result == resultInstalled || w.result == resultUpdated || w.result == resultUpToDate {
 						cmd := hook.recording()
 						w.notes = w.in.Check(ctx, sys, cmd).Notes
 						w.line = w.line || cmd.used.line
@@ -102,9 +124,8 @@ func (s *Setup) carryOut(ctx context.Context, env cli.Env, cmd string, o options
 		return false, verdict(todo)
 	}
 	if pending(todo) || also != "" {
-		if o.asJSON && !o.yes {
-			// With --json nothing is shown to say yes or no to: a program reads this output.
-			return false, cli.UsageError("--json needs --yes, or --dry-run to only look")
+		if err := jsonNeedsYes(o); err != nil {
+			return false, err
 		}
 		ok, err := confirmed(ctx, env, o.yes)
 		if err != nil {
@@ -124,15 +145,35 @@ func (s *Setup) carryOut(ctx context.Context, env cli.Env, cmd string, o options
 	return true, verdict(todo)
 }
 
+// jsonNeedsYes refuses --json without --yes or --dry-run: nothing is shown to say yes or no to,
+// as a program reads this output (Q3). Checked before the picker too, which then never opens.
+func jsonNeedsYes(o options) error {
+	if o.asJSON && !o.yes && !o.dryRun {
+		return cli.UsageError("--json needs --yes, or --dry-run to only look")
+	}
+	return nil
+}
+
 // recording is h for one Integration to use: it notes which forms of the command are built.
 func (h HookCommand) recording() HookCommand {
 	return HookCommand{Exe: h.Exe, used: &usage{}}
 }
 
+// plan is how planSetup takes the Agents it is given.
+type plan struct {
+	named           bool                 // false for --all: only those that fit are taken
+	includeOverlaps bool                 // --include-overlaps
+	found           map[string]Detection // what Detect found already, by AgentID; nil: run it
+	removing        map[string]bool      // the Agents whose Hooks this run takes out (D10)
+}
+
 // planSetup works out, for each picked Agent, what setup would do. touched names the files that
 // hold AgentBell's entries already: those are not backed up again.
-func (s *Setup) planSetup(ctx context.Context, sys System, hook HookCommand, picked []Integration, named, includeOverlaps bool) (todo []*work, touched map[string]bool) {
-	found := detect(ctx, sys, picked)
+func (s *Setup) planSetup(ctx context.Context, sys System, hook HookCommand, picked []Integration, p plan) (todo []*work, touched map[string]bool) {
+	named, found := p.named, p.found
+	if found == nil {
+		found = detect(ctx, sys, picked)
+	}
 	usable := func(in Integration) bool { return in.Unsupported() == "" && found[in.AgentID()].Installed }
 	touched = map[string]bool{}
 	planned := map[string]*work{} // the Agents that are being set up now
@@ -170,7 +211,7 @@ func (s *Setup) planSetup(ctx context.Context, sys System, hook HookCommand, pic
 			}
 		}
 	}
-	if includeOverlaps {
+	if p.includeOverlaps {
 		return todo, touched
 	}
 	// An Agent that runs the Hooks of another one gets none of its own (D8). Decided once every
@@ -181,7 +222,7 @@ func (s *Setup) planSetup(ctx context.Context, sys System, hook HookCommand, pic
 		if w.result == resultFailed {
 			continue
 		}
-		if other := s.covering(ctx, sys, hook, w.in, planned); other != nil {
+		if other := s.covering(ctx, sys, hook, w.in, planned, p.removing); other != nil {
 			w.result, w.changes = resultOverlap, nil
 			w.message = fmt.Sprintf("%s already runs %s's hooks", w.in.AgentName(), other.AgentName())
 		}
@@ -190,11 +231,12 @@ func (s *Setup) planSetup(ctx context.Context, sys System, hook HookCommand, pic
 }
 
 // covering returns the Agent whose Hooks in also runs and that has them, or gets them now: then
-// in needs no Hook of its own (D8). nil when there is none.
-func (s *Setup) covering(ctx context.Context, sys System, hook HookCommand, in Integration, planned map[string]*work) Integration {
+// in needs no Hook of its own (D8). nil when there is none. An Agent whose Hooks are being
+// removed covers nobody.
+func (s *Setup) covering(ctx context.Context, sys System, hook HookCommand, in Integration, planned map[string]*work, removing map[string]bool) Integration {
 	for _, id := range in.Overlaps(ctx, sys) {
 		other := s.find(id)
-		if other == nil || other.Unsupported() != "" || id == in.AgentID() {
+		if other == nil || other.Unsupported() != "" || id == in.AgentID() || removing[id] {
 			continue
 		}
 		if w, now := planned[id]; now {

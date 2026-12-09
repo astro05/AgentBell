@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/astro05/AgentBell/internal/cli"
+	"github.com/astro05/AgentBell/internal/platform"
 	"github.com/astro05/AgentBell/internal/setup"
 	"github.com/astro05/AgentBell/internal/setup/edit"
 	"github.com/astro05/AgentBell/internal/setup/setuptest"
@@ -74,6 +75,8 @@ type box struct {
 	exe    string // the running program; "": <home>/bin/agentbell, which the box makes
 	onPath bool   // agentbell is found on PATH
 	purged *int   // counts calls of RemoveAppRegistration
+	// A person at a terminal that reads lines (TerminalLine), who types answer; none when "".
+	answer string
 }
 
 // ran is what one command did, as far as anyone outside can tell.
@@ -139,6 +142,11 @@ func (b box) program() string {
 	return exe
 }
 
+// system is the System of the box, as an Integration sees it outside a command.
+func (b box) system() setup.System {
+	return setup.NewSystem(runtime.GOOS, b.home, func(string) string { return "" }, func(context.Context, []string) string { return "" })
+}
+
 // run runs `agentbell <args>` in the box.
 func (b box) run(t *testing.T, args ...string) ran {
 	t.Helper()
@@ -178,10 +186,15 @@ func (b box) exec(wrap func(io.Writer) io.Writer, args ...string) ran {
 		out = wrap(out)
 	}
 	state := filepath.Join(b.home, "state")
+	terminal := platform.TerminalNone
+	if b.answer != "" {
+		terminal = platform.TerminalLine
+	}
 	got.exit = cli.Run(context.Background(), s.Commands(), args, cli.Env{
-		Stdin:  strings.NewReader(""),
-		Stdout: out,
-		Stderr: &stderr,
+		Terminal: terminal,
+		Stdin:    strings.NewReader(b.answer),
+		Stdout:   out,
+		Stderr:   &stderr,
 		Getenv: func(name string) string {
 			switch name {
 			case "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "LOCALAPPDATA", "APPDATA":

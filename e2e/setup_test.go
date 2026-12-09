@@ -282,6 +282,41 @@ func TestSetup(t *testing.T) {
 		}
 	})
 
+	t.Run("SPEC-Setup-001-AC-33 at a terminal, setup and uninstall show the picker", func(t *testing.T) {
+		if !hasPty {
+			t.Skip("needs a pseudo-terminal made by the test: Linux")
+		}
+		a := &setuptest.Fake{ID: "a", Name: "Agent A", Format: edit.FormatJSON, Argv: true, File: ".a/settings.json"}
+		b := &setuptest.Fake{ID: "b", Name: "Agent B", Format: edit.FormatJSON, Argv: true, File: ".b/settings.json"}
+		m := newMachine(t, []*setuptest.Fake{a, b})
+		m.run(t, "setup", "--agents", "a", "--yes")
+		hooked := func(f *setuptest.Fake) bool { return strings.Contains(readFile(t, m.path(f.File)), `"notify"`) }
+
+		// Both are ticked: a has the Hook, b is installed. Space unticks a, Enter goes on.
+		code, shown := answerAtTerminal(t, m.environ, fakebell(t), "Agents to set up (", " \r", "setup")
+		if code != 0 || !strings.Contains(shown, "Agent A: removed") || !strings.Contains(shown, "Agent B: installed") || strings.Contains(shown, "Apply these changes?") {
+			t.Errorf("setup with a unticked: exit %d, and the terminal showed\n%s\nwant a's hook taken out and b set up, without a question", code, shown)
+		}
+		if hooked(a) || !hooked(b) {
+			t.Error("the files don't hold what was picked: b's hook only")
+		}
+
+		before := m.agentFiles(t)
+		code, shown = answerAtTerminal(t, m.environ, fakebell(t), "Agents to take the hooks out of (", "\x03", "uninstall") // Ctrl+C
+		if code != 130 || strings.Contains(shown, "removed") {
+			t.Errorf("uninstall ended with Ctrl+C: exit %d, and the terminal showed\n%s\nwant 130 and no result", code, shown)
+		}
+		if diff := changed(before, m.agentFiles(t)); len(diff) != 0 {
+			t.Errorf("the cancelled uninstall wrote: %q", diff)
+		}
+
+		// Only b has the Hook, so only b is ticked.
+		code, shown = answerAtTerminal(t, m.environ, fakebell(t), "Agents to take the hooks out of (", "\r", "uninstall")
+		if code != 0 || !strings.Contains(shown, "Agent B: removed") || strings.Contains(shown, "Agent A: ") || hooked(b) {
+			t.Errorf("uninstall with Enter at once: exit %d, and the terminal showed\n%s\nwant b's hook only taken out", code, shown)
+		}
+	})
+
 	t.Run("SPEC-Setup-001-AC-23 setup and uninstall as one JSON document", func(t *testing.T) {
 		one, two := fakeJSON(), fakeTOML()
 		one.Note = "Restart Fake JSON to load the hook."

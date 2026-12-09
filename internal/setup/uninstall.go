@@ -17,20 +17,22 @@ func (s *Setup) uninstallCommand() cli.Command {
 	return cli.Command{
 		Name:    "uninstall",
 		Summary: "Take AgentBell's hooks out of your agents",
-		Usage: `Usage: agentbell uninstall (--agents <id,…> | --all) [--purge] [--dry-run] [--yes] [--json]
+		Usage: `Usage: agentbell uninstall [--agents <id,…> | --all] [--purge] [--dry-run] [--yes] [--json]
 
-Removes AgentBell's hooks from the settings of the agents you name, and nothing
-else in those files. A file that nothing else changed since setup is as it was
-before, byte for byte, and its backup is deleted; otherwise the backup stays
-and is named. The agentbell program itself is not removed: the README says how,
-under "Uninstall".
+Removes AgentBell's hooks from the settings of the agents you pick, and nothing
+else in those files. Without --agents or --all it shows the agents to pick
+from, with those that have the hook ticked. A file that nothing else changed
+since setup is as it was before, byte for byte, and its backup is deleted;
+otherwise the backup stays and is named. The agentbell program itself is not
+removed: the README says how, under "Uninstall".
 
 Flags:
   --agents <id,…>   the agents to take the hooks out of
   --all             every agent that has a hook of AgentBell's
   --purge           also delete AgentBell's own settings, log and cache
   --dry-run         show what would change, and write nothing
-  --yes             don't ask before writing
+  --yes             don't ask before writing; Enter in the list of agents is
+                    the answer too
   --json            print one JSON document instead of text
 `,
 		Flags: func(fs *flag.FlagSet) {
@@ -41,11 +43,28 @@ Flags:
 			if len(args) > 0 {
 				return cli.ExtraArgument(args[0])
 			}
-			picked, named, err := s.pick(env, o.sel)
-			if err != nil {
+			if err := o.sel.check(); err != nil {
 				return err
 			}
 			sys := s.deps.System(env)
+			var picked []Integration
+			named := true
+			if o.sel.none() {
+				if err := jsonNeedsYes(o); err != nil {
+					return err
+				}
+				var err error
+				if picked, err = s.pickToUninstall(ctx, env, sys); err != nil {
+					return err
+				}
+				// Enter in the picker was the answer (§3.2), but not to --purge, which it didn't show.
+				o.yes = o.yes || !o.purge
+			} else {
+				var err error
+				if picked, named, err = s.pick(o.sel); err != nil {
+					return err
+				}
+			}
 			todo, touched := planRemoval(ctx, sys, picked, named)
 			out := env.Stdout
 			if o.asJSON {

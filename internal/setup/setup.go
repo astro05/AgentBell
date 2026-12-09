@@ -104,18 +104,22 @@ type selection struct {
 	all    bool   // --all
 }
 
-// pick returns the Integrations sel names, in catalogue order. named is false for --all, where
-// the caller takes the ones that fit.
-func (s *Setup) pick(env cli.Env, sel selection) (picked []Integration, named bool, err error) {
-	switch {
-	case sel.agents != "" && sel.all:
-		return nil, false, cli.UsageError("--agents and --all can't be used together")
-	case sel.all:
+// check refuses a selection that names Agents twice over.
+func (sel selection) check() error {
+	if sel.agents != "" && sel.all {
+		return cli.UsageError("--agents and --all can't be used together")
+	}
+	return nil
+}
+
+// none reports whether the command line names no Agents: then the picker asks (D9).
+func (sel selection) none() bool { return sel.agents == "" && !sel.all }
+
+// pick returns the Integrations a checked sel names, in catalogue order. named is false for
+// --all, where the caller takes the ones that fit.
+func (s *Setup) pick(sel selection) (picked []Integration, named bool, err error) {
+	if sel.all {
 		return s.deps.Integrations, false, nil
-	case sel.agents == "":
-		// The picker (SPEC-Setup-001 D9) comes with plan task T-08.
-		return nil, false, &cli.Error{Code: codeNeedsTerminal, Exit: exitUsage,
-			Message: "there is no terminal to pick the agents on; name them with --agents <id,…> or take all of them with --all"}
 	}
 	var ids []string
 	for _, in := range s.deps.Integrations {
