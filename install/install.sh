@@ -42,7 +42,7 @@ usage_error() {
 	say "Options: --version vX.Y.Z, --bin-dir DIR, --no-modify-path, --no-setup, --uninstall"
 	exit 2
 }
-# shellcheck disable=SC2317 # called by the traps below
+# shellcheck disable=SC2317,SC2329 # called by the traps below
 cleanup() {
 	if [ -n "$tmp" ]; then rm -rf "$tmp"; fi
 }
