@@ -80,10 +80,31 @@ func RemoveBlock(b []byte) []byte {
 	if bytes.HasPrefix(b[start+len(blockStart):], []byte("\r\n")) {
 		lead = "\r\n"
 	}
-	if bytes.HasSuffix(b[:start], []byte(lead)) {
+	// Unless what comes after the block would then join the line before it: lines another
+	// program added after a block that ends a file without a final line break.
+	if pre, ok := bytes.CutSuffix(b[:start], []byte(lead)); ok && (end == len(b) || len(pre) == 0 || bytes.HasSuffix(pre, []byte("\n"))) {
 		start -= len(lead)
 	}
 	return append(bytes.Clone(b[:start]), b[end:]...)
+}
+
+// AfterBlock puts text, whole lines, right after the end line of the AgentBell block of b, with
+// the line endings of b: lines another program wrote into the block that must outlive it. A file
+// without a whole block comes back as it is.
+func AfterBlock(b []byte, text string) []byte {
+	_, end, found := findBlock(b)
+	if !found || end < 0 || text == "" {
+		return b
+	}
+	lineEnd := "\n"
+	if bytes.Contains(b, []byte("\r\n")) {
+		lineEnd = "\r\n"
+	}
+	text = strings.ReplaceAll(strings.TrimSuffix(strings.ReplaceAll(text, "\r\n", "\n"), "\n"), "\n", lineEnd) + lineEnd
+	if end == len(b) && !bytes.HasSuffix(b, []byte("\n")) {
+		text = lineEnd + text // the end line is the file's last, without a line break
+	}
+	return append(append(bytes.Clone(b[:end]), text...), b[end:]...)
 }
 
 // HasBlock reports whether b holds an AgentBell block, and returns the lines between its marker

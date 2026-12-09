@@ -86,6 +86,38 @@ func TestBlock(t *testing.T) {
 			t.Errorf("RemoveBlock returned %q; want %q", back, before)
 		}
 
+		// Lines another program wrote into the block can be kept after it: they outlive its update
+		// and its removal.
+		const record = "[hooks.state.\"k\"]\ntrusted_hash = \"h\"\n"
+		for _, tc := range []struct{ name, in, want string }{
+			{"LF", "a = 1\n\n# >>> agentbell >>>\nx = 1\n# <<< agentbell <<<\nb = 2\n",
+				"a = 1\n\n# >>> agentbell >>>\nx = 1\n# <<< agentbell <<<\n" + record + "b = 2\n"},
+			{"CRLF", "a = 1\r\n\r\n# >>> agentbell >>>\r\nx = 1\r\n# <<< agentbell <<<\r\n",
+				"a = 1\r\n\r\n# >>> agentbell >>>\r\nx = 1\r\n# <<< agentbell <<<\r\n[hooks.state.\"k\"]\r\ntrusted_hash = \"h\"\r\n"},
+			{"an end line without a line break", "# >>> agentbell >>>\nx = 1\n# <<< agentbell <<<",
+				"# >>> agentbell >>>\nx = 1\n# <<< agentbell <<<\n" + record},
+			{"no block", "a = 1\n", "a = 1\n"},
+		} {
+			if got := string(edit.AfterBlock([]byte(tc.in), record)); got != tc.want {
+				t.Errorf("AfterBlock, %s: got %q; want %q", tc.name, got, tc.want)
+			}
+		}
+		if got := string(edit.RemoveBlock(edit.AfterBlock([]byte("a = 1\n\n# >>> agentbell >>>\nx = 1\n# <<< agentbell <<<\n"), record))); got != "a = 1\n"+record {
+			t.Errorf("RemoveBlock after AfterBlock left %q; want the lines kept", got)
+		}
+		// A file without a final line break keeps the one before the block when lines follow it:
+		// they never join its last line.
+		ended, err := edit.SetBlock([]byte("a = 1"), "x = 1\n", edit.BlockAtEnd, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(edit.RemoveBlock(edit.AfterBlock(ended, record))); got != "a = 1\n"+record {
+			t.Errorf("RemoveBlock with lines after a block that ended a file without a final line break left %q; want %q", got, "a = 1\n"+record)
+		}
+		if got := string(edit.RemoveBlock(ended)); got != "a = 1" {
+			t.Errorf("RemoveBlock of a block that ends the file left %q; want the file as it was", got)
+		}
+
 		// A block whose end line is gone is not guessed at.
 		broken := strings.Replace(string(first), "# <<< agentbell <<<\n", "", 1)
 		if out, err := edit.SetBlock([]byte(broken), fakeLine, edit.BlockAtEnd, nil); codeOf(err) != edit.CodeConflict || out != nil {
