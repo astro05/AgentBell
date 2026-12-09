@@ -49,6 +49,14 @@ func actAsPlayer(name, behaviour string) {
 	case "hang": // starts a child, then both live until killed
 		child := exec.Command(os.Args[0], os.Args[1:]...)
 		child.Env = append(os.Environ(), fakesVar+"="+name+"=hang-child")
+		if runtime.GOOS != "windows" {
+			// A shell loop starts in milliseconds; another copy of this race-built test binary can
+			// take longer than the player's whole 3.2 s on a busy runner, and be killed before its
+			// first beat. The beat goes through a temp file, so a reader never sees it half written.
+			child = exec.Command("/bin/sh", "-c", `f="$1"; n=1; while [ "$n" -lt 1500 ]; do `+
+				`printf %s "$n" > "$f.tmp" && mv -f "$f.tmp" "$f"; n=$((n + 1)); sleep 0.02; done`,
+				"sh", filepath.Join(os.Getenv(beatsVar), name+"-child"))
+		}
 		if err := child.Start(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
