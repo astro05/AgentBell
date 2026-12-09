@@ -87,11 +87,22 @@ func (a *Alerter) notify(env cli.Env, agent, event string, args []string) {
 		}
 	}
 
+	// The Agent that runs the Hook gets the Alert, whoever's Hook it is (D3): Grok Build runs
+	// Claude Code's Hooks as well as its own. The payload is still read by the mapper of the
+	// Agent the Hook was written for, whose format it has.
+	running, session := a.running(env.Getenv)
+	from := a.mapper(agent)
+	if from == nil {
+		from = running
+	}
 	r := Request{Agent: agent, Event: in.Event}
+	if running != nil {
+		r.Agent = running.AgentID()
+	}
 	if r.Event == "" {
 		r.Event = EventDone // what an Alert is about when nothing says otherwise
 	}
-	if from := a.mapper(agent); from != nil {
+	if from != nil {
 		mapped, ok := from.Map(in)
 		if !ok {
 			logOutcome(env, cmdNotify, r, string(OutcomeSkippedIgnored), ignored, started)
@@ -99,7 +110,21 @@ func (a *Alerter) notify(env cli.Env, agent, event string, args []string) {
 		}
 		r.Event, r.Session, r.Message = mapped.Event, mapped.Session, mapped.Message
 	}
+	if session != "" {
+		r.Session = session
+	}
 	a.give(env, r, ignored, started)
+}
+
+// running returns the mapper of the Agent whose environment this is, the first in registration
+// order, and the session that environment names; nil when no Agent's environment shows.
+func (a *Alerter) running(getenv func(string) string) (EventMapper, string) {
+	for _, m := range a.deps.Mappers {
+		if isHost, session := m.Host(getenv); isHost {
+			return m, session
+		}
+	}
+	return nil, ""
 }
 
 // readPayload reads the Agent's JSON from stdin: nil when there is none, and nil with a code

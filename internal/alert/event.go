@@ -60,14 +60,16 @@ type Request struct {
 // Outcome is what Dispatch did with a Request; it is also the outcome in the log.
 type Outcome string
 
-// The outcomes of the foreground. The ones about the Cooldown come with it.
+// The outcomes of the foreground.
 const (
-	OutcomeHandedOff       Outcome = "handed-off"        // background process started
-	OutcomeBell            Outcome = "bell"              // no usable player: terminal bell rung; nothing else to do
-	OutcomeSilent          Outcome = "silent"            // no usable player and no terminal (E_NO_PLAYER); nothing else to do
-	OutcomeSkippedEventOff Outcome = "skipped-event-off" // events.<event> is false
-	OutcomeSkippedMuted    Outcome = "skipped-muted"     // agents.<agent>.muted is true
-	OutcomeSkippedDisabled Outcome = "skipped-disabled"  // sound and desktop notification both off
-	OutcomeSkippedIgnored  Outcome = "skipped-ignored"   // EventMapper.Map returned ok=false
-	OutcomeFailed          Outcome = "failed"            // the background process couldn't start (E_PROCESS_START)
+	OutcomeSkippedCooldown  Outcome = "skipped-cooldown"  // an Alert for the same Agent and session within cooldownSeconds
+	OutcomeSkippedDuplicate Outcome = "skipped-duplicate" // a twin call holds the Cooldown's lock
+	OutcomeHandedOff        Outcome = "handed-off"        // background process started
+	OutcomeBell             Outcome = "bell"              // no usable player: terminal bell rung; nothing else to do
+	OutcomeSilent           Outcome = "silent"            // no usable player and no terminal (E_NO_PLAYER); nothing else to do
+	OutcomeSkippedEventOff  Outcome = "skipped-event-off" // events.<event> is false
+	OutcomeSkippedMuted     Outcome = "skipped-muted"     // agents.<agent>.muted is true
+	OutcomeSkippedDisabled  Outcome = "skipped-disabled"  // sound and desktop notification both off
+	OutcomeSkippedIgnored   Outcome = "skipped-ignored"   // EventMapper.Map returned ok=false
+	OutcomeFailed           Outcome = "failed"            // the background process couldn't start (E_PROCESS_START)
 )

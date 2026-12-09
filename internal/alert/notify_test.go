@@ -64,6 +64,8 @@ type machine struct {
 	vars       map[string]string // environment variables
 	config     string            // the text of the config file; "": there is none
 	stdin      io.Reader         // nil: empty
+	state      string            // the folder that holds the state folder; "": one of this run's own
+	now        func() time.Time  // the clock; nil: the real one
 }
 
 // ran is what one command did, as far as anyone outside can tell.
@@ -98,7 +100,10 @@ func (m machine) dispatch(t *testing.T, r alert.Request) (alert.Outcome, ran) {
 // exec runs `agentbell <args>` on m; with other, AgentBell has that command too.
 func (m machine) exec(t *testing.T, other func(*alert.Alerter) cli.Command, args ...string) ran {
 	t.Helper()
-	state := t.TempDir()
+	state := m.state
+	if state == "" {
+		state = t.TempDir()
+	}
 	var got ran
 	alerter := alert.New(alert.Deps{
 		Mappers: m.mappers,
@@ -152,6 +157,7 @@ func (m machine) exec(t *testing.T, other func(*alert.Alerter) cli.Command, args
 		Stdin:  stdin,
 		Stdout: &stdout,
 		Stderr: &stderr,
+		Now:    m.now,
 		Getenv: func(name string) string {
 			switch name {
 			case "XDG_STATE_HOME", "XDG_CACHE_HOME", "LOCALAPPDATA":
@@ -202,8 +208,6 @@ func TestNotifyMapping(t *testing.T) {
 		if string(in.Payload) != payload || in.Event != alert.EventWaiting || in.Getenv == nil || in.Getenv("FAKE_MARK") != "from the environment in use" {
 			t.Errorf("Map got payload %q, Event %q; want the payload as sent, Event waiting and the Getenv in use", in.Payload, in.Event)
 		}
-		// The Session and the Message of the Alert show once something uses them: the Cooldown
-		// (T-06) and the Desktop notification (T-05).
 		if wantArgs := []string{"_alert", "--agent", "fake", "--event", "waiting"}; len(got.started) != 1 || !slices.Equal(got.started[0], wantArgs) {
 			t.Errorf("the background process was started as %q; want once, as %q", got.started, wantArgs)
 		}
@@ -229,6 +233,14 @@ func TestNotifyMapping(t *testing.T) {
 		}
 		if wantLog := []string{"level=info cmd=notify agent=fake event=waiting outcome=skipped-ignored code="}; !slices.Equal(got.log, wantLog) {
 			t.Errorf("an ignored call: the log has %q; want %q", got.log, wantLog)
+		}
+
+		// The Session of the Alert is the one the Cooldown counts for. (Its Message: alert_test.go.)
+		fake.ignore, fake.out = false, alert.Mapped{Event: alert.EventWaiting, Session: "s-1"}
+		m.stdin, m.state = strings.NewReader(payload), t.TempDir()
+		m.run(t, "notify", "--agent", "fake")
+		if got, want := cooldownFiles(t, m.state), []string{cooldownKey("fake", "s-1") + ".last"}; !slices.Equal(got, want) {
+			t.Errorf("the Cooldown's folder holds %q; want %q, the key of fake and s-1", got, want)
 		}
 	})
 
@@ -332,6 +344,80 @@ func TestNotifyOneRecord(t *testing.T) {
 			if !slices.Equal(got.log, []string{tc.want}) {
 				t.Errorf("%s: the log has %q; want one record, %q", tc.name, got.log, tc.want)
 			}
+		}
+	})
+}
+
+func TestNotifyRunningAgent(t *testing.T) {
+	t.Run("SPEC-Alert-001-AC-10 the Agent that runs the Hook gets the Alert, once, whoever's Hook it is", func(t *testing.T) {
+		const payload = `{"hook_event_name":"Stop"}`
+		claude := &fakeMapper{id: "claude-code", name: "Claude Code", out: alert.Mapped{Event: alert.EventDone, Session: "claude-session"}}
+		grok := &fakeMapper{id: "grok-build", name: "Grok Build", hostVar: "GROK_SESSION_ID", out: alert.Mapped{Event: alert.EventDone}}
+		state := t.TempDir()
+		start := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+		call := func(agent string, after time.Duration) ran {
+			m := machine{
+				mappers: []alert.EventMapper{claude, grok},
+				vars:    map[string]string{"GROK_SESSION_ID": "s1"},
+				stdin:   strings.NewReader(payload),
+				state:   state,
+				now:     func() time.Time { return start.Add(after) },
+			}
+			return m.run(t, "notify", "--agent", agent)
+		}
+
+		// Grok Build runs Claude Code's Hook and its own for one Event.
+		first := call("claude-code", 0)
+		second := call("grok-build", 20*time.Millisecond)
+
+		first.silent(t, "Claude Code's Hook")
+		second.silent(t, "Grok Build's Hook")
+		wantStarted := [][]string{{"_alert", "--agent", "grok-build", "--event", "done"}}
+		if started := append(first.started, second.started...); !slices.EqualFunc(started, wantStarted, slices.Equal[[]string]) {
+			t.Errorf("the background processes started: %q; want one, %q", started, wantStarted)
+		}
+		wantLog := []string{
+			"level=info cmd=notify agent=grok-build event=done outcome=handed-off code=",
+			"level=info cmd=notify agent=grok-build event=done outcome=skipped-cooldown code=",
+		}
+		if !slices.Equal(second.log, wantLog) { // both runs write the one log of this state folder
+			t.Errorf("the log has %q; want %q", second.log, wantLog)
+		}
+		// Each call's payload went to the mapper of the Agent whose Hook it is.
+		if len(claude.calls) != 1 || string(claude.calls[0].Payload) != payload || len(grok.calls) != 1 {
+			t.Errorf("Map was called %d times for claude-code and %d for grok-build; want once each, the first with the payload", len(claude.calls), len(grok.calls))
+		}
+		// The Cooldown counts for Grok Build's session, not for the one in the payload.
+		if got, want := cooldownFiles(t, state), []string{cooldownKey("grok-build", "s1") + ".last"}; !slices.Equal(got, want) {
+			t.Errorf("the Cooldown's folder holds %q; want %q, the key of grok-build and s1", got, want)
+		}
+
+		// Without --agent, the running Agent's own mapper reads the payload.
+		grok.calls = nil
+		m := machine{mappers: []alert.EventMapper{claude, grok}, vars: map[string]string{"GROK_SESSION_ID": "s2"}, stdin: strings.NewReader(payload)}
+		got := m.run(t, "notify")
+		if want := []string{"level=info cmd=notify agent=grok-build event=done outcome=handed-off code="}; len(grok.calls) != 1 || !slices.Equal(got.log, want) {
+			t.Errorf("no --agent: Map was called %d times for grok-build, the log has %q; want once and %q", len(grok.calls), got.log, want)
+		}
+
+		// A call that the Hook's mapper says must not alert is logged for the Agent that runs it.
+		claude.ignore = true
+		m = machine{mappers: []alert.EventMapper{claude, grok}, vars: map[string]string{"GROK_SESSION_ID": "s3"}, stdin: strings.NewReader(payload)}
+		got = m.run(t, "notify", "--agent", "claude-code")
+		if want := []string{"level=info cmd=notify agent=grok-build event=done outcome=skipped-ignored code="}; len(got.started) != 0 || !slices.Equal(got.log, want) {
+			t.Errorf("an ignored call: %d processes started, the log has %q; want none and %q", len(got.started), got.log, want)
+		}
+		claude.ignore = false
+
+		// Nobody's environment: the Agent of --agent, and the session its payload names.
+		state = t.TempDir()
+		m = machine{mappers: []alert.EventMapper{claude, grok}, stdin: strings.NewReader(payload), state: state}
+		got = m.run(t, "notify", "--agent", "claude-code")
+		if want := []string{"level=info cmd=notify agent=claude-code event=done outcome=handed-off code="}; !slices.Equal(got.log, want) {
+			t.Errorf("no running Agent: the log has %q; want %q", got.log, want)
+		}
+		if got, want := cooldownFiles(t, state), []string{cooldownKey("claude-code", "claude-session") + ".last"}; !slices.Equal(got, want) {
+			t.Errorf("no running Agent: the Cooldown's folder holds %q; want %q", got, want)
 		}
 	})
 }

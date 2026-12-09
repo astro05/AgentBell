@@ -105,7 +105,8 @@ func TestDispatchSettings(t *testing.T) {
 }
 
 func TestDispatchStartFailure(t *testing.T) {
-	// The Cooldown half of AC-14 (a state folder that can't be written) comes with T-06.
+	// A state folder that can't be written, and what the Cooldown has on record after a failed
+	// start: cooldown_test.go.
 	t.Run("SPEC-Alert-001-AC-14 a background process that can't start is logged as failed", func(t *testing.T) {
 		got := machine{startFails: true}.run(t, "notify", "--agent", "codex", "--event", "error")
 		got.silent(t, "a failed start")

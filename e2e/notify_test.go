@@ -127,11 +127,20 @@ func withNotifications(t *testing.T, s playerSetup) (playerSetup, bool) {
 	if runtime.GOOS == "windows" {
 		return s, false
 	}
-	config := filepath.Join(s.home, "config.json")
-	writeFile(t, config, `{"desktopNotification": {"enabled": true}}`)
-	s.environ = with(s.environ, map[string]string{configVar: config})
-	return s, true
+	return configured(t, s, `{"desktopNotification": {"enabled": true}}`), true
 }
+
+// configured gives s a config file that holds settings.
+func configured(t *testing.T, s playerSetup, settings string) playerSetup {
+	t.Helper()
+	config := filepath.Join(s.home, "config.json")
+	writeFile(t, config, settings)
+	s.environ = with(s.environ, map[string]string{configVar: config})
+	return s
+}
+
+// noCooldown is the setting for a test that gives several Alerts for one Agent in a row.
+const noCooldown = `"cooldownSeconds": 0`
 
 // notified is the record of a background alert that showed its Desktop notification.
 func notified(s playerSetup, agent, event string) string {
@@ -318,7 +327,12 @@ func TestNotifyIsSilent(t *testing.T) {
 
 func TestNotifyReturnsAtOnce(t *testing.T) {
 	t.Run("SPEC-Alert-001-AC-02 notify exits within 300 ms while the player and the notifier hang", func(t *testing.T) {
-		s, notifications := withNotifications(t, withPlayers(t, "pw-play", "afplay"))
+		s, notifications := withPlayers(t, "pw-play", "afplay"), runtime.GOOS != "windows"
+		if notifications { // the fake notifier of Linux and macOS (withNotifications)
+			s = configured(t, s, `{"desktopNotification": {"enabled": true}, `+noCooldown+`}`)
+		} else {
+			s = configured(t, s, `{`+noCooldown+`}`)
+		}
 		beats, shows := t.TempDir(), t.TempDir()                                                                 // apart: the child of each writes a file called child
 		s.environ = with(s.environ, map[string]string{"FAKE_PLAYER_HANGS": beats, "FAKE_NOTIFIER_HANGS": shows}) // Linux and macOS
 
@@ -567,7 +581,9 @@ func TestNotifyFromWindowsShells(t *testing.T) {
 		if err := os.WriteFile(bin, program, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		environ := isolatedEnv(home)
+		config := filepath.Join(home, "config.json")
+		writeFile(t, config, `{`+noCooldown+`}`)
+		environ := with(isolatedEnv(home), map[string]string{configVar: config})
 
 		runs := 0
 		for _, shell := range hookShells {
@@ -609,7 +625,7 @@ func TestNotifyKeepsThePayloadPrivate(t *testing.T) {
 	t.Run("SPEC-Alert-001-AC-41 nothing of the Agent's payload is kept on disk", func(t *testing.T) {
 		const marker = "SECRET-PAYLOAD-123"
 		const payload = `{"hook_event_name":"Notification","prompt":"` + marker + ` do it","transcript_path":"/home/u/` + marker + `.jsonl","cwd":"/work/` + marker + `","message":"` + marker + ` needs you"}`
-		s := withPlayers(t, "pw-play", "afplay")
+		s := configured(t, withPlayers(t, "pw-play", "afplay"), `{`+noCooldown+`}`)
 		send := func(text string) func(io.WriteCloser) {
 			return func(stdin io.WriteCloser) {
 				_, _ = io.WriteString(stdin, text)

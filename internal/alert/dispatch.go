@@ -77,6 +77,12 @@ func (a *Alerter) dispatch(env cli.Env, r Request) (Outcome, string) {
 		return OutcomeSkippedDisabled, ""
 	}
 
+	// Then the Cooldown: an Alert it lets through is on record from here on, whatever becomes
+	// of it below.
+	if skipped := cooldown(env, r); skipped != "" {
+		return skipped, ""
+	}
+
 	args := []string{cmdAlert, "--agent", r.Agent, "--event", string(r.Event)}
 	if wantNotification && r.Event == EventWaiting {
 		// Cut here, to what a notification shows: a long Message never travels.
