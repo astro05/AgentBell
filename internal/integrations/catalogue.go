@@ -9,5 +9,7 @@ import "github.com/astro05/AgentBell/internal/setup"
 func All() []setup.Integration {
 	return []setup.Integration{
 		claudeCode{},
+		codex{},
+		copilotCLI{},
 	}
 }

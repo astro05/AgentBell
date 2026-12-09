@@ -1,0 +1,14 @@
+model = "gpt-5.5"
+approval_policy = "on-request"
+
+[tui]
+notifications = false
+
+[[hooks.Stop]]
+[[hooks.Stop.hooks]]
+type = "command"
+command = "python3 ~/.codex/log_turn.py"
+timeout = 30
+
+[hooks.state."/home/someone/.codex/config.toml:stop:0:0"]
+trusted_hash = "sha256:0d1f"

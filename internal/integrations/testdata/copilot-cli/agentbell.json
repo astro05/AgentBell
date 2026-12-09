@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "hooks": {
+    "agentStop": [
+      {
+        "type": "command",
+        "exec": "/opt/agent bell é/agentbell",
+        "args": [
+          "notify",
+          "--agent",
+          "copilot-cli",
+          "--event",
+          "done"
+        ]
+      }
+    ],
+    "notification": [
+      {
+        "type": "command",
+        "matcher": "permission_prompt|elicitation_dialog",
+        "exec": "/opt/agent bell é/agentbell",
+        "args": [
+          "notify",
+          "--agent",
+          "copilot-cli",
+          "--event",
+          "waiting"
+        ]
+      }
+    ],
+    "errorOccurred": [
+      {
+        "type": "command",
+        "exec": "/opt/agent bell é/agentbell",
+        "args": [
+          "notify",
+          "--agent",
+          "copilot-cli",
+          "--event",
+          "error"
+        ]
+      }
+    ]
+  }
+}

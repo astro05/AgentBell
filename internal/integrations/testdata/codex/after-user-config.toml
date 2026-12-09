@@ -1,0 +1,28 @@
+model = "gpt-5.5"
+approval_policy = "on-request"
+
+[tui]
+notifications = false
+
+[[hooks.Stop]]
+[[hooks.Stop.hooks]]
+type = "command"
+command = "python3 ~/.codex/log_turn.py"
+timeout = 30
+
+[hooks.state."/home/someone/.codex/config.toml:stop:0:0"]
+trusted_hash = "sha256:0d1f"
+
+# >>> agentbell >>>
+[[hooks.Stop]]
+[[hooks.Stop.hooks]]
+type = "command"
+command = "agentbell notify --agent codex --event done"
+async = true
+
+[[hooks.PermissionRequest]]
+[[hooks.PermissionRequest.hooks]]
+type = "command"
+command = "agentbell notify --agent codex --event waiting"
+async = true
+# <<< agentbell <<<

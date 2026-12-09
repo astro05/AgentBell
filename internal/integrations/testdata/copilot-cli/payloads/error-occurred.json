@@ -1,0 +1,1 @@
+{"sessionId":"cp-1","timestamp":1765270000000,"cwd":"/work","error":{"message":"rate limited","name":"RateLimitError"},"errorContext":"model_call","recoverable":false}

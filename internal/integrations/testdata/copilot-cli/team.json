@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      { "type": "command", "bash": "./scripts/start-log.sh", "powershell": "./scripts/start-log.ps1", "timeoutSec": 10 }
+    ]
+  }
+}

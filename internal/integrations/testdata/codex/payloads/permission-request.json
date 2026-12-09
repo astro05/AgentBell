@@ -1,0 +1,1 @@
+{"session_id":"cx-1","transcript_path":"/tmp/t.jsonl","cwd":"/work","hook_event_name":"PermissionRequest","model":"gpt-5.5","turn_id":"t1","tool_name":"shell","tool_input":{"command":"npm test","description":"Run the tests"}}
