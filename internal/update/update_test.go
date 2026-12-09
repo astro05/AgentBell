@@ -45,16 +45,28 @@ func TestChecksum(t *testing.T) {
 
 func TestVerify(t *testing.T) {
 	t.Run("SPEC-Distribution-001-AC-31 a new binary that reports another version, fails or hangs is not put in place", func(t *testing.T) {
+		// The cases that answer at once take as long as everything before the wait (the download,
+		// the checksum, unpacking a test binary), which is slow on some runners; the hang takes that
+		// plus the 5 s wait.
+		var answered time.Duration
 		for _, fake := range []string{"9.9.9", "exit1", "hang"} {
 			t.Setenv(fakeVar, fake)
 			in := newInstall(t)
 			started := time.Now()
 			got := run(t, serve(t, goodRelease(t, "v1.3.0")), in, runOpts{}, "--yes")
+			took := time.Since(started)
 			if !got.failedWith("E_VERIFY") {
 				t.Errorf("%s: exit %d, stderr %q; want exit 1 with E_VERIFY", fake, got.exit, got.stderr)
 			}
-			if took := time.Since(started); fake == "hang" && (took < 4*time.Second || took > 15*time.Second) {
-				t.Errorf("hang: update gave up after %v; want about 5 s", took)
+			if fake != "hang" {
+				answered = max(answered, took)
+			} else {
+				if !strings.Contains(got.stderr, "didn't answer within 5 s") {
+					t.Errorf("hang: stderr %q; want the 5 s wait named", got.stderr)
+				}
+				if wait := took - answered; wait < 3*time.Second || wait > 12*time.Second {
+					t.Errorf("hang: update gave up after %v, %v longer than a binary that answered; want about 5 s longer", took, wait)
+				}
 			}
 			if why := in.untouched(); why != "" {
 				t.Errorf("%s: %s", fake, why)
