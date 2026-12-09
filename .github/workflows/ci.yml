@@ -16,7 +16,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        # macOS on Intel: the arm64 pool has left this job unassigned (runs 48327500806, 48331316462).
+        # release.yml still runs its checks on macos-latest (arm64) before every release.
+        os: [windows-latest, macos-15-intel, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
