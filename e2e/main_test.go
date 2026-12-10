@@ -90,7 +90,8 @@ func TestMain(m *testing.M) {
 }
 
 // build compiles cmd/agentbell into dir the way releases do (CGO_ENABLED=0), with optional -ldflags
-// and build tags.
+// and build tags. -buildvcs=false keeps the version out of git: in a checkout of a release tag, Go
+// would stamp the tag as the module version, and a build without -X would report it instead of dev.
 func build(ctx context.Context, dir, ldflags string, tags ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, buildTimeout)
 	defer cancel()
@@ -98,7 +99,7 @@ func build(ctx context.Context, dir, ldflags string, tags ...string) (string, er
 	if runtime.GOOS == "windows" {
 		out += ".exe"
 	}
-	args := []string{"build", "-o", out}
+	args := []string{"build", "-buildvcs=false", "-o", out}
 	if ldflags != "" {
 		args = append(args, "-ldflags", ldflags)
 	}
