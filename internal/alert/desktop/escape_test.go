@@ -34,7 +34,7 @@ func TestTextIsData(t *testing.T) {
 	t.Run("SPEC-Alert-001-AC-29 notification text reaches each notifier as data, never as a command", func(t *testing.T) {
 		pwned := filepath.Join(t.TempDir(), "pwned")
 		hostile := `'single' "double" ` + "`backtick` $(touch " + pwned + ") <b>& ]]> ; rm -rf ~ | %PATH% \\"
-		n := desktop.Notification{AgentID: "codex", Title: "Title " + hostile, Body: "Body " + hostile + "\nsecond line"}
+		n := desktop.Notification{Key: "codex", Title: "Title " + hostile, Body: "Body " + hostile + "\nsecond line"}
 		b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 
 		// macOS: the script is fixed, and the text is two arguments of it.
@@ -57,7 +57,7 @@ func TestTextIsData(t *testing.T) {
 		if len(got) != 1 {
 			t.Fatalf("Linux: selected %q; want [notify-send]", names(got))
 		}
-		dashed := desktop.Notification{AgentID: "codex", Title: "--help", Body: n.Body}
+		dashed := desktop.Notification{Key: "codex", Title: "--help", Body: n.Body}
 		for _, each := range []desktop.Notification{n, dashed} {
 			if err := got[0].Show(t.Context(), each); err != nil {
 				t.Fatal(err)
@@ -83,7 +83,7 @@ func TestTextIsData(t *testing.T) {
 			t.Fatalf("PowerShell ran as %q; want once, as -NoProfile -NonInteractive -EncodedCommand <base64>", runs)
 		}
 		script := decodeCommand(t, runs[0][3])
-		for _, part := range []string{"'" + b64(n.Title) + "'", "'" + b64(n.Body) + "'", "'" + b64(n.AgentID) + "'"} {
+		for _, part := range []string{"'" + b64(n.Title) + "'", "'" + b64(n.Body) + "'", "'" + b64(n.Key) + "'"} {
 			if strings.Count(script, part) != 1 {
 				t.Errorf("the script holds %s %d times; want once\n%s", part, strings.Count(script, part), script)
 			}
@@ -109,6 +109,28 @@ func TestTextIsData(t *testing.T) {
 
 		if _, err := os.Stat(pwned); err == nil {
 			t.Errorf("%s exists: a notifier ran the text as a command", pwned)
+		}
+	})
+}
+
+func TestPowerShellTag(t *testing.T) {
+	t.Run("SPEC-Alert-001-AC-46 the toast's tag is the replacement key, in AgentBell's group", func(t *testing.T) {
+		windows := fakePrograms(t, `System32\WindowsPowerShell\v1.0\powershell.exe=ok`)
+		got := selected(t, "windows", map[string]string{"SystemRoot": windows.dir}, noPrograms)
+		if len(got) != 2 || got[1].Name() != "PowerShell" {
+			t.Fatalf("Windows: selected %q; want [toast PowerShell]", names(got))
+		}
+		if err := got[1].Show(t.Context(), desktop.Notification{Key: "a-11111111", Title: "A \u00b7 alpha: finished", Body: "x"}); err != nil {
+			t.Fatal(err)
+		}
+		runs := windows.runs(t)
+		if len(runs) != 1 || len(runs[0]) != 4 {
+			t.Fatalf("PowerShell ran as %q; want once, with -EncodedCommand", runs)
+		}
+		script := decodeCommand(t, runs[0][3])
+		tag := "$tag = Text '" + base64.StdEncoding.EncodeToString([]byte("a-11111111")) + "'"
+		if !strings.Contains(script, tag) || !strings.Contains(script, "$toast.Tag = $tag") || !strings.Contains(script, "$toast.Group = 'agentbell'") {
+			t.Errorf("the script doesn't set tag a-11111111 in group agentbell:\n%s", script)
 		}
 	})
 }

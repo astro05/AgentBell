@@ -90,6 +90,10 @@ func (a *Alerter) dispatch(env cli.Env, r Request) (Outcome, string) {
 			args = append(args, "--message", message)
 		}
 	}
+	if wantNotification {
+		// Only the foreground knows the Agent's folder and terminal (D13); neither is logged.
+		args = append(args, a.originOf(env, r.Folder).args()...)
+	}
 	code := ""
 	if wantSound && len(a.deps.Players(env)) == 0 {
 		// Only the foreground has the Agent's terminal, so the bell rings here (D6). The

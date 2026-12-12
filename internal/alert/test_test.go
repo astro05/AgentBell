@@ -5,6 +5,7 @@ package alert_test
 import (
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -24,6 +25,9 @@ func TestTestNotification(t *testing.T) {
 	sample := alert.Notification{Title: "AgentBell: test", Body: "If you can read this, desktop notifications work."}
 
 	t.Run("SPEC-Alert-001-AC-37 agentbell test shows a sample Desktop notification, also when they are off", func(t *testing.T) {
+		// The sample names the Origin of the folder test runs in: here <tmp>/proj, no terminal.
+		proj := filepath.Join(t.TempDir(), "proj")
+		sample := alert.Notification{Title: "AgentBell \u00b7 proj: test", Body: sample.Body}
 		for _, tc := range []struct {
 			name, config, want string
 		}{
@@ -36,6 +40,7 @@ func TestTestNotification(t *testing.T) {
 				config:    tc.config,
 				players:   []alert.Player{scriptedPlayer{"pw-play", nil, &played}},
 				notifiers: []alert.Notifier{scriptedNotifier{"D-Bus", nil, &shown}},
+				getwd:     func() (string, error) { return proj, nil },
 			}
 
 			got := m.run(t, "test")

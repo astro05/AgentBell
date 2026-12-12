@@ -35,7 +35,7 @@ func TestSelect(t *testing.T) {
 		if !slices.Equal(names(got), []string{"notify-send"}) {
 			t.Fatalf("with notify-send on PATH: selected %q; want [notify-send]", names(got))
 		}
-		if err := got[0].Show(t.Context(), desktop.Notification{AgentID: "codex", Title: title, Body: body}); err != nil {
+		if err := got[0].Show(t.Context(), desktop.Notification{Key: "codex", Title: title, Body: body}); err != nil {
 			t.Fatal(err)
 		}
 		if want := [][]string{{"--app-name=AgentBell", "--", title, desktop.Markup(body)}}; !slices.EqualFunc(f.runs(t), want, slices.Equal[[]string]) {

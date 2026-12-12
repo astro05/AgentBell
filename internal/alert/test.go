@@ -188,7 +188,8 @@ func (a *Alerter) testNotification(ctx context.Context, env cli.Env) testStep {
 	ctx, cancel := context.WithTimeout(ctx, a.deadline)
 	defer cancel()
 	notifiers := a.deps.Notifiers(env)
-	title, body := desktop.Text(desktop.Test, "", "")
+	// The sample names the Origin of the place test runs in, as an Alert from there would.
+	title, body := desktop.Text(desktop.Test, "", a.originOf(env, "").shown(), "")
 	shown := desktop.Show(ctx, notifiers, Notification{Title: title, Body: body})
 	step := testStep{Step: stepNotification, Result: "shown", Method: shown.Notifier, Code: shown.Code}
 	switch {

@@ -108,7 +108,7 @@ func (a *Alerter) notify(env cli.Env, agent, event string, args []string) {
 			logOutcome(env, cmdNotify, r, string(OutcomeSkippedIgnored), ignored, started)
 			return
 		}
-		r.Event, r.Session, r.Message = mapped.Event, mapped.Session, mapped.Message
+		r.Event, r.Session, r.Message, r.Folder = mapped.Event, mapped.Session, mapped.Message, mapped.Folder
 	}
 	if session != "" {
 		r.Session = session

@@ -47,6 +47,7 @@ type Mapped struct {
 	Event   Event  // required: done, waiting or error
 	Session string // the Agent's session id, or ""
 	Message string // waiting only: the Agent's own short text, or ""
+	Folder  string // the working folder the payload names, as given, or ""; used only when absolute (Origin)
 }
 
 // Request is one Alert to give: what notify, or the Wrapper, hands to Dispatch.
@@ -55,6 +56,7 @@ type Request struct {
 	Event   Event
 	Session string // "" if unknown
 	Message string // waiting only; "" if none
+	Folder  string // the Agent's working folder, absolute; "" or a relative path: the folder the caller runs in (Origin)
 }
 
 // Outcome is what Dispatch did with a Request; it is also the outcome in the log.

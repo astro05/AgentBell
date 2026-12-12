@@ -70,6 +70,20 @@ func hookWith(t *testing.T, environ []string, feed func(stdin io.WriteCloser), b
 	return result{stdout.String(), stderr.String(), code}, took
 }
 
+// inFolder builds agentbell with args to run in folder, made first under the test's temp folder.
+func inFolder(t *testing.T, name string, args ...string) func(context.Context) *exec.Cmd {
+	t.Helper()
+	folder := filepath.Join(t.TempDir(), name)
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return func(ctx context.Context) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, agentbell, args...)
+		cmd.Dir = folder
+		return cmd
+	}
+}
+
 // silent reports a hook run that an Agent would notice: INV-01.
 func (r result) silent(t *testing.T, what string) {
 	t.Helper()
@@ -207,7 +221,7 @@ func TestNotifyByHand(t *testing.T) {
 	t.Run("SPEC-Alert-001-AC-05 notify typed by hand gives a done Alert for no Agent", func(t *testing.T) {
 		s, notifications := withNotifications(t, withPlayers(t, "pw-play", "afplay"))
 
-		r, _ := hook(t, s, nil, "notify") // stdin: the null device
+		r, _ := hookWith(t, s.environ, nil, inFolder(t, "run", "notify")) // stdin: the null device
 
 		r.silent(t, "notify")
 		if got, want := records(s.home, "notify"), []string{"level=info cmd=notify agent= event=done outcome=handed-off code="}; !slices.Equal(got, want) {
@@ -225,7 +239,8 @@ func TestNotifyByHand(t *testing.T) {
 		if want := []string{notified(s, "", "done"), played(s, "", "done")[0]}; !slices.Equal(got, want) {
 			t.Errorf("the background alert logged %q; want %q", got, want)
 		}
-		if got, want := s.shown(t), []string{s.notifier + "\tAgentBell: finished\tThe agent finished its turn."}; !slices.Equal(got, want) {
+		// The Origin: the folder agentbell runs in, and no terminal.
+		if got, want := s.shown(t), []string{s.notifier + "\tAgentBell \u00b7 run: finished\tThe agent finished its turn."}; !slices.Equal(got, want) {
 			t.Errorf("the fake notifier ran as %q; want %q", got, want)
 		}
 	})
@@ -672,6 +687,46 @@ func TestNotifyKeepsThePayloadPrivate(t *testing.T) {
 		})
 		if err != nil || files == 0 {
 			t.Errorf("looked through %d files of %s (error: %v); want at least the log", files, s.home, err)
+		}
+	})
+}
+
+func TestNotifyOrigin(t *testing.T) {
+	t.Run("SPEC-Alert-001-AC-47 the title names the folder agentbell runs in and the terminal app", func(t *testing.T) {
+		s, notifications := withNotifications(t, withPlayers(t, "pw-play", "afplay"))
+		if !notifications {
+			t.Skip("Windows' notifier is part of the OS; internal/alert has the Origin with a fake notifier")
+		}
+		s = configured(t, s, `{`+noCooldown+`, "desktopNotification": {"enabled": true}}`)
+		s.environ = with(s.environ, map[string]string{"TERM_PROGRAM": "vscode"})
+		folder := filepath.Join(t.TempDir(), "Proj \u00c4")
+		if err := os.Mkdir(folder, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		in := func(args ...string) func(context.Context) *exec.Cmd {
+			return func(ctx context.Context) *exec.Cmd {
+				cmd := exec.CommandContext(ctx, agentbell, args...)
+				cmd.Dir = folder
+				return cmd
+			}
+		}
+
+		r, _ := hookWith(t, s.environ, nil, in("notify")) // stdin: the null device
+		r.silent(t, "notify")
+		backgroundAlerts(t, s.home, 2)
+		if r, _ := hookWith(t, s.environ, nil, in("test", "--no-sound")); r.code != 0 {
+			t.Fatalf("test --no-sound: exit %d, stdout %q, stderr %q; want exit 0", r.code, r.stdout, r.stderr)
+		}
+
+		want := []string{
+			s.notifier + "\tAgentBell \u00b7 Proj \u00c4 in VS Code: finished\tThe agent finished its turn.",
+			s.notifier + "\tAgentBell \u00b7 Proj \u00c4 in VS Code: test\tIf you can read this, desktop notifications work.",
+		}
+		if got := s.shown(t); !slices.Equal(got, want) {
+			t.Errorf("the fake notifier ran as %q; want %q", got, want)
+		}
+		if log, _ := os.ReadFile(logFile(s.home)); bytes.Contains(log, []byte("Proj")) {
+			t.Errorf("the log names the project:\n%s", log)
 		}
 	})
 }

@@ -55,7 +55,7 @@ func toastFallsBack(t *testing.T) {
 		return got[1], f
 	}
 	working, ran := powershell("ok")
-	n := desktop.Notification{AgentID: "codex", Title: "Codex: needs your input", Body: `Allow <b>"rm"</b> & more?`}
+	n := desktop.Notification{Key: "codex", Title: "Codex: needs your input", Body: `Allow <b>"rm"</b> & more?`}
 
 	// The first notification registers the app ID.
 	got := desktop.Show(t.Context(), []desktop.Notifier{toast, working}, n)

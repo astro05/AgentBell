@@ -13,9 +13,9 @@ import (
 
 // Notification is one Desktop notification to show.
 type Notification struct {
-	AgentID string // whose it is, so that an Agent's next one can take its place; "" for none
-	Title   string
-	Body    string
+	Key   string // the replacement key (SPEC-Alert-001 §3.1): one with the same key takes this one's place; "" for none
+	Title string
+	Body  string
 }
 
 // Notifier shows a Desktop notification with one of the OS's own facilities.

@@ -163,6 +163,13 @@ func with(environ []string, set map[string]string) []string {
 
 // isolatedEnv is this process's environment with every folder AgentBell reads pointed into home,
 // and AgentBell's own variables removed.
+// terminalVars are the variables of SPEC-Alert-001's Terminal apps table. The terminal the tests
+// run in sets some of them; a test that wants a terminal app sets its own.
+var terminalVars = map[string]bool{
+	"TERM_PROGRAM": true, "TMUX": true, "TERMINAL_EMULATOR": true, "KITTY_WINDOW_ID": true,
+	"ALACRITTY_WINDOW_ID": true, "KONSOLE_VERSION": true, "WT_SESSION": true,
+}
+
 func isolatedEnv(home string) []string {
 	overrides := map[string]string{
 		"HOME":            home,
@@ -177,7 +184,7 @@ func isolatedEnv(home string) []string {
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv[1:], "=") // kv[1:]: Windows has entries like "=C:=C:\x"
 		name = kv[:1] + name
-		if _, ok := overrides[strings.ToUpper(name)]; ok || strings.HasPrefix(strings.ToUpper(name), "AGENTBELL_") {
+		if _, ok := overrides[strings.ToUpper(name)]; ok || strings.HasPrefix(strings.ToUpper(name), "AGENTBELL_") || terminalVars[strings.ToUpper(name)] {
 			continue
 		}
 		env = append(env, kv)

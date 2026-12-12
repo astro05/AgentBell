@@ -5,6 +5,7 @@ package alert_test
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -129,17 +130,17 @@ func TestBackgroundAlertNotification(t *testing.T) {
 			want alert.Notification
 		}{
 			{[]string{"--agent", "codex", "--event", "done"},
-				alert.Notification{AgentID: "codex", Title: "Codex: finished", Body: "The agent finished its turn."}},
+				alert.Notification{Key: "codex", Title: "Codex: finished", Body: "The agent finished its turn."}},
 			{[]string{"--agent", "codex", "--event", "waiting", "--message", " Allow\tthe  command\n`rm -rf build`? "},
-				alert.Notification{AgentID: "codex", Title: "Codex: needs your input", Body: "Allow the command `rm -rf build`?"}},
+				alert.Notification{Key: "codex", Title: "Codex: needs your input", Body: "Allow the command `rm -rf build`?"}},
 			{[]string{"--agent", "codex", "--event", "waiting"},
-				alert.Notification{AgentID: "codex", Title: "Codex: needs your input", Body: "The agent is waiting for your input or permission."}},
+				alert.Notification{Key: "codex", Title: "Codex: needs your input", Body: "The agent is waiting for your input or permission."}},
 			// A Message is shown for waiting only.
 			{[]string{"--agent", "codex", "--event", "error", "--message", "not shown"},
-				alert.Notification{AgentID: "codex", Title: "Codex: error", Body: "The agent stopped with an error."}},
+				alert.Notification{Key: "codex", Title: "Codex: error", Body: "The agent stopped with an error."}},
 			// An Agent without an Integration goes by its ID, and an Alert without an Agent by AgentBell's name.
 			{[]string{"--agent", "my-agent", "--event", "done"},
-				alert.Notification{AgentID: "my-agent", Title: "my-agent: finished", Body: "The agent finished its turn."}},
+				alert.Notification{Key: "my-agent", Title: "my-agent: finished", Body: "The agent finished its turn."}},
 			{[]string{"--agent", "", "--event", "done"},
 				alert.Notification{Title: "AgentBell: finished", Body: "The agent finished its turn."}},
 		} {
@@ -267,6 +268,58 @@ func TestDispatchNotification(t *testing.T) {
 		_, got = machine{config: notificationsOn}.dispatch(t, alert.Request{Agent: "codex", Event: alert.EventDone, Message: "for waiting only"})
 		if want := [][]string{{"_alert", "--agent", "codex", "--event", "done"}}; !slices.EqualFunc(got.started, want, slices.Equal[[]string]) {
 			t.Errorf("a Message on done: started %q; want %q", got.started, want)
+		}
+	})
+}
+
+func TestBackgroundAlertOrigin(t *testing.T) {
+	t.Run("SPEC-Alert-001-AC-48 _alert refuses a terminal or place it doesn't know, and shows a project only as text", func(t *testing.T) {
+		const notificationOnly = `{"sound": {"enabled": false}, "desktopNotification": {"enabled": true}}`
+		// The project is short enough to be shown whole (40 runes), so it names a file in the
+		// folder the test runs in: had a shell run it, the file would be there.
+		pwned := "pwned-AC-48"
+		for _, tc := range []struct {
+			what  string
+			flags []string
+		}{
+			{"an unknown terminal", []string{"--terminal", "Foo"}},
+			{"a place that isn't hex", []string{"--place", "XYZ"}},
+			{"a place in upper case", []string{"--place", "3FA9C2E1"}},
+		} {
+			var shown []alert.Notification
+			m := machine{config: notificationOnly, notifiers: []alert.Notifier{scriptedNotifier{name: "fake", shown: &shown}}}
+			got := m.run(t, append([]string{"_alert", "--agent", "codex", "--event", "done"}, tc.flags...)...)
+			got.silent(t, tc.what)
+			if len(shown) != 0 {
+				t.Errorf("%s: %d notifications shown; want none", tc.what, len(shown))
+			}
+			if len(got.log) != 1 || !strings.Contains(got.log[0], "code=E_USAGE") {
+				t.Errorf("%s: the log is %q; want one record with E_USAGE", tc.what, got.log)
+			}
+			for _, record := range got.log {
+				if strings.Contains(record, tc.flags[1]) {
+					t.Errorf("%s: the log record %q holds the value %q", tc.what, record, tc.flags[1])
+				}
+			}
+		}
+
+		project := "a$(touch " + pwned + ")"
+		var shown []alert.Notification
+		m := machine{config: notificationOnly, notifiers: []alert.Notifier{scriptedNotifier{name: "fake", shown: &shown}}}
+		got := m.run(t, "_alert", "--agent", "codex", "--event", "done", "--project", project, "--terminal", "VS Code", "--place", "3fa9c2e1")
+		got.silent(t, "a hostile project")
+		want := alert.Notification{Key: "codex-3fa9c2e1", Title: "codex \u00b7 " + project + " in VS Code: finished", Body: "The agent finished its turn."}
+		if len(shown) != 1 || shown[0] != want {
+			t.Errorf("shown %+v; want %+v", shown, want)
+		}
+		if _, err := os.Stat(pwned); err == nil {
+			_ = os.Remove(pwned)
+			t.Errorf("%s exists: the project was run", pwned)
+		}
+		for _, record := range got.log {
+			if strings.Contains(record, "touch") || strings.Contains(record, "VS Code") {
+				t.Errorf("the log record %q holds the Origin", record)
+			}
 		}
 	})
 }

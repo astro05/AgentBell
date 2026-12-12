@@ -46,8 +46,8 @@ func (b bus) Show(ctx context.Context, n Notification) error {
 	var id uint32
 	err = conn.Object(notifyService, notifyPath).CallWithContext(ctx, notifyMethod, 0,
 		appName,
-		b.last(n.AgentID, service), // replaces_id: the Agent's last notification, or 0 for a new one
-		"",                         // no icon
+		b.last(n.Key, service), // replaces_id: the last notification of this replacement key, or 0
+		"",                     // no icon
 		n.Title,
 		Markup(n.Body),
 		[]string{}, // no actions
@@ -60,7 +60,7 @@ func (b bus) Show(ctx context.Context, n Notification) error {
 	if service == "" {
 		service = owner(ctx, conn) // the call above started the service
 	}
-	b.remember(n.AgentID, id, service)
+	b.remember(n.Key, id, service)
 	return nil
 }
 

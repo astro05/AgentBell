@@ -78,6 +78,62 @@ func (s *notifications) Notify(appName string, replaces uint32, icon, summary, b
 }
 
 func TestBus(t *testing.T) {
+	t.Run("SPEC-Alert-001-AC-46 the replacement key is the Agent and the place: one notification per Agent and project", func(t *testing.T) {
+		address := privateBus(t)
+		conn, err := dbus.Connect(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		server := &notifications{next: 6} // the ids will be 7, 8, 9, 10
+		if err := conn.Export(server, "/org/freedesktop/Notifications", "org.freedesktop.Notifications"); err != nil {
+			t.Fatal(err)
+		}
+		if reply, err := conn.RequestName("org.freedesktop.Notifications", dbus.NameFlagDoNotQueue); err != nil || reply != dbus.RequestNameReplyPrimaryOwner {
+			t.Fatalf("the fake notification service didn't get its name: %v, %v", reply, err)
+		}
+		state := filepath.Join(t.TempDir(), "agentbell")
+		vars := map[string]string{"DBUS_SESSION_BUS_ADDRESS": address}
+		got := desktop.Select("linux", false, state, func(name string) string { return vars[name] }, noPrograms, os.Stat)
+		if len(got) != 1 || got[0].Name() != "D-Bus" {
+			t.Fatalf("selected %q; want [D-Bus]", names(got))
+		}
+		for _, n := range []desktop.Notification{
+			{Key: "a-11111111", Title: "A \u00b7 alpha: finished", Body: "1"},
+			{Key: "a-11111111", Title: "A \u00b7 alpha: needs your input", Body: "2"},
+			{Key: "a-22222222", Title: "A \u00b7 beta: finished", Body: "3"},
+			{Key: "a", Title: "A: finished", Body: "4"},
+		} {
+			if err := got[0].Show(t.Context(), n); err != nil {
+				t.Fatalf("%s: %v", n.Title, err)
+			}
+		}
+		server.mu.Lock()
+		var replaces []uint32
+		for _, c := range server.calls {
+			replaces = append(replaces, c.Replaces)
+		}
+		server.mu.Unlock()
+		if want := []uint32{0, 7, 0, 0}; !reflect.DeepEqual(replaces, want) {
+			t.Errorf("the calls carried replaces_id %v; want %v", replaces, want)
+		}
+		owner := conn.Names()[0]
+		for key, id := range map[string]string{"a-11111111": "8", "a-22222222": "9", "a": "10"} {
+			if b, err := os.ReadFile(filepath.Join(state, "desktop", key+".id")); err != nil || string(b) != id+" "+owner {
+				t.Errorf("<state>/desktop/%s.id holds %q (%v); want %q", key, b, err, id+" "+owner)
+			}
+		}
+		entries, err := os.ReadDir(filepath.Join(state, "desktop"))
+		if err != nil || len(entries) != 3 {
+			t.Errorf("<state>/desktop holds %v (%v); want the three keys' files", entries, err)
+		}
+		for _, e := range entries {
+			if strings.Contains(e.Name(), "alpha") || strings.Contains(e.Name(), "beta") {
+				t.Errorf("<state>/desktop/%s names a project", e.Name())
+			}
+		}
+	})
+
 	t.Run("SPEC-Alert-001-AC-31 an Agent's next notification replaces its last one", func(t *testing.T) {
 		address := privateBus(t)
 		conn, err := dbus.Connect(address)
@@ -100,9 +156,9 @@ func TestBus(t *testing.T) {
 		}
 
 		for _, n := range []desktop.Notification{
-			{AgentID: "a", Title: "A: finished", Body: "The agent finished its turn."},
-			{AgentID: "a", Title: "A: needs your input", Body: "Allow <b>rm</b> & more?"},
-			{AgentID: "b", Title: "B: error", Body: "The agent stopped with an error."},
+			{Key: "a", Title: "A: finished", Body: "The agent finished its turn."},
+			{Key: "a", Title: "A: needs your input", Body: "Allow <b>rm</b> & more?"},
+			{Key: "b", Title: "B: error", Body: "The agent stopped with an error."},
 		} {
 			if err := got[0].Show(t.Context(), n); err != nil {
 				t.Fatalf("%s: %v", n.Title, err)
@@ -153,7 +209,7 @@ func TestBus(t *testing.T) {
 			t.Fatalf("the second fake notification service didn't get its name: %v, %v", reply, err)
 		}
 		for range 2 {
-			if err := got[0].Show(t.Context(), desktop.Notification{AgentID: "a", Title: "A: finished", Body: "x"}); err != nil {
+			if err := got[0].Show(t.Context(), desktop.Notification{Key: "a", Title: "A: finished", Body: "x"}); err != nil {
 				t.Fatal(err)
 			}
 		}

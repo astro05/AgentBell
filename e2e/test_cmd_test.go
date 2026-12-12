@@ -161,7 +161,7 @@ func TestTestCommand(t *testing.T) {
 	t.Run("SPEC-Alert-001-AC-37 agentbell test plays each Sound, shows a notification, and says how", func(t *testing.T) {
 		s := withPlayers(t, "pw-play", "afplay")
 
-		r := runIn(t, s.environ, agentbell, testArgs()...)
+		r, _ := hookWith(t, s.environ, nil, inFolder(t, "proj", testArgs()...))
 
 		want := `Sound "chime"  played with ` + s.player + "\n" + `Sound "bell"  played with ` + s.player + "\n" + s.notificationLines()
 		if runtime.GOOS == "windows" && r.code != 0 {
@@ -195,7 +195,7 @@ func TestTestCommand(t *testing.T) {
 			}
 		}
 		// The notifier got the sample notification, though Desktop notifications are off (D10).
-		if got, want := s.shown(t), []string{s.notifier + "\tAgentBell: test\tIf you can read this, desktop notifications work."}; !slices.Equal(got, want) {
+		if got, want := s.shown(t), []string{s.notifier + "\tAgentBell \u00b7 proj: test\tIf you can read this, desktop notifications work."}; !slices.Equal(got, want) {
 			t.Errorf("the fake notifier ran as %q; want %q", got, want)
 		}
 	})

@@ -24,6 +24,7 @@ const alertDeadline = 5 * time.Second
 // release: both processes always come from the same binary.
 func (a *Alerter) alertCommand() cli.Command {
 	var agent, event, message string
+	var o origin
 	var noSound bool
 	return cli.Command{
 		Name: cmdAlert,
@@ -31,19 +32,22 @@ func (a *Alerter) alertCommand() cli.Command {
 			fs.StringVar(&agent, "agent", "", "")
 			fs.StringVar(&event, "event", "", "")
 			fs.StringVar(&message, "message", "", "")
+			fs.StringVar(&o.project, "project", "", "")
+			fs.StringVar(&o.terminal, "terminal", "", "")
+			fs.StringVar(&o.place, "place", "", "")
 			fs.BoolVar(&noSound, "no-sound", false, "")
 		},
 		Silent: true,
 		Hidden: true,
 		Run: func(ctx context.Context, env cli.Env, _ []string) error {
 			// notify sends an Agent ID or "", and an Event. Anything else was typed by hand, and
-			// is refused: no free text gets into the log this way. The Message is free text, and
-			// goes to the notification only.
+			// is refused: no free text gets into the log this way. The Message and the project are
+			// free text, and go to the notification only; the terminal and the place are not.
 			e, ok := ParseEvent(event)
-			if !ok || (agent != "" && !validAgentID(agent)) {
+			if !ok || (agent != "" && !validAgentID(agent)) || !o.valid() {
 				return cli.UsageError("_alert is started by notify, with the Agent and Event of the Alert")
 			}
-			a.alert(ctx, env, Request{Agent: agent, Event: e, Message: message}, !noSound)
+			a.alert(ctx, env, Request{Agent: agent, Event: e, Message: message}, o, !noSound)
 			return nil
 		},
 	}
@@ -52,7 +56,7 @@ func (a *Alerter) alertCommand() cli.Command {
 // alert gives the Alert for r: the Sound, unless the foreground's bell already stood in for it
 // (withSound false), and the Desktop notification. The two run side by side, so a slow one
 // doesn't hold up the other, and each writes a log record of its own (cmd=alert).
-func (a *Alerter) alert(ctx context.Context, env cli.Env, r Request, withSound bool) {
+func (a *Alerter) alert(ctx context.Context, env cli.Env, r Request, o origin, withSound bool) {
 	started := env.Now()
 	ctx, cancel := context.WithTimeout(ctx, a.deadline)
 	defer cancel()
@@ -89,8 +93,8 @@ func (a *Alerter) alert(ctx context.Context, env cli.Env, r Request, withSound b
 	}
 	if env.Config.DesktopNotification.Enabled {
 		part(func() (string, string) {
-			title, body := desktop.Text(kindOf(r.Event), a.displayName(r.Agent), r.Message)
-			shown := desktop.Show(ctx, a.deps.Notifiers(env), Notification{AgentID: r.Agent, Title: title, Body: body})
+			title, body := desktop.Text(kindOf(r.Event), a.displayName(r.Agent), o.shown(), r.Message)
+			shown := desktop.Show(ctx, a.deps.Notifiers(env), Notification{Key: o.key(r.Agent), Title: title, Body: body})
 			return shown.Outcome, shown.Code // why it failed stays out of the log: a notifier's own words
 		})
 	}
