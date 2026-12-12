@@ -4,9 +4,24 @@ import { spawn } from "node:child_process";
 
 const exe = AGENTBELL_EXE;
 
-function notify(event, session) {
+// folder is the path of Amp's workspace, or "" when Amp has none (or can't give its path).
+function folder(amp) {
   try {
-    const arg = JSON.stringify({ session: typeof session === "string" ? session : "", message: "" });
+    const root = amp.system && amp.system.workspaceRoot;
+    if (root === null || root === undefined) {
+      return "";
+    }
+    const path = amp.helpers.filePathFromURI(root);
+    return typeof path === "string" ? path : "";
+  } catch {
+    return "";
+  }
+}
+
+// notify starts AgentBell; cwd is Amp's workspace folder, or "".
+function notify(event, session, cwd) {
+  try {
+    const arg = JSON.stringify({ session: typeof session === "string" ? session : "", message: "", cwd });
     const child = spawn(exe, ["notify", "--agent", "amp", "--event", event, arg], { detached: true, stdio: "ignore" });
     child.on("error", () => {});
     child.unref();
@@ -23,7 +38,7 @@ export default function (amp) {
         if (status === "cancelled") {
           return; // the user stopped the turn
         }
-        notify(status === "error" ? "error" : "done", event && event.thread && event.thread.id);
+        notify(status === "error" ? "error" : "done", event && event.thread && event.thread.id, folder(amp));
       } catch {
         // never into Amp
       }

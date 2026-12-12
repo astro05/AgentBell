@@ -36,11 +36,12 @@ const exe = process.env.AGENTBELL_EXE;
 const plugin = (await import(pathToFileURL(process.env.AGENTBELL_PLUGIN).href)).default;
 const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 
-function spawned(expected) {
+// spawned checks the calls made; cwd is the folder the host gave the plugin.
+function spawned(cwd, expected) {
   assert.deepEqual(
     calls.map((c) => [c.file, ...c.args]),
     expected.map(([event, session, message]) => [
-      exe, "notify", "--agent", "opencode", "--event", event, JSON.stringify({ session, message }),
+      exe, "notify", "--agent", "opencode", "--event", event, JSON.stringify({ session, message, cwd }),
     ]),
   );
   for (const c of calls) {
@@ -66,6 +67,7 @@ test("SPEC-Integrations-001-AC-44 OpenCode 2: done, waiting and error; nothing f
   ];
   let asked;
   const stop = plugin.setup({
+    location: { directory: "/w/v2 proj" },
     event: {
       async *subscribe({ signal, types }) {
         asked = types;
@@ -86,7 +88,7 @@ test("SPEC-Integrations-001-AC-44 OpenCode 2: done, waiting and error; nothing f
   await settle();
   stop();
   assert.deepEqual([...asked].sort(), ["form.created", "permission.asked", "session.execution.failed", "session.execution.succeeded"]);
-  spawned([
+  spawned("/w/v2 proj", [
     ["done", "ses_1", ""],
     ["waiting", "ses_1", "Allow bash?"],
     ["error", "ses_1", ""],
@@ -99,6 +101,7 @@ test("SPEC-Integrations-001-AC-44 OpenCode 2: done, waiting and error; nothing f
 test("SPEC-Integrations-001-AC-44 OpenCode 1: done, waiting and error; nothing for a subagent's session", async () => {
   calls.length = 0;
   const hooks = await plugin.server({
+    directory: "/w/v1",
     client: {
       session: {
         async get({ path: { id } }) {
@@ -120,7 +123,7 @@ test("SPEC-Integrations-001-AC-44 OpenCode 1: done, waiting and error; nothing f
   await hooks.event(undefined);
   await hooks.event({ event: { type: "session.idle", properties: null } });
   await settle();
-  spawned([
+  spawned("/w/v1", [
     ["done", "s1", ""],
     ["waiting", "s1", ""],
     ["waiting", "s1", ""],
@@ -137,5 +140,5 @@ test("SPEC-Integrations-001-AC-44 a host that fails costs nothing", async () => 
   const hooks = await plugin.server({});
   await hooks.event({ event: { type: "session.idle", properties: { sessionID: "s2" } } });
   await settle();
-  spawned([["done", "s2", ""]]);
+  spawned("", [["done", "s2", ""]]);
 });

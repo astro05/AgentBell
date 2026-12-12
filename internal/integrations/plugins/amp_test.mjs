@@ -34,9 +34,19 @@ for (const name of ["log", "info", "warn", "error", "debug"]) {
 const exe = process.env.AGENTBELL_EXE;
 const plugin = (await import(pathToFileURL(process.env.AGENTBELL_PLUGIN).href)).default;
 
+// helpers is a fake amp.helpers: filePathFromURI turns a file URI into its path.
+const helpers = {
+  filePathFromURI(uri) {
+    return decodeURIComponent(new URL(String(uri)).pathname);
+  },
+};
+
 test("SPEC-Integrations-001-AC-45 Amp: agent.end done and error alert, cancelled doesn't; the handler returns nothing", () => {
+  calls.length = 0;
   const handlers = {};
   plugin({
+    system: { workspaceRoot: "file:///w/amp%20proj" },
+    helpers,
     on(name, handler) {
       handlers[name] = handler;
     },
@@ -50,14 +60,29 @@ test("SPEC-Integrations-001-AC-45 Amp: agent.end done and error alert, cancelled
   assert.deepEqual(
     calls.map((c) => [c.file, ...c.args]),
     [
-      [exe, "notify", "--agent", "amp", "--event", "done", JSON.stringify({ session: "T-1", message: "" })],
-      [exe, "notify", "--agent", "amp", "--event", "error", JSON.stringify({ session: "T-1", message: "" })],
-      [exe, "notify", "--agent", "amp", "--event", "done", JSON.stringify({ session: "", message: "" })],
+      [exe, "notify", "--agent", "amp", "--event", "done", JSON.stringify({ session: "T-1", message: "", cwd: "/w/amp proj" })],
+      [exe, "notify", "--agent", "amp", "--event", "error", JSON.stringify({ session: "T-1", message: "", cwd: "/w/amp proj" })],
+      [exe, "notify", "--agent", "amp", "--event", "done", JSON.stringify({ session: "", message: "", cwd: "/w/amp proj" })],
     ],
   );
   for (const c of calls) {
     assert.deepEqual(c.options, { detached: true, stdio: "ignore" });
     assert.equal(c.child.unrefed, true);
+  }
+  assert.deepEqual(printed, []);
+});
+
+test("SPEC-Integrations-001-AC-45 Amp: no workspace, or no helpers, gives an empty cwd", () => {
+  for (const host of [
+    { system: { workspaceRoot: null }, helpers },
+    { system: { workspaceRoot: "file:///w/x" } },
+    { system: { workspaceRoot: "file:///w/x" }, helpers: { filePathFromURI() { throw new Error("bad URI"); } } },
+  ]) {
+    calls.length = 0;
+    const handlers = {};
+    plugin({ ...host, on(name, handler) { handlers[name] = handler; } });
+    handlers["agent.end"]({ thread: { id: "T-2" }, status: "done" }, {});
+    assert.deepEqual(calls.map((c) => c.args.at(-1)), [JSON.stringify({ session: "T-2", message: "", cwd: "" })]);
   }
   assert.deepEqual(printed, []);
 });

@@ -23,9 +23,10 @@ function text(value) {
   return typeof value === "string" ? value : "";
 }
 
-function notify(event, session, message) {
+// notify starts AgentBell; cwd is the folder OpenCode works in, "" when the host gives none.
+function notify(event, session, message, cwd) {
   try {
-    const arg = JSON.stringify({ session, message });
+    const arg = JSON.stringify({ session, message, cwd });
     const child = spawn(exe, ["notify", "--agent", "opencode", "--event", event, arg], { detached: true, stdio: "ignore" });
     child.on("error", () => {});
     child.unref();
@@ -53,7 +54,7 @@ function fresh(id) {
 
 // alert notifies AgentBell of one event, unless it comes from a subagent's session (one that
 // has a parent): the parent session's own events alert for it.
-async function alert(events, id, type, data, parentOf) {
+async function alert(events, id, type, data, parentOf, cwd) {
   const event = events[type];
   if (!event || !fresh(id)) {
     return;
@@ -71,7 +72,7 @@ async function alert(events, id, type, data, parentOf) {
     }
   }
   const message = event === "waiting" ? text(data.message) || text(data.title) || text(form.title) : "";
-  notify(event, session, message);
+  notify(event, session, message, cwd);
 }
 
 export default {
@@ -80,12 +81,13 @@ export default {
   // OpenCode 2.
   setup(ctx) {
     const stop = new AbortController();
+    const cwd = text(ctx && ctx.location && ctx.location.directory);
     (async () => {
       for await (const e of ctx.event.subscribe({ signal: stop.signal, types: Object.keys(v2Events) })) {
         alert(v2Events, e && e.id, e && e.type, e && e.data, async (sessionID) => {
           const session = await ctx.session.get({ sessionID });
           return session && session.parentID;
-        }).catch(() => {});
+        }, cwd).catch(() => {});
       }
     })().catch(() => {});
     return () => stop.abort();
@@ -94,13 +96,14 @@ export default {
   // OpenCode 1.
   async server(input) {
     const client = input && input.client;
+    const cwd = text(input && input.directory);
     return {
       event: async (input) => {
         const event = input && input.event;
         alert(v1Events, event && event.id, event && event.type, event && event.properties, async (id) => {
           const found = await client.session.get({ path: { id } });
           return found && found.data && found.data.parentID;
-        }).catch(() => {});
+        }, cwd).catch(() => {});
       },
     };
   },
