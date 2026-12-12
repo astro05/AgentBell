@@ -45,7 +45,7 @@ func removeAppRegistration() error { return record("RemoveAppRegistration") }
 // dispatcher records each Request the Wrapper gives, and gives no Alert.
 func dispatcher(*alert.Alerter) func(context.Context, cli.Env, alert.Request) alert.Outcome {
 	return func(_ context.Context, _ cli.Env, r alert.Request) alert.Outcome {
-		if record(fmt.Sprintf("Dispatch agent=%s event=%s session=%s", r.Agent, r.Event, r.Session)) != nil {
+		if record(fmt.Sprintf("Dispatch agent=%s event=%s session=%s folder=%q", r.Agent, r.Event, r.Session, r.Folder)) != nil {
 			return alert.OutcomeFailed
 		}
 		return alert.OutcomeHandedOff

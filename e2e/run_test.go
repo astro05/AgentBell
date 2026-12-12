@@ -160,8 +160,8 @@ func TestRun(t *testing.T) {
 		r1, pid1 := wrapped(t, m, dir, nil, "run", "--", command, helperEcho, "0")
 		r2, pid2 := wrapped(t, m, dir, nil, "run", "--agent", "codex", "--", self, helperEcho, "0")
 		want := []string{
-			fmt.Sprintf("Dispatch agent=my-tool event=done session=run-%d", pid1),
-			fmt.Sprintf("Dispatch agent=codex event=done session=run-%d", pid2),
+			fmt.Sprintf(`Dispatch agent=my-tool event=done session=run-%d folder=""`, pid1),
+			fmt.Sprintf(`Dispatch agent=codex event=done session=run-%d folder=""`, pid2),
 		}
 		if got := dispatched(m); r1.code != 0 || r2.code != 0 || !slices.Equal(got, want) {
 			t.Errorf("exits %d, %d (%s%s); Dispatch got %q; want %q", r1.code, r2.code, r1.stderr, r2.stderr, got, want)
