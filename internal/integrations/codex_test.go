@@ -351,7 +351,7 @@ func TestCodex(t *testing.T) {
 
 		// Codex's hook calls: the Event from the Hook, the session from the payload.
 		in := alert.HookInput{Event: alert.EventWaiting, Payload: testdata(t, "codex/payloads/permission-request.json")}
-		if got, ok := codex.Map(in); !ok || got != (alert.Mapped{Event: alert.EventWaiting, Session: "cx-1"}) {
+		if got, ok := noFolder(codex.Map(in)); !ok || got != (alert.Mapped{Event: alert.EventWaiting, Session: "cx-1"}) {
 			t.Errorf("Map of a PermissionRequest gives %+v, %v; want waiting in session cx-1", got, ok)
 		}
 	})

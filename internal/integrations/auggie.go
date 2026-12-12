@@ -37,7 +37,7 @@ func (auggie) OwnNotifications(context.Context, setup.System) []string { return 
 // interrupted gives no Alert; a notification of type error is an error, any other one waits for
 // the user, with its text (Q10).
 func (auggie) Map(in alert.HookInput) (alert.Mapped, bool) {
-	out := sharedMap(in)
+	out := withFolder(sharedMap(in), in, "AUGMENT_PROJECT_DIR")
 	var p struct {
 		StopCause string `json:"agent_stop_cause"`
 		Type      string `json:"notification_type"`

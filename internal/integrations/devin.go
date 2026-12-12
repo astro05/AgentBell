@@ -32,7 +32,9 @@ func (devin) Host(getenv func(string) string) (isHost bool, session string) {
 
 func (devin) OwnNotifications(context.Context, setup.System) []string { return nil }
 
-func (devin) Map(in alert.HookInput) (alert.Mapped, bool) { return sharedMap(in), true }
+func (devin) Map(in alert.HookInput) (alert.Mapped, bool) {
+	return withFolder(sharedMap(in), in, "DEVIN_PROJECT_DIR"), true
+}
 
 // dir is Devin's config folder: %APPDATA%\devin on Windows, ~/.config/devin elsewhere.
 func (devin) dir(sys setup.System) string {

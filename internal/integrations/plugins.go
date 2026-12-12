@@ -75,9 +75,11 @@ func pluginMap(in alert.HookInput) alert.Mapped {
 	var arg struct {
 		Session any `json:"session"`
 		Message any `json:"message"`
+		Folder  any `json:"cwd"`
 	}
 	if json.Unmarshal(in.Payload, &arg) == nil {
 		out.Session, _ = arg.Session.(string)
+		out.Folder, _ = arg.Folder.(string)
 		if out.Event == alert.EventWaiting {
 			out.Message, _ = arg.Message.(string)
 		}

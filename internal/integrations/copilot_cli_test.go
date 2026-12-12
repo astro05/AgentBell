@@ -119,7 +119,7 @@ func TestCopilotCLI(t *testing.T) {
 			{"error-occurred.json", alert.EventError, alert.Mapped{Event: alert.EventError, Session: "cp-1"}, true},
 		} {
 			in := alert.HookInput{Event: tc.event, Payload: testdata(t, "copilot-cli/payloads/"+tc.payload)}
-			if got, ok := copilot.Map(in); ok != tc.ok || got != tc.want {
+			if got, ok := noFolder(copilot.Map(in)); ok != tc.ok || got != tc.want {
 				t.Errorf("Map of %s gives %+v, %v; want %+v, %v", tc.payload, got, ok, tc.want, tc.ok)
 			}
 		}

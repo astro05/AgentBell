@@ -180,7 +180,7 @@ func TestClaudeCode(t *testing.T) {
 			{"stop-failure.json", alert.EventError, alert.Mapped{Event: alert.EventError, Session: session}},
 		} {
 			in := alert.HookInput{Event: tc.event, Payload: testdata(t, "claude-code/payloads/"+tc.payload), Getenv: func(string) string { return "" }}
-			if got, ok := claude.Map(in); !ok || got != tc.want {
+			if got, ok := noFolder(claude.Map(in)); !ok || got != tc.want {
 				t.Errorf("Map of %s gives %+v, %v; want %+v", tc.payload, got, ok, tc.want)
 			}
 		}

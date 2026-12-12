@@ -75,7 +75,7 @@ func TestQwenCode(t *testing.T) {
 			{"notification.json", alert.EventWaiting, alert.Mapped{Event: alert.EventWaiting, Session: "qw-1", Message: "Qwen Code needs your permission to use run_shell_command"}},
 			{"stop-failure.json", alert.EventError, alert.Mapped{Event: alert.EventError, Session: "qw-1"}},
 		} {
-			if got, ok := qwen.Map(alert.HookInput{Event: tc.event, Payload: testdata(t, "qwen-code/payloads/"+tc.payload)}); !ok || got != tc.want {
+			if got, ok := noFolder(qwen.Map(alert.HookInput{Event: tc.event, Payload: testdata(t, "qwen-code/payloads/"+tc.payload)})); !ok || got != tc.want {
 				t.Errorf("Map of %s gives %+v, %v; want %+v", tc.payload, got, ok, tc.want)
 			}
 		}

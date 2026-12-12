@@ -22,10 +22,17 @@ import (
 
 // mapAll checks Map for each payload sample of an Agent: the file name, the Hook's Event, and
 // what Map must give.
+// noFolder is m without its Folder: the Map tests of each Agent check Event, Session and
+// Message; AC-49 checks the Folder.
+func noFolder(m alert.Mapped, ok bool) (alert.Mapped, bool) {
+	m.Folder = ""
+	return m, ok
+}
+
 func mapAll(t *testing.T, in setup.Integration, dir string, cases map[string]alert.Mapped, event func(file string) alert.Event) {
 	t.Helper()
 	for file, want := range cases {
-		if got, ok := in.Map(alert.HookInput{Event: event(file), Payload: testdata(t, dir+"/payloads/"+file)}); !ok || got != want {
+		if got, ok := noFolder(in.Map(alert.HookInput{Event: event(file), Payload: testdata(t, dir+"/payloads/"+file)})); !ok || got != want {
 			t.Errorf("Map of %s gives %+v, %v; want %+v", file, got, ok, want)
 		}
 	}

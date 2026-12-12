@@ -32,7 +32,9 @@ func (claudeCode) OwnNotifications(context.Context, setup.System) []string { ret
 
 // Map takes the Event from the Hook itself, and from the payload the session and, when Claude
 // Code waits for the user, what it asks.
-func (claudeCode) Map(in alert.HookInput) (alert.Mapped, bool) { return sharedMap(in), true }
+func (claudeCode) Map(in alert.HookInput) (alert.Mapped, bool) {
+	return withFolder(sharedMap(in), in, "CLAUDE_PROJECT_DIR"), true
+}
 
 // dir is Claude Code's config folder.
 func (claudeCode) dir(sys setup.System) string {

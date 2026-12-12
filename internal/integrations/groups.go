@@ -301,7 +301,7 @@ func combine(states []setup.HookState) setup.HookState {
 // when the Agent waits for the user, what it asks (D1, D2).
 func sharedMap(in alert.HookInput) alert.Mapped {
 	p := ReadPayload(in.Payload)
-	out := alert.Mapped{Event: in.Event, Session: p.Session}
+	out := alert.Mapped{Event: in.Event, Session: p.Session, Folder: p.Folder}
 	if out.Event == "" {
 		out.Event = alert.EventDone
 	}
@@ -309,4 +309,19 @@ func sharedMap(in alert.HookInput) alert.Mapped {
 		out.Message = p.Message
 	}
 	return out
+}
+
+// withFolder gives m the first non-empty of the Integration's own folder variables when the
+// payload named no folder (D15, *Folder sources*).
+func withFolder(m alert.Mapped, in alert.HookInput, vars ...string) alert.Mapped {
+	if m.Folder != "" || in.Getenv == nil {
+		return m
+	}
+	for _, name := range vars {
+		if v := in.Getenv(name); v != "" {
+			m.Folder = v
+			break
+		}
+	}
+	return m
 }

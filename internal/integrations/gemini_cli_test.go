@@ -60,7 +60,7 @@ func TestGeminiCLI(t *testing.T) {
 			{"after-agent.json", alert.EventDone, alert.Mapped{Event: alert.EventDone, Session: "gm-1"}},
 			{"notification.json", alert.EventWaiting, alert.Mapped{Event: alert.EventWaiting, Session: "gm-1", Message: "Tool run_shell_command requires approval"}},
 		} {
-			if got, ok := gemini.Map(alert.HookInput{Event: tc.event, Payload: testdata(t, "gemini-cli/payloads/"+tc.payload)}); !ok || got != tc.want {
+			if got, ok := noFolder(gemini.Map(alert.HookInput{Event: tc.event, Payload: testdata(t, "gemini-cli/payloads/"+tc.payload)})); !ok || got != tc.want {
 				t.Errorf("Map of %s gives %+v, %v; want %+v", tc.payload, got, ok, tc.want)
 			}
 		}

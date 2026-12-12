@@ -452,3 +452,97 @@ func mapsEqual(a, b map[string]string) bool {
 	}
 	return true
 }
+
+func TestFolder(t *testing.T) {
+	t.Run("SPEC-Integrations-001-AC-49 each Integration's Map finds the working folder: the payload, then its own variables", func(t *testing.T) {
+		mappers := map[string]alert.EventMapper{}
+		for _, in := range integrations.All() {
+			if m, ok := in.(alert.EventMapper); ok && in.Tier() != setup.TierUnsupported {
+				mappers[m.AgentID()] = m
+			}
+		}
+		// The payload sample holding the documented folder field, its Event, the Folder, and the
+		// Integration's own variables in the order of *Folder sources*.
+		cases := []struct {
+			id, sample string
+			event      alert.Event
+			folder     string
+			vars       []string
+		}{
+			{"claude-code", "claude-code/payloads/stop.json", alert.EventDone, "/home/dev/app", []string{"CLAUDE_PROJECT_DIR"}},
+			{"codex", "codex/payloads/permission-request.json", alert.EventWaiting, "/work", nil},
+			{"gemini-cli", "gemini-cli/payloads/after-agent.json", alert.EventDone, "/work/app", []string{"GEMINI_PROJECT_DIR"}},
+			{"antigravity-cli", "antigravity-cli/payloads/stop-done.json", "", "/workspace/project", nil},
+			{"copilot-cli", "copilot-cli/payloads/agent-stop.json", alert.EventDone, "/work", nil},
+			{"opencode", "", alert.EventDone, "/w/o", nil},
+			{"grok-build", "grok-build/payloads/stop.json", alert.EventDone, "/p", []string{"GROK_WORKSPACE_ROOT", "CURSOR_PROJECT_DIR"}},
+			{"grok-build", "grok-build/payloads/desktop-completed.json", "", "/Users/u/grok", []string{"GROK_WORKSPACE_ROOT", "CURSOR_PROJECT_DIR"}},
+			{"qwen-code", "qwen-code/payloads/stop.json", alert.EventDone, "/work/app", []string{"QWEN_PROJECT_DIR"}},
+			{"kimi-code", "kimi-code/payloads/stop.json", alert.EventDone, "/p", nil},
+			{"auggie", "auggie/payloads/stop-end-turn.json", "", "/Users/u/project", []string{"AUGMENT_PROJECT_DIR"}},
+			{"devin", "", alert.EventDone, "", []string{"DEVIN_PROJECT_DIR"}},
+			{"kiro", "kiro/payloads/stop.json", alert.EventDone, "/p", nil},
+			{"vibe", "vibe/payloads/turn_completed.json", "", "/p", nil},
+			{"aider", "", alert.EventWaiting, "", nil},
+			{"cline", "", alert.EventDone, "", nil},
+			{"amp", "", alert.EventDone, "/w/a", nil},
+		}
+		plugin := map[string][]byte{
+			"opencode": []byte(`{"session":"s-1","message":"","cwd":"/w/o"}`),
+			"amp":      []byte(`{"session":"","message":"","cwd":"/w/a"}`),
+		}
+		folderKeys := regexp.MustCompile(`"(cwd|workspaceRoot|workspace_roots|workspacePaths)"`)
+		seen := map[string]bool{}
+		for _, c := range cases {
+			m, ok := mappers[c.id]
+			if !ok {
+				t.Fatalf("%s: no EventMapper in All()", c.id)
+			}
+			seen[c.id] = true
+			payload := plugin[c.id]
+			if c.sample != "" {
+				payload = testdata(t, c.sample)
+			}
+			none := func(string) string { return "" }
+			got, ok := m.Map(alert.HookInput{Event: c.event, Payload: payload, Getenv: none})
+			if !ok || got.Folder != c.folder {
+				t.Errorf("%s %s: Map Folder %q ok=%v; want %q", c.id, c.sample, got.Folder, ok, c.folder)
+			}
+			// Event, Session and Message don't depend on the folder: the payload without its folder
+			// fields maps to the same.
+			bare := folderKeys.ReplaceAll(payload, []byte(`"ignored-by-0.5"`))
+			old, _ := m.Map(alert.HookInput{Event: c.event, Payload: bare, Getenv: none})
+			got.Folder = ""
+			if got != old {
+				t.Errorf("%s %s: Map %+v; want %+v as without the folder", c.id, c.sample, got, old)
+			}
+			// Without a payload: the first of its own variables that is set, else "".
+			for i, name := range c.vars {
+				env := map[string]string{}
+				for _, later := range c.vars[i:] {
+					env[later] = "/env/" + later
+				}
+				got, _ := m.Map(alert.HookInput{Event: alert.EventDone, Getenv: func(k string) string { return env[k] }})
+				if want := "/env/" + name; got.Folder != want {
+					t.Errorf("%s with %v and no payload: Folder %q; want %q", c.id, env, got.Folder, want)
+				}
+			}
+			all := func(k string) string { return "/env/" + k }
+			if len(c.vars) == 0 {
+				if got, _ := m.Map(alert.HookInput{Event: alert.EventDone, Getenv: all}); got.Folder != "" {
+					t.Errorf("%s has no variables of its own, yet Folder is %q", c.id, got.Folder)
+				}
+			} else if c.sample != "" {
+				// The payload comes first.
+				if got, _ := m.Map(alert.HookInput{Event: c.event, Payload: payload, Getenv: all}); got.Folder != c.folder {
+					t.Errorf("%s: Folder %q with its variables set; want the payload's %q", c.id, got.Folder, c.folder)
+				}
+			}
+		}
+		for id := range mappers {
+			if !seen[id] {
+				t.Errorf("%s has no AC-49 case", id)
+			}
+		}
+	})
+}

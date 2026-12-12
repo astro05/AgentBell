@@ -640,8 +640,18 @@ func TestNotifyKeepsThePayloadPrivate(t *testing.T) {
 	// follows a Message from Dispatch to the notifier.
 	t.Run("SPEC-Alert-001-AC-41 nothing of the Agent's payload is kept on disk", func(t *testing.T) {
 		const marker = "SECRET-PAYLOAD-123"
-		const payload = `{"hook_event_name":"Notification","prompt":"` + marker + ` do it","transcript_path":"/home/u/` + marker + `.jsonl","cwd":"/work/` + marker + `","message":"` + marker + ` needs you"}`
-		s := configured(t, withPlayers(t, "pw-play", "afplay"), `{`+noCooldown+`}`)
+		// The working folder is absolute, so the Origin's project is the marker itself.
+		cwd, _ := json.Marshal(filepath.Join(t.TempDir(), marker))
+		payload := `{"hook_event_name":"Notification","prompt":"` + marker + ` do it","transcript_path":"/home/u/` + marker + `.jsonl","cwd":` + string(cwd) + `,"message":"` + marker + ` needs you"}`
+		// Notifications on where the notifier is a fake one (Linux, macOS): the marker reaches it.
+		s := withPlayers(t, "pw-play", "afplay")
+		notifications := runtime.GOOS != "windows"
+		if notifications {
+			s = configured(t, s, `{`+noCooldown+`, "desktopNotification": {"enabled": true}}`)
+		} else {
+			s = configured(t, s, `{`+noCooldown+`}`)
+		}
+		s.environ = with(s.environ, map[string]string{"TERM_PROGRAM": "vscode"})
 		send := func(text string) func(io.WriteCloser) {
 			return func(stdin io.WriteCloser) {
 				_, _ = io.WriteString(stdin, text)
@@ -667,7 +677,23 @@ func TestNotifyKeepsThePayloadPrivate(t *testing.T) {
 		if got := records(s.home, "notify"); len(got) != 4 {
 			t.Errorf("the log has %d notify records (%q); want 4, one per call", len(got), got)
 		}
-		backgroundAlerts(t, s.home, 4)
+		alerts := 4
+		if notifications {
+			alerts = 8 // the Sound and the notification of each
+		}
+		backgroundAlerts(t, s.home, alerts)
+		if log, _ := os.ReadFile(logFile(s.home)); bytes.Contains(log, []byte("VS Code")) {
+			t.Errorf("the log names the terminal app:\n%s", log)
+		}
+		if notifications {
+			// The two calls whose payload was read show the marker, in the title (the project) and
+			// the body (the message); the others show the folder agentbell runs in.
+			got := strings.Join(s.shown(t), "\n")
+			want := s.notifier + "\tClaude Code \u00b7 " + marker + " in VS Code: needs your input\t" + marker + " needs you"
+			if n := strings.Count(got, want); n != 2 {
+				t.Errorf("the fake notifier ran as\n%s\nwant %q twice", got, want)
+			}
+		}
 
 		// The home folder holds everything AgentBell writes: the log, the state and cache folders.
 		files := 0

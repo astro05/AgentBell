@@ -65,7 +65,7 @@ func TestAntigravityCLI(t *testing.T) {
 			{"no payload", nil, alert.Mapped{Event: alert.EventDone}, true},
 			{"not JSON", []byte("{"), alert.Mapped{Event: alert.EventDone}, true},
 		} {
-			if got, ok := agy.Map(alert.HookInput{Payload: tc.payload}); ok != tc.ok || got != tc.want {
+			if got, ok := noFolder(agy.Map(alert.HookInput{Payload: tc.payload})); ok != tc.ok || got != tc.want {
 				t.Errorf("%s: Map gives %+v, %v; want %+v, %v", tc.name, got, ok, tc.want, tc.ok)
 			}
 		}

@@ -44,7 +44,7 @@ func (grokBuild) Host(getenv func(string) string) (isHost bool, session string) 
 // Map: a Stop at the end of a session (a reason other than end_turn), a subagent's event, and a
 // turn the user aborted give no Alert; the desktop Hook names no Event, and its status decides.
 func (grokBuild) Map(in alert.HookInput) (alert.Mapped, bool) {
-	out := sharedMap(in)
+	out := withFolder(sharedMap(in), in, "GROK_WORKSPACE_ROOT", "CURSOR_PROJECT_DIR")
 	var p struct {
 		Status       string `json:"status"`
 		Reason       string `json:"reason"`

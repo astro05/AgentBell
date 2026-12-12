@@ -60,7 +60,7 @@ func TestAuggie(t *testing.T) {
 			{"a notification", alert.EventWaiting, testdata(t, "auggie/payloads/notification.json"), alert.Mapped{Event: alert.EventWaiting, Session: "conv-xyz789", Message: "Auggie needs your input"}},
 			{"an error notification", alert.EventWaiting, testdata(t, "auggie/payloads/notification-error.json"), alert.Mapped{Event: alert.EventError, Session: "conv-xyz789"}},
 		} {
-			if got, ok := a.Map(alert.HookInput{Event: tc.event, Payload: tc.payload}); ok != (tc.want != alert.Mapped{}) || got != tc.want {
+			if got, ok := noFolder(a.Map(alert.HookInput{Event: tc.event, Payload: tc.payload})); ok != (tc.want != alert.Mapped{}) || got != tc.want {
 				t.Errorf("%s: Map gives %+v, %v; want %+v", tc.name, got, ok, tc.want)
 			}
 		}

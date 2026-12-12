@@ -30,7 +30,9 @@ func (qwenCode) Host(func(string) string) (isHost bool, session string) { return
 
 func (qwenCode) Overlaps(context.Context, setup.System) []string { return nil }
 
-func (qwenCode) Map(in alert.HookInput) (alert.Mapped, bool) { return sharedMap(in), true }
+func (qwenCode) Map(in alert.HookInput) (alert.Mapped, bool) {
+	return withFolder(sharedMap(in), in, "QWEN_PROJECT_DIR"), true
+}
 
 func (qwenCode) dir(sys setup.System) string {
 	if dir := sys.Getenv("QWEN_HOME"); dir != "" {

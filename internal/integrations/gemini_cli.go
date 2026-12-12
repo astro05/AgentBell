@@ -30,7 +30,9 @@ func (geminiCLI) Host(func(string) string) (isHost bool, session string) { retur
 
 func (geminiCLI) Overlaps(context.Context, setup.System) []string { return nil }
 
-func (geminiCLI) Map(in alert.HookInput) (alert.Mapped, bool) { return sharedMap(in), true }
+func (geminiCLI) Map(in alert.HookInput) (alert.Mapped, bool) {
+	return withFolder(sharedMap(in), in, "GEMINI_PROJECT_DIR"), true
+}
 
 // home is the folder Gemini CLI takes for the home folder: GEMINI_CLI_HOME replaces it.
 func (geminiCLI) home(sys setup.System) string {

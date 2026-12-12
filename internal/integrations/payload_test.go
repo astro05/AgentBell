@@ -34,4 +34,31 @@ func TestReadPayload(t *testing.T) {
 			t.Errorf("ReadPayload(nil) = %+v; want nothing", got)
 		}
 	})
+
+	t.Run("SPEC-Integrations-001-AC-48 the folder of a payload: a string, else the first entry of a list of roots", func(t *testing.T) {
+		for _, tc := range []struct {
+			payload, folder string
+		}{
+			{`{"cwd":"/w/a"}`, "/w/a"},
+			{`{"cwd":"","workspacePaths":["","/w/b"]}`, "/w/b"},
+			{`{"workspace_roots":["/w/c","/w/d"]}`, "/w/c"},
+			{`{"workspaceRoots":["/w/e"]}`, "/w/e"},
+			{`{"workspaceRoot":"/w/f"}`, "/w/f"},
+			{`{"cwd":7,"workspace_roots":[1,"/w/g"]}`, "/w/g"},
+			{`{"cwd":{}}`, ""},
+			{`[1]`, ""},
+			// cwd comes first; a payload's other fields are read as AC-03 says.
+			{`{"cwd":"/w/h","workspace_roots":["/w/i"],"session_id":"s"}`, "/w/h"},
+		} {
+			if got := integrations.ReadPayload([]byte(tc.payload)).Folder; got != tc.folder {
+				t.Errorf("ReadPayload(%s).Folder = %q; want %q", tc.payload, got, tc.folder)
+			}
+		}
+		if got := integrations.ReadPayload(nil); got != (integrations.Payload{}) {
+			t.Errorf("ReadPayload(nil) = %+v; want nothing", got)
+		}
+		if got, want := integrations.ReadPayload([]byte(`{"cwd":"/w/h","session_id":"s","message":"m"}`)), (integrations.Payload{Session: "s", Message: "m", Folder: "/w/h"}); got != want {
+			t.Errorf("ReadPayload = %+v; want %+v", got, want)
+		}
+	})
 }
