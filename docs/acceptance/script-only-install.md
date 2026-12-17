@@ -20,10 +20,10 @@ After pushing the tag `v1.1.0`:
 
 | Check | Result | Date |
 |---|---|---|
-| The release run waited for the approval of the environment `release` before its `release` job started; the run's link: | | |
-| The Release page lists the six archives, `checksums.txt`, `checksums.txt.sigstore.json` and six `.sbom.json` files, and the release notes | | |
-| The `release-smoke` workflow run for the tag is green on every job (SPEC-Distribution-001-AC-07); its link: | | |
-| The release run has no Homebrew, Scoop or WinGet step, and no WinGet pull request was opened (the tap `astro05/homebrew-tap`, the bucket `astro05/scoop-bucket` and the fork `astro05/winget-pkgs` were deleted on 2026-12-17) | | |
+| The release run waited for the approval of the environment `release` before its `release` job started; the run's link: | pass: the `release` job started at 10:22 UTC, after astro05 approved the environment `release`; https://github.com/astro05/AgentBell/actions/runs/50025892150 | 2026-12-17 |
+| The Release page lists the six archives, `checksums.txt`, `checksums.txt.sigstore.json` and six `.sbom.json` files, and the release notes | pass: 14 files (six archives, six `.sbom.json`, `checksums.txt`, `checksums.txt.sigstore.json`) and the release notes | 2026-12-17 |
+| The `release-smoke` workflow run for the tag is green on every job (SPEC-Distribution-001-AC-07); its link: | pass: all 8 jobs green (the macOS install job on its second attempt, after no runner was available); https://github.com/astro05/AgentBell/actions/runs/50033220609 | 2026-12-17 |
+| The release run has no Homebrew, Scoop or WinGet step, and no WinGet pull request was opened (the tap `astro05/homebrew-tap`, the bucket `astro05/scoop-bucket` and the fork `astro05/winget-pkgs` were deleted on 2026-12-17) | pass: the `release` job's steps are checkout, setup-go, go-licenses, syft, goreleaser, size gate, cosign, sign, attest and publish; no pull request by astro05 in `microsoft/winget-pkgs` | 2026-12-17 |
 
 ## 2. Install, update and uninstall on every system — SPEC-Distribution-001-AC-08
 
