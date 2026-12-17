@@ -1,0 +1,37 @@
+# AgentBell: acceptance record, install with the two install scripts only
+
+This is the record of the manual acceptance run of the first release that is installed with the two install scripts only (v1.1.0): the checks that need a person, real machines and the published release. Automated tests cover everything else (`go test ./...`, CI on Windows, macOS and Linux, and the `release-smoke` workflow). The 1.0.0 record is `v1.md`.
+
+**How to fill it in.** Run each section on the machines it names, in order. Write what you saw, not what you expected: `pass`, or `fail` with what happened. A failure stops the release until it is fixed and the section is run again. Add the date to every result.
+
+## Machines
+
+Use clean machines (or fresh virtual machines / user accounts). Section 2 also needs a copy of AgentBell 1.0.0 installed with the install script on each one.
+
+| Machine | OS and version | CPU | Prepared on |
+|---|---|---|---|
+| Windows | Windows 11 … | x64 / arm64 | |
+| macOS | macOS … | Apple silicon / Intel | |
+| Linux | Ubuntu … desktop | x64 / arm64 | |
+
+## 1. The release — SPEC-Distribution-001-AC-08
+
+After pushing the tag `v1.1.0`:
+
+| Check | Result | Date |
+|---|---|---|
+| The release run waited for the approval of the environment `release` before its `release` job started; the run's link: | | |
+| The Release page lists the six archives, `checksums.txt`, `checksums.txt.sigstore.json` and six `.sbom.json` files, and the release notes | | |
+| The `release-smoke` workflow run for the tag is green on every job (SPEC-Distribution-001-AC-07); its link: | | |
+| No new version appeared in `astro05/homebrew-tap` or `astro05/scoop-bucket`, and no WinGet pull request was opened | | |
+
+## 2. Install, update and uninstall on every system — SPEC-Distribution-001-AC-08
+
+On each machine, in a terminal, with no admin rights:
+
+| Step | Windows | macOS | Linux |
+|---|---|---|---|
+| With 1.0.0 installed by the script, `agentbell update --yes` prints `Updated agentbell 1.0.0 → 1.1.0.` and `agentbell version` shows 1.1.0 | | | |
+| The uninstall command of `README.md` → *Uninstall* removes the program, its PATH line or entry, and the hooks (`agentbell` is no longer found in a new terminal) | | | |
+| The install command of `README.md` → *Install* installs 1.1.0 with nothing installed first, and offers to run `agentbell setup` | | | |
+| `agentbell test` plays the sounds | | | |

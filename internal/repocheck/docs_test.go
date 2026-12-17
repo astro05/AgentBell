@@ -3,8 +3,6 @@
 package repocheck
 
 import (
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -33,11 +31,7 @@ func markdownSections(text string) map[string]string {
 
 func readDoc(t *testing.T, name string) map[string]string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(repoRoot(t), name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return markdownSections(string(b))
+	return markdownSections(readFile(t, name))
 }
 
 // lacking returns the texts of want that section doesn't contain.
@@ -74,31 +68,41 @@ func TestDocs(t *testing.T) {
 		}
 	})
 
-	t.Run("SPEC-Distribution-001-AC-39 README shows every install, uninstall and verification command, and the download warnings", func(t *testing.T) {
+	t.Run("SPEC-Distribution-001-AC-39 README shows the two install scripts only, how to update, uninstall and move, and how to verify a download", func(t *testing.T) {
 		const (
 			sh  = "https://raw.githubusercontent.com/astro05/AgentBell/main/install/install.sh"
 			ps1 = "https://raw.githubusercontent.com/astro05/AgentBell/main/install/install.ps1"
 		)
-		if m := lacking(readme["Install"],
-			"curl -fsSL "+sh+" | sh",
-			"irm "+ps1+" | iex",
-			"brew install astro05/tap/agentbell",
-			"scoop bucket add astro05 https://github.com/astro05/scoop-bucket; scoop install agentbell",
-			"winget install astro05.AgentBell",
-			"go install github.com/astro05/AgentBell/cmd/agentbell@latest",
-		); len(m) > 0 {
+		installSh, installPs1 := "curl -fsSL "+sh+" | sh", "irm "+ps1+" | iex"
+		uninstallSh, uninstallPs1 := "curl -fsSL "+sh+` \| sh -s -- --uninstall`, "$env:AGENTBELL_UNINSTALL=1; irm "+ps1+` \| iex`
+		managers := []string{"brew ", "scoop ", "winget ", "npm ", "go install", "go env"}
+		present := func(section string) []string {
+			var found []string
+			for _, w := range managers {
+				if strings.Contains(section, w) {
+					found = append(found, w)
+				}
+			}
+			return found
+		}
+
+		if m := lacking(readme["Install"], installSh, installPs1, "Nothing to install first", "no admin rights"); len(m) > 0 {
 			t.Errorf("README.md Install lacks %q", m)
 		}
-		if m := lacking(readme["Uninstall"],
-			"agentbell uninstall --all --purge",
-			"curl -fsSL "+sh+` \| sh -s -- --uninstall`,
-			"$env:AGENTBELL_UNINSTALL=1; irm "+ps1+` \| iex`,
-			"brew uninstall agentbell",
-			"scoop uninstall agentbell",
-			"winget uninstall astro05.AgentBell",
-			`rm "$(go env GOPATH)/bin/agentbell"`,
-		); len(m) > 0 {
+		if m := present(readme["Install"]); len(m) > 0 {
+			t.Errorf("README.md Install shows %q; want only the two install scripts", m)
+		}
+		if m := lacking(readme["Update"], "agentbell update"); len(m) > 0 {
+			t.Errorf("README.md Update lacks %q", m)
+		}
+		if m := lacking(readme["Uninstall"], uninstallSh, uninstallPs1); len(m) > 0 {
 			t.Errorf("README.md Uninstall lacks %q", m)
+		}
+		if m := present(readme["Uninstall"]); len(m) > 0 {
+			t.Errorf("README.md Uninstall shows %q; want only the two install scripts", m)
+		}
+		if m := lacking(readme["Moving from Homebrew or Scoop"], "brew uninstall agentbell", "scoop uninstall agentbell", installSh, installPs1); len(m) > 0 {
+			t.Errorf("README.md Moving from Homebrew or Scoop lacks %q", m)
 		}
 		if m := lacking(readme["Verify a download"],
 			"cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json",
