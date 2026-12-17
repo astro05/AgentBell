@@ -1,0 +1,6 @@
+# A maintainer reviews every change to what reaches users' machines (SPEC-001 D13).
+# The install scripts are served from main, so a merged change to them reaches new users at once.
+/install/           @astro05
+/.github/           @astro05
+/.goreleaser.yaml   @astro05
+/internal/update/   @astro05

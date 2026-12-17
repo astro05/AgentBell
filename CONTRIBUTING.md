@@ -9,6 +9,24 @@ Thank you for helping. AgentBell is MIT-licensed; by sending a change you agree 
 - **Small binary:** every release binary stays under 10 MiB (`go run ./tools/checksize <folder>`). Only `internal/update` may use the network.
 - **Every Go file** starts with `// SPDX-License-Identifier: MIT`.
 
+## How changes get in
+
+1. For anything larger than a small fix, open an issue first, so we can agree on the approach before you write it.
+2. Fork the repository, make your change on a branch of your fork, and open a pull request against `main`.
+3. CI builds, lints and tests it on Windows, macOS and Linux. For a first-time contributor, a maintainer starts that run.
+4. A maintainer reviews it. Changes to the install scripts, the workflows, the release configuration and `internal/update` always need the code owner's review (`.github/CODEOWNERS`), because they reach users' machines.
+5. A maintainer squash-merges it. Only maintainers create releases; a release publishes only after a maintainer approves it.
+
+## Building from source
+
+To install your own build of the latest release with Go:
+
+```sh
+go install github.com/astro05/AgentBell/cmd/agentbell@latest
+```
+
+`agentbell update` recognises such a copy and tells you to run the same command again to update it. Users install with the install scripts in `README.md`.
+
 ## Build and test
 
 You need Go (the version in `go.mod`) and, for the plugin tests, Node.js.
@@ -47,3 +65,5 @@ Run `agentbell setup --dry-run` with your build to see the changes it would make
 ## Reporting a problem
 
 Open an issue with what you did, what you expected and what happened, and attach the output of `agentbell doctor --json` (it holds paths and settings, but no secrets; check it before you post it).
+
+A security problem is reported privately instead, as `SECURITY.md` explains.
