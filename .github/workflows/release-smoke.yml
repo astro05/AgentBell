@@ -118,4 +118,7 @@ jobs:
         shell: bash
         run: |
           go install "github.com/astro05/AgentBell/cmd/agentbell@$TAG"
-          "$(go env GOPATH)/bin/agentbell" version | tee /dev/stderr | grep -F "agentbell ${TAG#v} "
+          # No tee /dev/stderr here: Git Bash on the Windows runner has no /dev/stderr.
+          v=$("$(go env GOPATH)/bin/agentbell" version)
+          echo "$v"
+          case "$v" in "agentbell ${TAG#v} "*) ;; *) echo "want agentbell ${TAG#v}" >&2; exit 1 ;; esac
