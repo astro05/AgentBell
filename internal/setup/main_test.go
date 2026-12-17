@@ -77,6 +77,9 @@ type box struct {
 	purged *int   // counts calls of RemoveAppRegistration
 	// A person at a terminal that reads lines (TerminalLine), who types answer; none when "".
 	answer string
+	// What stdout is: a terminal of width columns, showing colour when color. 0, false: no terminal.
+	width int
+	color bool
 }
 
 // ran is what one command did, as far as anyone outside can tell.
@@ -194,7 +197,13 @@ func (b box) exec(wrap func(io.Writer) io.Writer, args ...string) ran {
 		Terminal: terminal,
 		Stdin:    strings.NewReader(b.answer),
 		Stdout:   out,
-		Stderr:   &stderr,
+		Console: func(w io.Writer) (int, bool) {
+			if w == out {
+				return b.width, b.color
+			}
+			return 0, false
+		},
+		Stderr: &stderr,
 		Getenv: func(name string) string {
 			switch name {
 			case "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "LOCALAPPDATA", "APPDATA":

@@ -6,11 +6,12 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/astro05/AgentBell/internal/alert"
 	"github.com/astro05/AgentBell/internal/cli"
+	"github.com/astro05/AgentBell/internal/cli/ui"
 	"github.com/astro05/AgentBell/internal/setup/edit"
 )
 
@@ -137,45 +138,161 @@ func version(env cli.Env) string {
 	return env.Build.Version
 }
 
+// printStatus writes status's text (§3.2 "Status text", D23): AgentBell itself, the table of every
+// Agent, what to do next, and why some Agents can't have a Hook.
 func printStatus(env cli.Env, doc statusDoc) {
-	out := env.Stdout
-	onPath := "yes"
-	if !doc.AgentBell.OnPath {
-		onPath = "no"
+	out, st := env.Stdout, env.Style()
+	onPath := st.Mark(ui.MarkProblem) + " no"
+	if doc.AgentBell.OnPath {
+		onPath = st.Mark(ui.MarkOK) + " yes"
 	}
-	fmt.Fprintf(out, "AgentBell %s\n  program: %s\n  on PATH: %s\n\n", doc.AgentBell.Version, doc.AgentBell.Executable, onPath)
+	const label = "  On PATH   " // the labels are as wide as this one
+	program := hanging(st, doc.AgentBell.Executable, len(label))
+	fmt.Fprintf(out, "%s\n  Program   %s\n%s%s\n\n", st.Bold("AgentBell "+doc.AgentBell.Version), program, label, onPath)
 
-	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(table, "AGENT\tINSTALLED\tHOOK\tFILE")
+	table := ui.Table{Head: []string{"Agent", "Installed", "Hook", "Settings file"}}
 	for _, a := range doc.Agents {
-		installed := "no"
+		installed := st.Mark(ui.MarkNone) + " no"
 		switch {
 		case a.Installed && a.Version != "":
-			installed = "yes (" + a.Version + ")"
+			installed = st.Mark(ui.MarkOK) + " " + a.Version
 		case a.Installed:
-			installed = "yes"
+			installed = st.Mark(ui.MarkOK) + " yes"
 		}
-		where := strings.Join(a.Files, ", ")
+		where := strings.Join(a.Files, "\n")
 		if !a.Supported {
-			where = a.Reason + " Instead, " + wrapperHint + "."
+			where = "no hooks: see the notes below"
 		}
-		fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", a.Name, installed, a.Hook, where)
+		table.Rows = append(table.Rows, []string{a.Name, installed, st.Mark(hookMark(a)) + " " + string(a.Hook), where})
 	}
-	_ = table.Flush() // a failed write means stdout was closed: not an error (SPEC-001 EC-17)
+	_ = st.WriteTable(out, table) // a failed write means stdout was closed: not an error (SPEC-001 EC-17)
 
+	fmt.Fprintf(out, "\n%s\n", st.Heading("Next steps"))
+	writeSteps(out, st, nextSteps(doc.Agents))
+
+	var unsupported []agentStatusDoc
 	for _, a := range doc.Agents {
-		for _, note := range a.Notes {
-			fmt.Fprintf(out, "\n%s: %s", a.Name, note)
-		}
-		if words, known := problemWords[a.Problem]; known {
-			fmt.Fprintf(out, "\n%s: %s (%s)", a.Name, words, a.Problem)
-		} else if a.Problem != "" {
-			fmt.Fprintf(out, "\n%s: there is a problem with its hook (%s)", a.Name, a.Problem)
-		}
-		if len(a.Notes) > 0 || a.Problem != "" {
-			fmt.Fprintln(out)
+		if !a.Supported {
+			unsupported = append(unsupported, a)
 		}
 	}
+	if len(unsupported) > 0 {
+		fmt.Fprintf(out, "\n%s\n", st.Heading("Notes"))
+		var names []string
+		for _, a := range unsupported {
+			names = append(names, a.Name)
+		}
+		width := widest(names)
+		for _, a := range unsupported {
+			fmt.Fprintf(out, "  %s %s  %s\n", st.Mark(ui.MarkNotPossible), pad(a.Name, width), hanging(st, a.Reason, textColumn(width)))
+		}
+		fmt.Fprintf(out, "  Instead, %s.\n", wrapperHint)
+	}
+}
+
+// hookMark is the Mark of a's Hook state (D23): a mark follows the state, not the command.
+func hookMark(a agentStatusDoc) ui.Mark {
+	switch a.Hook {
+	case HookInstalled:
+		return ui.MarkOK
+	case HookOutdated, HookNeedsTrust, HookPartial:
+		return ui.MarkWarn
+	case HookStale, HookBlocked:
+		return ui.MarkProblem
+	case HookAbsent:
+		if a.Installed {
+			return ui.MarkProblem // installed, so it should alert, and it can't
+		}
+		return ui.MarkNone
+	}
+	return ui.MarkNotPossible
+}
+
+// step is one line of Next steps: what needs the user, and the command that fixes it, if any.
+type step struct {
+	mark ui.Mark
+	name string
+	text string
+	fix  string // the command that fixes it; "" when there is none
+}
+
+// nextSteps is what status asks of the user, Agent by Agent in registration order: each note,
+// the problem, and a Hook to set up or bring up to date.
+func nextSteps(agents []agentStatusDoc) []step {
+	var steps []step
+	for _, a := range agents {
+		// An Integration's notes ask the user to act (restart the Agent, trust the Hook): warnings.
+		for _, note := range a.Notes {
+			steps = append(steps, step{mark: ui.MarkWarn, name: a.Name, text: note})
+		}
+		if a.Problem != "" {
+			words, known := problemWords[a.Problem]
+			if !known {
+				words = "there is a problem with its hook"
+			}
+			steps = append(steps, step{mark: ui.MarkProblem, name: a.Name, text: words + " (" + a.Problem + ")"})
+		}
+		fix := "agentbell setup --agents " + a.ID
+		switch {
+		case a.Hook == HookOutdated:
+			steps = append(steps, step{mark: ui.MarkWarn, name: a.Name, text: "the hook is outdated", fix: fix})
+		case a.Hook == HookPartial:
+			steps = append(steps, step{mark: ui.MarkWarn, name: a.Name, text: "some events have no hook", fix: fix})
+		case a.Hook == HookAbsent && a.Installed && a.Supported:
+			steps = append(steps, step{mark: ui.MarkProblem, name: a.Name, text: "installed, no hook", fix: fix})
+		}
+	}
+	return steps
+}
+
+// writeSteps writes steps with the Agents' names padded to one width, each text wrapped to the
+// terminal under itself and its fix under it; with none, the line that says every installed Agent
+// will alert.
+func writeSteps(out io.Writer, st ui.Style, steps []step) {
+	if len(steps) == 0 {
+		fmt.Fprintf(out, "  %s Every installed agent will alert you.\n", st.Mark(ui.MarkOK))
+		return
+	}
+	var names []string
+	for _, s := range steps {
+		names = append(names, s.name)
+	}
+	width := widest(names)
+	column := textColumn(width)
+	for _, s := range steps {
+		fmt.Fprintf(out, "  %s %s  %s\n", st.Mark(s.mark), pad(s.name, width), hanging(st, s.text, column))
+		if s.fix != "" {
+			// The fix's mark and space take two columns of the line.
+			fmt.Fprintf(out, "%s%s %s\n", strings.Repeat(" ", column), st.Mark(ui.MarkFix), hanging(st, s.fix, column+2))
+		}
+	}
+}
+
+// textColumn is where the text of a line of Next steps or Notes starts: after two spaces, the mark
+// and a space, a name padded to width, and two spaces.
+func textColumn(width int) int { return 2 + 2 + width + 2 }
+
+// hanging is text wrapped to what is left of the terminal after column, each further line indented
+// to column, so it reads on under its first. Not a terminal: text as it is.
+func hanging(st ui.Style, text string, column int) string {
+	if st.Width < 1 {
+		return text
+	}
+	return strings.ReplaceAll(ui.Wrap(text, max(st.Width-column, 1)), "\n", "\n"+strings.Repeat(" ", column))
+}
+
+// widest is the width of the widest of names.
+func widest(names []string) int {
+	width := 0
+	for _, name := range names {
+		width = max(width, ui.Cells(name))
+	}
+	return width
+}
+
+// pad is text followed by spaces up to width columns.
+func pad(text string, width int) string {
+	return text + strings.Repeat(" ", max(width-ui.Cells(text), 0))
 }
 
 // What a problem means, for the person who reads status.

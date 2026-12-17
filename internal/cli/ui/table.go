@@ -126,6 +126,20 @@ func (t *Stream) write(text string) error {
 	return t.err
 }
 
+// Wrap breaks each line of text that is wider than width with a table's rules (D16), for text
+// outside a table that must fit the terminal too; the space a line breaks after is dropped. width
+// below 1 (not a terminal) leaves text as it is.
+func Wrap(text string, width int) string {
+	if width < 1 {
+		return text
+	}
+	lines := strings.Split(wrap(text, width), "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimRight(line, " ")
+	}
+	return strings.Join(lines, "\n")
+}
+
 // wrap breaks each line of text that is wider than width (D16): after the last `\`, `/` or space
 // that fits, else at width. Escape codes take no column and are never split; a colour still open at
 // a break is closed there and opened again on the next line, so it stays inside the column.

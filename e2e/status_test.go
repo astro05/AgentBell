@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -110,6 +109,7 @@ func everyState(t *testing.T) (machine, []*setuptest.Fake) {
 
 func TestStatus(t *testing.T) {
 	wantHooks := []string{"installed", "absent", "outdated", "stale", "needs-trust", "partial", "blocked", "unsupported"}
+	wantMarks := []string{"✓", "·", "!", "✗", "!", "!", "✗", "–"}
 
 	t.Run("SPEC-Setup-001-AC-27 status lists every Agent and the state of its Hook", func(t *testing.T) {
 		m, fakes := everyState(t)
@@ -119,36 +119,52 @@ func TestStatus(t *testing.T) {
 			t.Fatalf("status: exit %d, stderr %q", got.code, got.stderr)
 		}
 		head, rest, _ := strings.Cut(got.stdout, "\n\n")
-		if want := "AgentBell dev\n  program: " + fakebell(t) + "\n  on PATH: no"; head != want {
+		if want := "AgentBell dev\n  Program   " + fakebell(t) + "\n  On PATH   ✗ no"; head != want {
 			t.Errorf("status starts with\n%s\nwant\n%s", head, want)
 		}
 		table, after, _ := strings.Cut(rest, "\n\n")
-		columns := regexp.MustCompile(` {2,}`)
-		var rows [][]string
-		for _, line := range strings.Split(table, "\n") {
-			rows = append(rows, columns.Split(line, -1))
+		lines := strings.Split(table, "\n")
+		if len(lines) < 4 || !strings.HasPrefix(lines[0], "╭") || !strings.HasPrefix(lines[2], "├") || !strings.HasPrefix(lines[len(lines)-1], "╰") {
+			t.Fatalf("status has no rounded box:\n%s", table)
 		}
-		want := [][]string{{"AGENT", "INSTALLED", "HOOK", "FILE"}}
+		var rows [][]string
+		for _, line := range append(lines[1:2], lines[3:len(lines)-1]...) {
+			cells := strings.Split(line, "│")
+			for i := range cells {
+				cells[i] = strings.TrimSpace(cells[i])
+			}
+			rows = append(rows, cells[1:len(cells)-1])
+		}
+		want := [][]string{{"Agent", "Installed", "Hook", "Settings file"}}
 		for i, f := range fakes {
-			installed, where := "yes", m.path(f.File)
+			installed, hook, where := "✓ yes", wantMarks[i]+" "+wantHooks[i], m.path(f.File)
 			switch f.ID {
 			case "s-installed":
-				installed = "yes (fake-agent 4.5.6)"
+				installed = "✓ fake-agent 4.5.6"
 			case "s-absent":
-				installed = "no"
+				installed = "· no"
 			case "s-editor":
-				installed, where = "no", noHooks+" Instead, agentbell run -- <command> alerts when any command ends."
+				installed, where = "· no", "no hooks: see the notes below"
 			}
-			want = append(want, []string{f.Name, installed, wantHooks[i], where})
+			want = append(want, []string{f.Name, installed, hook, where})
 		}
 		if !slices.EqualFunc(rows, want, func(a, b []string) bool { return slices.Equal(a, b) }) {
 			t.Errorf("status lists\n%s\nwant the rows\n%q", table, want)
 		}
-		wantAfter := "Fake Stale: the hook's program is gone; run 'agentbell setup' again (E_HOOK_STALE)\n" +
-			"\nFake Trust: " + trustNote + "\n" +
-			"\nFake Blocked: the file can't be read; fix it or remove it (E_PARSE)\n"
+		wantAfter := "Next steps\n" +
+			"  ! Fake Outdated  the hook is outdated\n" +
+			"                   → agentbell setup --agents s-outdated\n" +
+			"  ✗ Fake Stale     the hook's program is gone; run 'agentbell setup' again (E_HOOK_STALE)\n" +
+			"  ! Fake Trust     " + trustNote + "\n" +
+			"  ! Fake Partial   some events have no hook\n" +
+			"                   → agentbell setup --agents s-partial\n" +
+			"  ✗ Fake Blocked   the file can't be read; fix it or remove it (E_PARSE)\n" +
+			"\n" +
+			"Notes\n" +
+			"  – Fake Editor  " + noHooks + "\n" +
+			"  Instead, agentbell run -- <command> alerts when any command ends.\n"
 		if after != wantAfter {
-			t.Errorf("after the list status says\n%s\nwant\n%s", after, wantAfter)
+			t.Errorf("after the table status says\n%s\nwant\n%s", after, wantAfter)
 		}
 		// status only looks: not one byte differs, AgentBell's own log included.
 		if diff := changed(before, m.tree(t)); len(diff) != 0 {
@@ -230,6 +246,42 @@ func TestStatus(t *testing.T) {
 			if a.Version != "" || !a.Installed {
 				t.Errorf("%s: installed %v, version %q; want installed, and no version", a.ID, a.Installed, a.Version)
 			}
+		}
+	})
+}
+
+func TestStatusNextSteps(t *testing.T) {
+	t.Run("SPEC-Setup-001-AC-46 next steps say all is well, or name the installed Agent without a Hook", func(t *testing.T) {
+		agent := func(id, name string) *setuptest.Fake {
+			return &setuptest.Fake{ID: id, Name: name, Format: edit.FormatJSON, Argv: true, File: "." + id + "/settings.json"}
+		}
+		editor := &setuptest.Fake{ID: "n-editor", Name: "Fake Editor", Format: edit.FormatJSON, File: ".n-editor/settings.json", Why: noHooks}
+		nextSteps := func(fakes []*setuptest.Fake) string {
+			t.Helper()
+			m := newMachine(t, fakes, "n-missing", "n-editor")
+			if got := m.run(t, "setup", "--agents", "n-done", "--yes"); got.code != 0 {
+				t.Fatalf("setup: exit %d, stderr %q", got.code, got.stderr)
+			}
+			got := m.run(t, "status")
+			if got.code != 0 {
+				t.Fatalf("status: exit %d, stderr %q", got.code, got.stderr)
+			}
+			_, after, _ := strings.Cut(got.stdout, "Next steps\n")
+			steps, _, _ := strings.Cut(after, "\n\n") // Notes follow after a blank line
+			return steps + "\n"
+		}
+
+		fakes := []*setuptest.Fake{agent("n-done", "Fake Done"), agent("n-missing", "Fake Missing"), editor}
+		if got, want := nextSteps(fakes), "  ✓ Every installed agent will alert you.\n"; got != want {
+			t.Errorf("with every installed Agent set up, next steps are\n%s\nwant\n%s", got, want)
+		}
+
+		fakes = append(fakes, agent("n-new", "Fake New"))
+		want := "" +
+			"  ✗ Fake New  installed, no hook\n" +
+			"              → agentbell setup --agents n-new\n"
+		if got := nextSteps(fakes); got != want {
+			t.Errorf("with an installed Agent without a Hook, next steps are\n%s\nwant\n%s", got, want)
 		}
 	})
 }
