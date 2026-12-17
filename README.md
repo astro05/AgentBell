@@ -116,6 +116,7 @@ Start with `agentbell doctor`: it checks your settings, sound players, notificat
 - **Windows SmartScreen warns about agentbell.exe:** only an archive downloaded with a browser gets this warning. Choose *More info → Run anyway*, run `Unblock-File .\agentbell.exe`, or use the install script.
 - **PowerShell won't run a downloaded install.ps1:** run it with `powershell -ExecutionPolicy Bypass -File .\install.ps1`. The `irm … | iex` command is not affected.
 - **Codex doesn't run the hook:** Codex asks you to trust a new hook once. Run `/hooks` in Codex and trust AgentBell's; `agentbell status` shows `needs-trust` until you do.
+- **An agent doesn't find AgentBell** (no alert after a turn, or `agentbell status` shows `stale` or "not on PATH"): open a new terminal and restart the agent, so it sees AgentBell on your PATH. If AgentBell was moved or reinstalled somewhere else, run `agentbell setup` again: some hooks call it by its full path. `agentbell status` should then show `installed` for that agent.
 - **Two sounds for one event:** the agent's own sound is on too. `agentbell status` names the setting to turn off.
 - **WSL:** alerts play and show on the Windows desktop.
 
