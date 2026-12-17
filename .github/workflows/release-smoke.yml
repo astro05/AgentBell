@@ -1,8 +1,14 @@
 # After a release is published: install it the ways users do, on every OS, and verify its
-# signature and provenance (SPEC-Distribution-001-AC-07). It can also be run by hand for a tag.
+# signature and provenance (SPEC-Distribution-001-AC-07). It starts when a run of release.yml
+# succeeds: a release published with github.token starts no workflow, so its "published" event
+# never arrives here, but the end of a run started by a tag push does. It can also be run by hand
+# for a tag, and "published" still covers a release a person publishes.
 name: release-smoke
 
 on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
   release:
     types: [published]
   workflow_dispatch:
@@ -14,11 +20,13 @@ on:
 permissions: {}
 
 env:
-  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  # For workflow_run, head_branch is the tag that started release.yml.
+  TAG: ${{ github.event.workflow_run.head_branch || github.event.release.tag_name || inputs.tag }}
 
 jobs:
   script:
     name: install script (${{ matrix.os }})
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     strategy:
       fail-fast: false
       matrix:
@@ -54,6 +62,7 @@ jobs:
 
   alpine:
     name: install script (Alpine, BusyBox)
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     container: alpine:latest
     permissions: {}
@@ -65,6 +74,7 @@ jobs:
 
   verify:
     name: signature and provenance
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -93,6 +103,7 @@ jobs:
   # go install works for a pre-release tag too, so unlike the old package channels it runs for one.
   go-install:
     name: go install (${{ matrix.os }})
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     strategy:
       fail-fast: false
       matrix:
