@@ -200,7 +200,7 @@ func TestPermission(t *testing.T) {
 		in := newInstall(t)
 		readOnly(t, in.dir)
 		got := run(t, s, in, runOpts{}, "--yes")
-		if !got.failedWith("E_PERMISSION") || !strings.Contains(got.stderr, "installer") {
+		if !got.failedWith("E_PERMISSION") || !strings.Contains(got.stderr, "install script") {
 			t.Errorf("exit %d, stderr %q; want E_PERMISSION with a suggestion", got.exit, got.stderr)
 		}
 		if why := in.untouched(); why != "" {

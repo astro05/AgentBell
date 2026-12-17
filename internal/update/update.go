@@ -88,8 +88,8 @@ func Command(d Deps) cli.Command {
 		Usage: `Usage: agentbell update [--check] [--version vX.Y.Z] [--yes] [--json]
 
 Updates this copy of AgentBell to the latest release from GitHub, after checking
-the download's checksum. A copy installed with Homebrew, Scoop, WinGet or
-'go install' is updated with that tool instead: update says which command.
+the download's checksum. A copy built with 'go install' is updated with Go
+instead: update says which command.
 It runs only when you run it.
 
 Flags:
@@ -143,7 +143,7 @@ func (d Deps) run(ctx context.Context, env cli.Env, o options) error {
 	}
 	doc := report{SchemaVersion: 1, Method: DetectMethod(exe, goos, env.Getenv, home), Current: current}
 
-	// A package manager's copy is its own to update: refused before any request (INV-05).
+	// A go install copy is Go's to update: refused before any request (INV-05).
 	if doc.Method != Standalone {
 		doc.Result, doc.Command = "refused", doc.Method.Command()
 		if o.asJSON {
@@ -190,7 +190,7 @@ func (d Deps) run(ctx context.Context, env cli.Env, o options) error {
 	dir := filepath.Dir(exe)
 	if probe, err := os.CreateTemp(dir, ".agentbell-update-*"); err != nil {
 		return &cli.Error{Code: codePermission, Exit: exitFailure, Message: fmt.Sprintf(
-			"can't write to %s; update with the installer you used, or ask whoever installed AgentBell there", dir)}
+			"can't write to %s; run the install script again, or ask whoever installed AgentBell there", dir)}
 	} else {
 		_ = probe.Close()
 		_ = os.Remove(probe.Name())

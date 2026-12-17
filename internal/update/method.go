@@ -14,25 +14,17 @@ import (
 // Method is how the running copy of AgentBell was installed.
 type Method string
 
-// The install methods (SPEC-Distribution-001 §3.1). Only a standalone copy updates itself.
+// The install methods (SPEC-Distribution-001 §3.1). Only a standalone copy updates itself: a
+// script install, a manual copy, or a copy left in a package manager's folder by 1.0.0, the only
+// version published to package managers (REQ-Distribution-001 plan D4).
 const (
-	Homebrew   Method = "homebrew"
-	Scoop      Method = "scoop"
-	WinGet     Method = "winget"
 	Go         Method = "go"
 	Standalone Method = "standalone"
 )
 
 // Command is how a copy installed with m is updated; "" for a standalone copy.
 func (m Method) Command() string {
-	switch m {
-	case Homebrew:
-		return "brew upgrade agentbell"
-	case Scoop:
-		return "scoop update agentbell"
-	case WinGet:
-		return "winget upgrade astro05.AgentBell"
-	case Go:
+	if m == Go {
 		return "go install github.com/astro05/AgentBell/cmd/agentbell@latest"
 	}
 	return ""
@@ -55,15 +47,6 @@ func DetectMethod(exe string, goos string, getenv func(string) string, home stri
 		sep = `\`
 	}
 	path := norm(exe)
-	switch {
-	case strings.Contains(path, norm("/Cellar/agentbell")+sep):
-		return Homebrew
-	case goos == "windows" && strings.Contains(path, norm(`\scoop\apps\agentbell\`)+`\`):
-		return Scoop
-	case goos == "windows" && strings.Contains(path, norm(`\Microsoft\WinGet\Packages\astro05.AgentBell`)):
-		return WinGet
-	}
-
 	dir := path
 	if i := strings.LastIndex(path, sep); i >= 0 {
 		dir = path[:i]
