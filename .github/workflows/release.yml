@@ -3,8 +3,8 @@
 # checksums.txt is signed and the archives attested; publishing comes last, so a failing step
 # publishes nothing. A pre-release tag (v1.1.0-rc.1) makes a GitHub pre-release only.
 #
-# Secrets: TAP_GITHUB_TOKEN only, a token that can write to astro05/homebrew-tap,
-# astro05/scoop-bucket and the fork astro05/winget-pkgs. Signing is keyless.
+# Secrets: none. The GitHub release is published with the workflow's own token, signing is
+# keyless, and nothing is written to any other repository (SPEC-Distribution-001 INV-09).
 name: release
 
 on:
@@ -55,6 +55,9 @@ jobs:
   release:
     needs: checks
     runs-on: ubuntu-latest
+    # A maintainer approves each release before this job starts (SPEC-Distribution-001 D5, G8):
+    # the environment's required reviewer is set in the repository's settings.
+    environment: release
     permissions:
       contents: write # the GitHub release
       id-token: write # keyless signing and provenance
@@ -78,8 +81,6 @@ jobs:
           args: release --clean --skip=publish
       - name: size gate (10 MiB per binary)
         run: go run ./tools/checksize dist
-      - name: Scoop manifest with checkver and autoupdate
-        run: sh packaging/publish.sh scoop-manifest dist
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: sign checksums.txt (cosign sign-blob, keyless)
         run: cosign sign-blob --yes --bundle dist/checksums.txt.sigstore.json dist/checksums.txt
@@ -98,21 +99,3 @@ jobs:
           case "$TAG" in *-*) set -- "$@" --prerelease ;; esac
           if [ -s dist/CHANGELOG.md ]; then set -- "$@" --notes-file dist/CHANGELOG.md; else set -- "$@" --generate-notes; fi
           gh release create "$TAG" "$@" dist/*.tar.gz dist/*.zip dist/checksums.txt dist/checksums.txt.sigstore.json dist/*.sbom.json
-      - name: publish the Homebrew formula to astro05/homebrew-tap
-        if: ${{ !contains(github.ref_name, '-') }}
-        env:
-          GH_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
-        run: sh packaging/publish.sh formula "${TAG#v}" dist
-      - name: publish the Scoop manifest to astro05/scoop-bucket
-        if: ${{ !contains(github.ref_name, '-') }}
-        env:
-          GH_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
-        run: sh packaging/publish.sh scoop "${TAG#v}" dist
-      - name: publish the WinGet manifests (pull request from astro05/winget-pkgs to microsoft/winget-pkgs)
-        if: ${{ !contains(github.ref_name, '-') }}
-        env:
-          GH_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
-        run: sh packaging/publish.sh winget "${TAG#v}" dist

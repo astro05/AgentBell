@@ -63,8 +63,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: shellcheck install.sh and the release's publish script as POSIX sh
-        run: shellcheck --version && shellcheck -s sh install/install.sh packaging/publish.sh
+      - name: shellcheck install.sh as POSIX sh
+        run: shellcheck --version && shellcheck -s sh install/install.sh
 
   release-check: # SPEC-Distribution-001 E1: the release as release.yml builds it, unpublished
     runs-on: ubuntu-latest
@@ -85,8 +85,6 @@ jobs:
           distribution: goreleaser
           version: v2.20.5
           args: release --snapshot --clean --skip=publish,sign
-      - name: Scoop manifest with checkver and autoupdate
-        run: sh packaging/publish.sh scoop-manifest dist
       - name: releasecheck
         env:
           AGENTBELL_RELEASE_DIST: ${{ github.workspace }}/dist

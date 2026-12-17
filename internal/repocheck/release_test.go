@@ -23,6 +23,7 @@ type workflow struct {
 
 type job struct {
 	Needs       any               `yaml:"needs"`
+	Environment any               `yaml:"environment"`
 	Permissions map[string]string `yaml:"permissions"`
 	Strategy    struct {
 		Matrix struct {
@@ -41,7 +42,7 @@ type step struct {
 	Env  map[string]string `yaml:"env"`
 }
 
-func readWorkflow(t *testing.T, name string) (workflow, string) {
+func readWorkflow(t *testing.T, name string) workflow {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(repoRoot(t), ".github", "workflows", name))
 	if err != nil {
@@ -51,7 +52,7 @@ func readWorkflow(t *testing.T, name string) (workflow, string) {
 	if err := yaml.Unmarshal(b, &w); err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
-	return w, string(b)
+	return w
 }
 
 // text is what a step does, for searching: its name, action and script.
@@ -60,8 +61,8 @@ func (s step) text() string { return s.Name + "\n" + s.Uses + "\n" + s.Run }
 var pinned = regexp.MustCompile(`@[0-9a-f]{40}$`)
 
 func TestReleaseWorkflow(t *testing.T) {
-	release, releaseText := readWorkflow(t, "release.yml")
-	smoke, smokeText := readWorkflow(t, "release-smoke.yml")
+	release := readWorkflow(t, "release.yml")
+	smoke := readWorkflow(t, "release-smoke.yml")
 
 	t.Run("SPEC-Distribution-001-AC-04 release.yml: tags only, checks on 3 OSes first, publishing last, pinned actions, least permissions", func(t *testing.T) {
 		if keys := slices.Sorted(maps.Keys(release.On)); !slices.Equal(keys, []string{"push"}) {
@@ -147,48 +148,65 @@ func TestReleaseWorkflow(t *testing.T) {
 		}
 	})
 
-	t.Run("SPEC-Distribution-001-AC-26 the channels are published with TAP_GITHUB_TOKEN, and no other secret is used", func(t *testing.T) {
-		secrets := regexp.MustCompile(`secrets\.([A-Za-z0-9_]+)`)
-		var used []string
-		for _, m := range secrets.FindAllStringSubmatch(releaseText, -1) {
-			used = append(used, m[1])
+	t.Run("SPEC-Distribution-001-AC-26 no secret, publishing in the environment release, and no package channel", func(t *testing.T) {
+		root := repoRoot(t)
+		workflows, err := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.yml"))
+		if err != nil || len(workflows) == 0 {
+			t.Fatalf("no workflows found (%v)", err)
 		}
-		if slices.Sort(used); !slices.Equal(slices.Compact(used), []string{"TAP_GITHUB_TOKEN"}) {
-			t.Errorf("release.yml uses the secrets %q; want TAP_GITHUB_TOKEN only", used)
+		for _, path := range workflows {
+			if strings.Contains(readFile(t, ".github/workflows/"+filepath.Base(path)), "secrets.") {
+				t.Errorf("%s references a secret; a release uses none (INV-09)", filepath.Base(path))
+			}
 		}
-		if m := secrets.FindAllString(smokeText, -1); len(m) > 0 {
-			t.Errorf("release-smoke.yml uses %q; want no secret", m)
-		}
-		channels := map[string]bool{}
-		for _, s := range release.Jobs["release"].Steps {
-			for _, channel := range []string{"formula", "scoop", "winget"} {
-				if strings.Contains(s.Run, "sh packaging/publish.sh "+channel+" ") {
-					channels[channel] = true
-					if s.Env["GH_TOKEN"] != "${{ secrets.TAP_GITHUB_TOKEN }}" {
-						t.Errorf("step %q publishes with GH_TOKEN %q; want TAP_GITHUB_TOKEN", s.Name, s.Env["GH_TOKEN"])
+
+		publishing := 0
+		for name, j := range release.Jobs {
+			for _, s := range j.Steps {
+				if strings.Contains(s.Run, "gh release create") {
+					publishing++
+					// environment: release, or its long form environment: {name: release}.
+					env, _ := j.Environment.(string)
+					if long, ok := j.Environment.(map[string]any); ok {
+						env, _ = long["name"].(string)
+					}
+					if env != "release" {
+						t.Errorf("job %s publishes the GitHub release in environment %v; want release", name, j.Environment)
 					}
 				}
 			}
 		}
-		if len(channels) != 3 {
-			t.Errorf("release.yml publishes %v; want formula, scoop and winget", channels)
+		if publishing != 1 {
+			t.Errorf("%d steps publish the GitHub release; want one", publishing)
 		}
 
-		script, err := os.ReadFile(filepath.Join(repoRoot(t), "packaging", "publish.sh"))
-		if err != nil {
-			t.Fatal(err)
+		for _, gone := range []string{"packaging/publish.sh", "packaging/homebrew", "tools/formula"} {
+			if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(gone))); err == nil {
+				t.Errorf("%s still exists", gone)
+			}
 		}
-		for _, want := range []string{
-			`tap="astro05/homebrew-tap"`,
-			`put_file "$tap" Formula/agentbell.rb`,
-			`bucket="astro05/scoop-bucket"`,
-			`put_file "$bucket" bucket/agentbell.json`,
-			`fork="astro05/winget-pkgs"`,
-			`upstream="microsoft/winget-pkgs"`,
-			`gh pr create --repo "$upstream" --base master --head "astro05:$branch"`,
-		} {
-			if !strings.Contains(string(script), want) {
-				t.Errorf("packaging/publish.sh lacks %s", want)
+
+		// packaging/ is gone (checked above); tools/ holds the release's own programs.
+		searched := append([]string{filepath.Join(root, ".goreleaser.yaml")}, workflows...)
+		err = filepath.WalkDir(filepath.Join(root, "tools"), func(path string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				searched = append(searched, path)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatalf("walking tools/: %v", err)
+		}
+		for _, path := range searched {
+			rel, err := filepath.Rel(root, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := readFile(t, filepath.ToSlash(rel))
+			for _, name := range []string{"homebrew-tap", "scoop-bucket", "winget-pkgs"} {
+				if strings.Contains(text, name) {
+					t.Errorf("%s names %s", filepath.ToSlash(rel), name)
+				}
 			}
 		}
 	})

@@ -50,12 +50,10 @@ type goreleaser struct {
 	Release struct {
 		Prerelease string `yaml:"prerelease"`
 	} `yaml:"release"`
-	Scoops []struct {
-		SkipUpload string `yaml:"skip_upload"`
-	} `yaml:"scoops"`
-	Winget []struct {
-		SkipUpload string `yaml:"skip_upload"`
-	} `yaml:"winget"`
+	// Package channels, which must be absent (REQ-Distribution-001 S5).
+	Scoops []any `yaml:"scoops"`
+	Winget []any `yaml:"winget"`
+	Brews  []any `yaml:"brews"`
 }
 
 // workflow is the part of a GitHub Actions workflow the checks read.
@@ -84,31 +82,26 @@ func TestConfig(t *testing.T) {
 	var g goreleaser
 	readYAML(t, ".goreleaser.yaml", &g)
 
-	t.Run("SPEC-Distribution-001-AC-05 a pre-release tag makes a pre-release and skips the package channels", func(t *testing.T) {
+	t.Run("SPEC-Distribution-001-AC-05 a pre-release tag makes a pre-release, and no package channel is built", func(t *testing.T) {
 		if g.Release.Prerelease != "auto" {
 			t.Errorf("release.prerelease = %q; want auto", g.Release.Prerelease)
 		}
-		if len(g.Scoops) != 1 || g.Scoops[0].SkipUpload != "auto" || len(g.Winget) != 1 || g.Winget[0].SkipUpload != "auto" {
-			t.Errorf("scoops %+v, winget %+v; want one each with skip_upload: auto", g.Scoops, g.Winget)
+		if len(g.Scoops) != 0 || len(g.Winget) != 0 || len(g.Brews) != 0 {
+			t.Errorf(".goreleaser.yaml has %d scoops, %d winget and %d brews entries; want none", len(g.Scoops), len(g.Winget), len(g.Brews))
 		}
 		var w workflow
 		readYAML(t, ".github/workflows/release.yml", &w)
-		channels := map[string]bool{}
+		found := false
 		for _, step := range w.Jobs["release"].Steps {
-			for _, channel := range []string{"Homebrew", "Scoop", "WinGet"} {
-				if strings.HasPrefix(step.Name, "publish the "+channel) {
-					channels[channel] = true
-					if strings.ReplaceAll(step.If, " ", "") != "${{!contains(github.ref_name,'-')}}" {
-						t.Errorf("step %q runs if %q; want it skipped for tags with a -", step.Name, step.If)
-					}
+			if step.Name == "publish the GitHub release" {
+				found = true
+				if !strings.Contains(step.Run, "*-*) set -- \"$@\" --prerelease") {
+					t.Errorf("the GitHub release step doesn't make a pre-release for tags with a -:\n%s", step.Run)
 				}
 			}
-			if step.Name == "publish the GitHub release" && !strings.Contains(step.Run, "*-*) set -- \"$@\" --prerelease") {
-				t.Errorf("the GitHub release step doesn't make a pre-release for tags with a -:\n%s", step.Run)
-			}
 		}
-		if len(channels) != 3 {
-			t.Errorf("release.yml publishes to %v; want Homebrew, Scoop and WinGet", channels)
+		if !found {
+			t.Error("release.yml has no step named \"publish the GitHub release\"")
 		}
 	})
 

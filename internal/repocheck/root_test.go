@@ -5,6 +5,7 @@ package repocheck
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -25,4 +26,14 @@ func repoRoot(t *testing.T) string {
 		}
 		dir = parent
 	}
+}
+
+// readFile returns a file of the repository (rel uses /), with Windows line endings made plain.
+func readFile(t *testing.T, rel string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(repoRoot(t), filepath.FromSlash(rel)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.ReplaceAll(string(b), "\r\n", "\n")
 }

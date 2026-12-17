@@ -90,46 +90,20 @@ jobs:
             gh attestation verify "$archive" --repo astro05/AgentBell
           done
 
-  channels:
-    name: package channel (${{ matrix.channel }}, ${{ matrix.os }})
-    if: ${{ !contains(github.event.release.tag_name || inputs.tag, '-') }}
+  # go install works for a pre-release tag too, so unlike the old package channels it runs for one.
+  go-install:
+    name: go install (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { channel: homebrew, os: macos-latest }
-          - { channel: homebrew, os: ubuntu-latest }
-          - { channel: scoop, os: windows-latest }
-          - { channel: go, os: ubuntu-latest }
-          - { channel: go, os: macos-latest }
-          - { channel: go, os: windows-latest }
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     permissions: {}
     steps:
-      - name: brew install astro05/tap/agentbell
-        if: matrix.channel == 'homebrew'
-        run: |
-          if ! command -v brew >/dev/null; then eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"; fi
-          brew install astro05/tap/agentbell
-          agentbell version | tee /dev/stderr | grep -F "agentbell ${TAG#v} "
-      - name: scoop install agentbell
-        if: matrix.channel == 'scoop'
-        shell: pwsh
-        run: |
-          Invoke-RestMethod get.scoop.sh -OutFile scoop-install.ps1
-          ./scoop-install.ps1 -RunAsAdmin
-          $env:Path = "$env:USERPROFILE\scoop\shims;$env:Path"
-          scoop bucket add astro05 https://github.com/astro05/scoop-bucket
-          scoop install agentbell
-          $v = agentbell version
-          Write-Output $v
-          if ($v -notlike "agentbell $($env:TAG.TrimStart('v')) *") { exit 1 }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: matrix.channel == 'go'
         with:
           go-version: stable
       - name: go install github.com/astro05/AgentBell/cmd/agentbell@<tag>
-        if: matrix.channel == 'go'
         shell: bash
         run: |
           go install "github.com/astro05/AgentBell/cmd/agentbell@$TAG"
