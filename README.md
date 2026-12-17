@@ -80,6 +80,7 @@ The installer offers to run `agentbell setup` for you. Afterwards:
 | `agentbell status` | See what is set up |
 | `agentbell doctor` | Find out why something doesn't work |
 | `agentbell run -- <command>` | Alert when any other command exits |
+| `agentbell help` | List every command; `agentbell help <command>` shows a command's flags and examples |
 
 ## Update
 
