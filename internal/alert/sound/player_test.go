@@ -72,6 +72,10 @@ func TestPlay(t *testing.T) {
 		if beat(beats, "pw-play") == "" || beat(beats, "pw-play-child") == "" {
 			t.Fatal("pw-play and its child never both started")
 		}
+		// SIGKILL is only queued: Play waits for pw-play itself, not for its child, and on a busy
+		// runner the child's last beat (a write already under way) can land just after Play
+		// returns. Let the killed group settle before reading; a live process still beats every 20 ms.
+		time.Sleep(100 * time.Millisecond)
 		player, child := beat(beats, "pw-play"), beat(beats, "pw-play-child")
 		time.Sleep(200 * time.Millisecond) // ten heartbeats, if either were alive
 		if now := beat(beats, "pw-play"); now != player {
