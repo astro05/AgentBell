@@ -23,7 +23,7 @@ After pushing the tag `v1.1.0`:
 | The release run waited for the approval of the environment `release` before its `release` job started; the run's link: | | |
 | The Release page lists the six archives, `checksums.txt`, `checksums.txt.sigstore.json` and six `.sbom.json` files, and the release notes | | |
 | The `release-smoke` workflow run for the tag is green on every job (SPEC-Distribution-001-AC-07); its link: | | |
-| No new version appeared in `astro05/homebrew-tap` or `astro05/scoop-bucket`, and no WinGet pull request was opened | | |
+| The release run has no Homebrew, Scoop or WinGet step, and no WinGet pull request was opened (the tap `astro05/homebrew-tap`, the bucket `astro05/scoop-bucket` and the fork `astro05/winget-pkgs` were deleted on 2026-12-17) | | |
 
 ## 2. Install, update and uninstall on every system — SPEC-Distribution-001-AC-08
 
