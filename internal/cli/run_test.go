@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -219,6 +220,46 @@ func TestVerbose(t *testing.T) {
 			}
 			if s.stderr.String() != want || s.stdout.Len() != 0 {
 				t.Errorf("%v: stdout %q, stderr %q; want no stdout and stderr %q", tc.args, s.stdout.String(), s.stderr.String(), want)
+			}
+		}
+	})
+}
+
+func TestColorAndWidth(t *testing.T) {
+	t.Run("SPEC-001-AC-55 colour only on a terminal that shows it, without NO_COLOR, TERM=dumb or --no-color", func(t *testing.T) {
+		terminal := func(io.Writer) (int, bool) { return 100, true }
+		notTerminal := func(io.Writer) (int, bool) { return 0, false }
+		for _, c := range []struct {
+			name      string
+			console   func(io.Writer) (int, bool)
+			env       map[string]string
+			args      []string
+			wantColor bool
+			wantWidth int
+		}{
+			{"a terminal with colour", terminal, nil, nil, true, 100},
+			{"NO_COLOR=1", terminal, map[string]string{"NO_COLOR": "1"}, nil, false, 100},
+			{"TERM=dumb", terminal, map[string]string{"TERM": "dumb"}, nil, false, 100},
+			{"--no-color", terminal, nil, []string{"--no-color"}, false, 100},
+			{"not a terminal", notTerminal, nil, nil, false, 0},
+		} {
+			var seen cli.Env
+			look := cli.Command{Name: "look", Run: func(_ context.Context, env cli.Env, _ []string) error {
+				seen = env
+				return nil
+			}}
+			var s streams
+			env := testEnv(&s, "")
+			env.Console = c.console
+			env.Getenv = func(name string) string { return c.env[name] }
+			if code := cli.Run(context.Background(), []cli.Command{look}, append([]string{"look"}, c.args...), env); code != 0 {
+				t.Fatalf("%s: exit %d, stderr %q", c.name, code, s.stderr.String())
+			}
+			if seen.Color != c.wantColor || seen.Width != c.wantWidth {
+				t.Errorf("%s: Color %v, Width %d; want Color %v, Width %d", c.name, seen.Color, seen.Width, c.wantColor, c.wantWidth)
+			}
+			if style := seen.Style(); style.Color != c.wantColor || style.Width != c.wantWidth {
+				t.Errorf("%s: Style() is %+v; want the same Color and Width as Env", c.name, style)
 			}
 		}
 	})

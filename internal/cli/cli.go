@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/astro05/AgentBell/internal/applog"
+	"github.com/astro05/AgentBell/internal/cli/ui"
 	"github.com/astro05/AgentBell/internal/config"
 	"github.com/astro05/AgentBell/internal/platform"
 )
@@ -42,18 +43,30 @@ type Env struct {
 	Stdin          io.Reader
 	Stdout, Stderr io.Writer
 	Terminal       platform.TerminalMode // filled by Run, unless set (tests stand in for a person)
-	Verbose        bool                  // --verbose; filled by Run
-	Config         config.Config         // the effective settings; filled by Run
-	ConfigProblems []config.Problem      // what Run found wrong with the config file
-	Dirs           platform.Dirs         // filled by Run, from Getenv
-	Log            *applog.Logger        // filled by Run
+	// Color: stdout is a terminal that shows colour, and neither NO_COLOR, TERM=dumb nor
+	// --no-color says no (D15). Width: stdout's width in columns, 0 when it isn't a terminal (D16).
+	// Both filled by Run.
+	Color bool
+	Width int
+	// Console tells Run what a stream is: its width, and whether it shows colour. nil:
+	// platform.Console, whose restore Run runs when the command returns (Q17). Tests inject it.
+	Console        func(w io.Writer) (width int, color bool)
+	Verbose        bool             // --verbose; filled by Run
+	Config         config.Config    // the effective settings; filled by Run
+	ConfigProblems []config.Problem // what Run found wrong with the config file
+	Dirs           platform.Dirs    // filled by Run, from Getenv
+	Log            *applog.Logger   // filled by Run
 	Getenv         func(string) string
 	Now            func() time.Time // nil: time.Now
 	Build          BuildInfo
 
 	interrupted <-chan struct{} // closed on Ctrl+C; set by Run, so Confirm stops waiting
+	noColor     bool            // --no-color; set by run
 	commands    []Command       // every command, built-ins included; set by Run, for help
 }
+
+// Style is the look of this run's stdout (REQ-002).
+func (e Env) Style() ui.Style { return ui.Style{Color: e.Color, Width: e.Width} }
 
 // BuildInfo is set by cmd/agentbell from -ldflags -X; empty values print as "dev" / "unknown".
 type BuildInfo struct{ Version, Commit, Date string }
@@ -99,6 +112,16 @@ func Run(ctx context.Context, commands []Command, args []string, env Env) int {
 	for at < len(args) && isGlobalFlag(args[at]) {
 		at++
 	}
+	// A Silent command (an Agent's Hook) prints nothing, so it leaves the console's mode alone: the
+	// Agent may share that console and change the mode itself meanwhile.
+	if cmd, ok := find(env.commands, argAt(args, at)); ok && cmd.Silent {
+		env.Console = func(io.Writer) (int, bool) { return 0, false }
+	} else if env.Console == nil {
+		var restore func()
+		env.Console, restore = consoles(env.Stdout, env.Stderr)
+		defer restore()
+	}
+	env.Width, _ = env.Console(env.Stdout)
 	if at == len(args) {
 		writeShortHelp(env.Stdout, env.commands)
 		return 0
@@ -133,12 +156,13 @@ func run(ctx context.Context, cmd Command, args []string, env Env, started time.
 	fs.SetOutput(io.Discard)
 	// The global flags: every command takes them.
 	fs.BoolVar(&env.Verbose, flagVerbose, false, "")
-	fs.Bool(flagNoColor, false, "") // nothing prints colour yet, so there is none to turn off
+	fs.BoolVar(&env.noColor, flagNoColor, false, "")
 	if cmd.Flags != nil {
 		cmd.Flags(fs)
 	}
 	flags, arguments := split(fs, args, cmd.Passthrough)
 	err := fs.Parse(flags)
+	env.Color = env.colorOn(env.Stdout)
 	if env.Verbose {
 		env.Log.EchoTo(env.Stderr) // for a Silent command, that is nowhere
 	}
@@ -242,6 +266,42 @@ func detectTerminal(env Env) platform.TerminalMode {
 		return platform.TerminalNone
 	}
 	return platform.DetectTerminal(in, out, env.Getenv)
+}
+
+// argAt is args[at], or "" past its end.
+func argAt(args []string, at int) string {
+	if at < len(args) {
+		return args[at]
+	}
+	return ""
+}
+
+// colorOn reports whether w may get colour codes (D15): it is a terminal that shows colour, and
+// neither NO_COLOR, TERM=dumb nor --no-color says no. Stdout's answer is Env.Color; stderr's is
+// for the lines Run and Confirm write there.
+func (e Env) colorOn(w io.Writer) bool {
+	_, color := e.Console(w)
+	return color && !e.noColor && e.Getenv("NO_COLOR") == "" && e.Getenv("TERM") != "dumb"
+}
+
+// consoles asks platform.Console about stdout and stderr once, and answers for them; anything
+// else is no terminal. restore puts both consoles back as they were (D15, Q17).
+func consoles(stdout, stderr io.Writer) (console func(io.Writer) (int, bool), restore func()) {
+	outWidth, outColor, restoreOut := platform.Console(stdout)
+	errWidth, errColor, restoreErr := platform.Console(stderr)
+	outFile, _ := stdout.(*os.File)
+	errFile, _ := stderr.(*os.File)
+	console = func(w io.Writer) (int, bool) {
+		// Only files are compared: an io.Writer of some other type may not be comparable.
+		switch f, _ := w.(*os.File); {
+		case f != nil && f == outFile:
+			return outWidth, outColor
+		case f != nil && f == errFile:
+			return errWidth, errColor
+		}
+		return 0, false
+	}
+	return console, func() { restoreErr(); restoreOut() }
 }
 
 // homeDir is the user's home folder as the environment gives it.

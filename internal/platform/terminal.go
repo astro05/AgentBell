@@ -6,6 +6,7 @@ package platform
 
 import (
 	"errors"
+	"io"
 	"os"
 
 	"golang.org/x/term"
@@ -37,11 +38,27 @@ func RawTerminal(in, out *os.File) (width int, restore func(), err error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	undo := enableEscapes(out)
+	undo, _ := enableEscapes(out)
 	return width, func() {
 		undo()
 		_ = term.Restore(int(in.Fd()), state)
 	}, nil
+}
+
+// Console is what w shows (SPEC-001 D15, D16, Q17): for a terminal, its width in columns (0 when
+// unknown) and whether it shows colour, which on Windows needs escape sequences turned on: Console
+// turns them on, and restore puts the mode back. Anything else (a file, a pipe, a buffer) is 0,
+// false, and a restore that does nothing.
+func Console(w io.Writer) (width int, color bool, restore func()) {
+	f, ok := w.(*os.File)
+	if !ok || f == nil || !term.IsTerminal(int(f.Fd())) {
+		return 0, false, func() {}
+	}
+	if cols, _, err := term.GetSize(int(f.Fd())); err == nil {
+		width = cols
+	}
+	restore, color = enableEscapes(f)
+	return width, color, restore
 }
 
 // DetectTerminal tells how a person can answer on stdin, with output shown on stdout.

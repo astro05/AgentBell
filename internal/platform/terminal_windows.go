@@ -12,17 +12,20 @@ import (
 )
 
 // enableEscapes lets out, a console, act on escape sequences (cursor movement, clearing a line),
-// which a console started the old way doesn't, and returns what puts its mode back.
-func enableEscapes(out *os.File) (undo func()) {
+// which a console started the old way doesn't, and returns what puts its mode back. ok is false
+// when out acts on none: not a console, or one that refuses the mode (SPEC-001 EC-24).
+func enableEscapes(out *os.File) (undo func(), ok bool) {
 	h := windows.Handle(out.Fd())
 	var mode uint32
-	if windows.GetConsoleMode(h, &mode) != nil || mode&windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING != 0 {
-		return func() {}
+	switch {
+	case windows.GetConsoleMode(h, &mode) != nil:
+		return func() {}, false
+	case mode&windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING != 0:
+		return func() {}, true
+	case windows.SetConsoleMode(h, mode|windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING) != nil:
+		return func() {}, false
 	}
-	if windows.SetConsoleMode(h, mode|windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING) != nil {
-		return func() {}
-	}
-	return func() { _ = windows.SetConsoleMode(h, mode) }
+	return func() { _ = windows.SetConsoleMode(h, mode) }, true
 }
 
 // isMSYSPty reports whether f is one of the named pipes MSYS2 and Cygwin terminals (mintty, as in
