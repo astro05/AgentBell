@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/astro05/AgentBell/internal/cli/ui"
 )
 
 // ItemStatus says how an Item stands.
@@ -73,9 +75,11 @@ type reportSection struct {
 
 // Run checks every section in order (each with its own 2 s deadline), writes the report as text
 // or as one JSON document to w, and returns the number of "problem" items. Text comes section by
-// section, as each is checked. When ctx ends, Run stops after the section it is checking.
-func Run(ctx context.Context, sections []Section, w io.Writer, asJSON bool) (problems int) {
+// section, as each is checked, in style (§3.1 "Doctor text report"). When ctx ends, Run stops
+// after the section it is checking.
+func Run(ctx context.Context, sections []Section, w io.Writer, asJSON bool, style ui.Style) (problems int) {
 	doc := report{SchemaVersion: 1, Sections: []reportSection{}}
+	warnings := 0
 	// A failed write means the reader went away (`| head -1`): not an error (SPEC-001 EC-17).
 	for i, s := range sections {
 		items := check(ctx, s)
@@ -83,8 +87,11 @@ func Run(ctx context.Context, sections []Section, w io.Writer, asJSON bool) (pro
 			return problems // Ctrl+C: the caller exits 130
 		}
 		for _, it := range items {
-			if it.Status == StatusProblem {
+			switch it.Status {
+			case StatusProblem:
 				problems++
+			case StatusWarn:
+				warnings++
 			}
 		}
 		doc.Sections = append(doc.Sections, reportSection{Title: s.Title(), Items: items})
@@ -92,7 +99,7 @@ func Run(ctx context.Context, sections []Section, w io.Writer, asJSON bool) (pro
 			if i > 0 {
 				_, _ = io.WriteString(w, "\n")
 			}
-			_, _ = io.WriteString(w, text(s.Title(), items))
+			_, _ = io.WriteString(w, text(style, s.Title(), items))
 		}
 	}
 	doc.Problems = problems
@@ -102,14 +109,7 @@ func Run(ctx context.Context, sections []Section, w io.Writer, asJSON bool) (pro
 		_ = enc.Encode(doc)
 		return problems
 	}
-	switch problems {
-	case 0:
-		_, _ = io.WriteString(w, "\nNo problems found.\n")
-	case 1:
-		_, _ = io.WriteString(w, "\n1 problem found.\n")
-	default:
-		_, _ = fmt.Fprintf(w, "\n%d problems found.\n", problems)
-	}
+	_, _ = io.WriteString(w, "\n"+summary(style, problems, warnings)+"\n")
 	return problems
 }
 
@@ -138,41 +138,70 @@ func check(ctx context.Context, s Section) []Item {
 	}
 }
 
-// The status marker of each item in the text report, all of one width.
-var markers = map[ItemStatus]string{
-	StatusOK:      "ok     ",
-	StatusInfo:    "info   ",
-	StatusWarn:    "warn   ",
-	StatusProblem: "problem",
+// The mark of each status in the text report; a status it doesn't know shows as info.
+var marks = map[ItemStatus]ui.Mark{
+	StatusOK:      ui.MarkOK,
+	StatusInfo:    ui.MarkInfo,
+	StatusWarn:    ui.MarkWarn,
+	StatusProblem: ui.MarkProblem,
 }
 
-// text is one section as the text report shows it: its title, then one line per item with a
-// status marker, the label and the value; a hint goes on a line of its own. A value of several
-// lines (the log's last lines) goes on, indented, below its first.
-func text(title string, items []Item) string {
+// text is one section as the text report shows it: its title in bold, then one line per item with
+// its mark, the label padded to the section's longest and the value; the hint goes on a line of
+// its own, after "→". A value of several lines (the log's last lines) goes on, indented, below its
+// first, and so does the hint.
+func text(style ui.Style, title string, items []Item) string {
 	var b strings.Builder
-	b.WriteString(printable(title) + "\n")
+	b.WriteString(style.Heading(printable(title)) + "\n")
 	width := 0
 	for _, it := range items {
-		width = max(width, len([]rune(printable(it.Label))))
+		width = max(width, ui.Cells(printable(it.Label)))
 	}
-	indent := strings.Repeat(" ", 2+len(markers[StatusOK])+2+width+2)
+	indent := strings.Repeat(" ", 2+1+1+width+2) // "  ✓ " + label + "  "
 	for _, it := range items {
-		marker, known := markers[it.Status]
+		mark, known := marks[it.Status]
 		if !known {
-			marker = markers[StatusInfo]
+			mark = ui.MarkInfo
 		}
 		label := printable(it.Label)
 		lines := strings.Split(strings.TrimRight(it.Value, "\n"), "\n")
-		fmt.Fprintf(&b, "  %s  %s%s  %s\n", marker, label, strings.Repeat(" ", width-len([]rune(label))), printable(lines[0]))
+		line := fmt.Sprintf("  %s %s%s  %s", style.Mark(mark), label, strings.Repeat(" ", width-ui.Cells(label)), printable(lines[0]))
+		b.WriteString(strings.TrimRight(line, " ") + "\n") // an empty value leaves no padding behind
 		for _, line := range lines[1:] {
 			b.WriteString(indent + printable(line) + "\n")
 		}
 		if it.Hint != "" {
-			b.WriteString(indent + "hint: " + printable(it.Hint) + "\n")
+			b.WriteString(indent + style.Mark(ui.MarkFix) + " " + printable(it.Hint) + "\n")
 		}
 	}
 	return b.String()
+}
+
+// summary is the report's last line: no problems, or how many problems and warnings were found.
+func summary(style ui.Style, problems, warnings int) string {
+	var counts []string
+	if problems > 0 {
+		counts = append(counts, plural(problems, "problem"))
+	}
+	if warnings > 0 {
+		counts = append(counts, plural(warnings, "warning"))
+	}
+	switch {
+	case problems > 0:
+		return style.Mark(ui.MarkProblem) + " " + strings.Join(counts, " and ") + " found."
+	case warnings > 0:
+		return style.Mark(ui.MarkWarn) + " " + strings.Join(counts, " and ") + " found."
+	default:
+		return style.Mark(ui.MarkOK) + " No problems found."
+	}
+}
+
+// plural is "1 problem" or "2 problems".
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }
 
 // printable is s as it may be shown on a terminal: values come from files and other programs,

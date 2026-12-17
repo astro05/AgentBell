@@ -121,15 +121,19 @@ func TestDoctor(t *testing.T) {
 			t.Errorf("the log's last lines are %+v; want entries 11 to 30", last)
 		}
 
-		// The same as text, with a status marker on each item.
+		// The same as text, with a mark on each item and the summary last.
 		r := runIn(t, environ, agentbell, "doctor")
 		if r.code != 0 || r.stderr != "" {
 			t.Fatalf("doctor: exit %d, stderr %q; want exit 0 and nothing on stderr", r.code, r.stderr)
 		}
-		for _, want := range []string{"AgentBell\n", "Configuration\n", file, "problem  cooldownSeconds", "E_CONFIG_VALUE", "Log\n", "entry-30", "problem"} {
+		for _, want := range []string{"AgentBell\n", "Configuration\n", file, "✗ cooldownSeconds", "E_CONFIG_VALUE", "Log\n", "entry-30"} {
 			if !strings.Contains(r.stdout, want) {
 				t.Errorf("the text report lacks %q:\n%s", want, r.stdout)
 			}
+		}
+		if lines := strings.Split(strings.TrimSuffix(r.stdout, "\n"), "\n"); !strings.HasPrefix(lines[len(lines)-1], "✗ ") ||
+			!strings.HasSuffix(lines[len(lines)-1], " found.") || !strings.Contains(lines[len(lines)-1], fmt.Sprintf("%d problem", doc.Problems)) {
+			t.Errorf("the text report's last line is %q; want ✗ and %d problems found", lines[len(lines)-1], doc.Problems)
 		}
 		if strings.Contains(r.stdout, "entry-10\n") {
 			t.Errorf("the text report shows more than the last 20 lines of the log:\n%s", r.stdout)

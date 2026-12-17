@@ -50,7 +50,7 @@ Flags:
 				sections = append(sections, section(env))
 			}
 			sections = append(sections, doctor.Log(env.Log))
-			doctor.Run(ctx, sections, env.Stdout, asJSON)
+			doctor.Run(ctx, sections, env.Stdout, asJSON, env.Style())
 			return ctx.Err() // Ctrl+C ends the report: exit 130
 		},
 	}
