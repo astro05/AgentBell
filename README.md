@@ -20,9 +20,22 @@
 
 AgentBell plays a sound, and can show a desktop notification, when your AI coding agent finishes its turn, needs your input or permission, or stops on an error. It is one small program for Windows, macOS and Linux, and works with the agents you already use.
 
+<!-- Demo GIF goes here once recorded (docs/images/hero.gif):
+<p align="center">
+  <img src="docs/images/hero.gif" alt="Claude Code finishes a turn and AgentBell shows a 'finished' notification" width="720">
+</p>
+-->
+
 ## Why AgentBell
 
 - 🔔 **Three clear alerts:** `done`, `waiting` for you, or `error`, each with its own sound. Desktop notifications are optional.
+
+  <p align="center">
+    <img src="docs/images/notify-done.png" alt="Notification: Claude Code · my-app: finished. The agent finished its turn." width="32%">
+    <img src="docs/images/notify-waiting.png" alt="Notification: Claude Code · my-app: needs your input. The agent is waiting for your input or permission." width="32%">
+    <img src="docs/images/notify-error.png" alt="Notification: Claude Code · my-app: error. The agent stopped with an error." width="32%">
+  </p>
+
 - 🤖 **Works with 16 agents:** `agentbell setup` finds them and adds a small hook to each one. `agentbell uninstall` removes exactly what it added.
 - 🛡️ **Safe with your settings:** keeps comments and formatting, writes atomically, and keeps a backup.
 - ⚡ **Never slows your agent:** the hook returns in milliseconds and the sound plays in the background.
@@ -71,7 +84,13 @@ irm https://raw.githubusercontent.com/astro05/AgentBell/main/install/install.ps1
 
 ## Quick start
 
-The installer offers to run `agentbell setup` for you. Afterwards:
+The installer offers to run `agentbell setup` for you. It ticks the agents it finds on your machine:
+
+<p align="center">
+  <img src="docs/images/setup.png" alt="agentbell setup lists the supported agents, with the ones found on this machine ticked" width="720">
+</p>
+
+Afterwards:
 
 | Command | What it does |
 |---|---|
@@ -110,6 +129,15 @@ It removes every hook AgentBell added, its settings and logs, the program, and i
 ## Troubleshooting
 
 Start with `agentbell doctor`: it checks your settings, sound players, notifications, each agent's hooks and the recent log, with a hint for each problem. `agentbell doctor --json` gives the same output to attach to an issue.
+
+<details>
+<summary>Example output</summary>
+
+<p align="center">
+  <img src="docs/images/doctor.png" alt="agentbell doctor output: settings, sound players, notifications, one outdated hook with a hint to fix it, and the log" width="720">
+</p>
+
+</details>
 
 - **No sound on Linux:** install `pw-play` (PipeWire), `paplay` (PulseAudio) or `aplay` (ALSA), then run `agentbell test`.
 - **No notifications on macOS:** they appear as coming from Script Editor. Allow them once in System Settings › Notifications › Script Editor.
