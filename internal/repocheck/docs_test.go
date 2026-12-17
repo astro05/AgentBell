@@ -68,7 +68,7 @@ func TestDocs(t *testing.T) {
 		}
 	})
 
-	t.Run("SPEC-Distribution-001-AC-39 README shows the two install scripts only, how to update, uninstall and move, and how to verify a download", func(t *testing.T) {
+	t.Run("SPEC-Distribution-001-AC-39 README shows the two install scripts only, how to update and uninstall, and how to verify a download", func(t *testing.T) {
 		const (
 			sh  = "https://raw.githubusercontent.com/astro05/AgentBell/main/install/install.sh"
 			ps1 = "https://raw.githubusercontent.com/astro05/AgentBell/main/install/install.ps1"
@@ -100,9 +100,6 @@ func TestDocs(t *testing.T) {
 		}
 		if m := present(readme["Uninstall"]); len(m) > 0 {
 			t.Errorf("README.md Uninstall shows %q; want only the two install scripts", m)
-		}
-		if m := lacking(readme["Moving from Homebrew or Scoop"], "brew uninstall agentbell", "scoop uninstall agentbell", installSh, installPs1); len(m) > 0 {
-			t.Errorf("README.md Moving from Homebrew or Scoop lacks %q", m)
 		}
 		if m := lacking(readme["Verify a download"],
 			"cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json",

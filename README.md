@@ -1,21 +1,37 @@
-# AgentBell
+<h1 align="center">AgentBell</h1>
 
-**Never miss the moment your AI coding agent is done, or waiting for you.**
+<p align="center">
+  <strong>Never miss the moment your AI coding agent is done, or waiting for you.</strong>
+</p>
 
-AgentBell plays a sound, and can show a desktop notification, when an AI coding agent finishes its turn, needs your input or permission, or stops on an error. It is one small program for Windows, macOS and Linux, and works with the agents you already use.
+<p align="center">
+  <a href="https://github.com/astro05/AgentBell/actions/workflows/ci.yml"><img src="https://github.com/astro05/AgentBell/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/astro05/AgentBell/releases/latest"><img src="https://img.shields.io/github/v/release/astro05/AgentBell" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/astro05/AgentBell" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-informational" alt="Windows, macOS and Linux">
+</p>
 
-## What it does
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#agents">Agents</a> ·
+  <a href="#troubleshooting">Troubleshooting</a>
+</p>
 
-- **Alerts:** a short sound when an agent is `done`, `waiting` for you, or hits an `error`. A desktop notification saying which agent and why is optional.
-- **Works with many agents:** `agentbell setup` finds the agents on your machine and adds a small hook to each one's own settings. `agentbell uninstall` removes exactly what it added and nothing else.
-- **Safe with your settings:** it keeps comments and formatting, writes atomically, keeps a backup, and refuses rather than guess when a file can't be read.
-- **Never slows your agent:** the hook hands off and returns in milliseconds; the sound plays in the background.
-- **Lightweight:** a single file under 10 MB, with no runtime or extra tools to install, and nothing running between alerts.
-- **Private:** no telemetry, no accounts. It never uses the network, except for `agentbell update`, and only when you run it.
+AgentBell plays a sound, and can show a desktop notification, when your AI coding agent finishes its turn, needs your input or permission, or stops on an error. It is one small program for Windows, macOS and Linux, and works with the agents you already use.
+
+## Why AgentBell
+
+- 🔔 **Three clear alerts:** `done`, `waiting` for you, or `error`, each with its own sound. Desktop notifications are optional.
+- 🤖 **Works with 16 agents:** `agentbell setup` finds them and adds a small hook to each one. `agentbell uninstall` removes exactly what it added.
+- 🛡️ **Safe with your settings:** keeps comments and formatting, writes atomically, and keeps a backup.
+- ⚡ **Never slows your agent:** the hook returns in milliseconds and the sound plays in the background.
+- 🪶 **Lightweight:** one file under 10 MB, no runtime, nothing running between alerts.
+- 🔒 **Private:** no telemetry, no accounts, no network use except `agentbell update`.
 
 ## Install
 
-One command per system. Nothing to install first, and no admin rights: the script downloads the right build, checks its checksum, installs one file, `agentbell`, and puts it on your PATH.
+One command. Nothing to install first, and no admin rights: the script downloads the right build, checks its checksum and puts `agentbell` on your PATH.
 
 ### macOS
 
@@ -23,36 +39,47 @@ One command per system. Nothing to install first, and no admin rights: the scrip
 curl -fsSL https://raw.githubusercontent.com/astro05/AgentBell/main/install/install.sh | sh
 ```
 
-It uses `curl`, `shasum` and `tar`, which macOS already has. The script installs into `~/.local/bin` and adds that folder to your shell's PATH if it isn't there yet (one line, marked `# added by AgentBell installer`). Options: `sh -s -- --version v1.2.3`, `--bin-dir DIR`, `--no-modify-path`, `--no-setup`.
-
 ### Linux
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/astro05/AgentBell/main/install/install.sh | sh
 ```
 
-The script works with `curl` or `wget`, under `sh`, `bash`, `dash` or BusyBox (Alpine too), and takes the same options as on macOS.
+Works with `curl` or `wget`, under `sh`, `bash`, `dash` or BusyBox (Alpine too).
 
 ### Windows
 
-In PowerShell (Windows PowerShell 5.1, built into Windows 10 and 11, or PowerShell 7):
+In PowerShell (5.1, built into Windows 10 and 11, or 7):
 
 ```powershell
 irm https://raw.githubusercontent.com/astro05/AgentBell/main/install/install.ps1 | iex
 ```
 
-It installs into `%LOCALAPPDATA%\Programs\agentbell` and adds that folder to your user `Path`.
+<details>
+<summary><strong>Where it installs, and options</strong></summary>
 
-### Then
+| | macOS and Linux | Windows |
+|---|---|---|
+| Folder | `~/.local/bin` | `%LOCALAPPDATA%\Programs\agentbell` |
+| PATH | one line in your shell profile, marked `# added by AgentBell installer` | your user `Path` |
+| A given version | `sh -s -- --version v1.2.3` | `$env:AGENTBELL_VERSION='v1.2.3'` |
+| Another folder | `--bin-dir DIR` | `$env:AGENTBELL_INSTALL_DIR='DIR'` |
+| Leave PATH alone | `--no-modify-path` | `$env:AGENTBELL_NO_MODIFY_PATH=1` |
+| Don't offer setup | `--no-setup` | `$env:AGENTBELL_NO_SETUP=1` |
 
-```sh
-agentbell setup     # pick the agents to alert you about
-agentbell test      # hear the sounds
-agentbell status    # see what is set up
-agentbell doctor    # if something doesn't work: what AgentBell finds on this machine
-```
+</details>
 
-The installers offer to run `agentbell setup` for you when they can ask you in a terminal.
+## Quick start
+
+The installer offers to run `agentbell setup` for you. Afterwards:
+
+| Command | What it does |
+|---|---|
+| `agentbell setup` | Pick the agents to alert you about |
+| `agentbell test` | Hear the sounds |
+| `agentbell status` | See what is set up |
+| `agentbell doctor` | Find out why something doesn't work |
+| `agentbell run -- <command>` | Alert when any other command exits |
 
 ## Update
 
@@ -60,55 +87,16 @@ The installers offer to run `agentbell setup` for you when they can ask you in a
 agentbell update
 ```
 
-It works the same on macOS, Linux and Windows. `agentbell update --check` only says whether a newer release exists. `update` checks the download's checksum before it replaces anything, and keeps the program where it is, so your agents' hooks keep working.
+The same on every system. `agentbell update --check` only says whether a newer release exists. The download's checksum is checked before anything is replaced, and your agents' hooks keep working.
 
 ## Uninstall
 
-| System | Remove with |
+| System | Command |
 |---|---|
 | macOS, Linux | `curl -fsSL https://raw.githubusercontent.com/astro05/AgentBell/main/install/install.sh \| sh -s -- --uninstall` |
 | Windows | `$env:AGENTBELL_UNINSTALL=1; irm https://raw.githubusercontent.com/astro05/AgentBell/main/install/install.ps1 \| iex` |
 
-It removes every hook AgentBell added and its own files (settings, logs) with `agentbell uninstall --all --purge`, then deletes the program and only its own PATH line or entry.
-
-## Moving from Homebrew or Scoop
-
-AgentBell 1.0.0 was also published to Homebrew and Scoop; later versions are not. If you installed it that way, remove that copy, then install with the script:
-
-```sh
-brew uninstall agentbell
-curl -fsSL https://raw.githubusercontent.com/astro05/AgentBell/main/install/install.sh | sh
-```
-
-```powershell
-scoop uninstall agentbell
-irm https://raw.githubusercontent.com/astro05/AgentBell/main/install/install.ps1 | iex
-```
-
-Your settings stay as they are. Then run `agentbell setup` again (the script offers to), so your agents' hooks point to the new copy; `agentbell status` shows any hook that still points to the old one.
-
-## Verify a download
-
-Every release lists the SHA-256 of each archive in `checksums.txt`. The installers and `agentbell update` always check it. To check by hand:
-
-```sh
-sha256sum --check --ignore-missing checksums.txt      # Linux
-shasum -a 256 agentbell_darwin_arm64.tar.gz           # macOS: compare with its line in checksums.txt
-```
-
-`checksums.txt` is signed with [Sigstore](https://www.sigstore.dev/) by the release workflow, with no key to leak. Check the signature with [cosign](https://github.com/sigstore/cosign) (replace `v1.2.3` with the release's tag):
-
-```sh
-cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
-  --certificate-identity "https://github.com/astro05/AgentBell/.github/workflows/release.yml@refs/tags/v1.2.3" \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com
-```
-
-Each archive also has a build provenance attestation, made by GitHub when the release workflow built it, and an SPDX SBOM (`<archive>.sbom.json`):
-
-```sh
-gh attestation verify agentbell_linux_amd64.tar.gz --repo astro05/AgentBell
-```
+It removes every hook AgentBell added, its settings and logs, the program, and its own PATH line or entry.
 
 ## Agents
 
@@ -116,31 +104,43 @@ gh attestation verify agentbell_linux_amd64.tar.gz --repo astro05/AgentBell
 |---|---|
 | First | Claude Code, Codex CLI, Gemini CLI, Antigravity CLI, GitHub Copilot CLI, OpenCode, Grok Build |
 | Next | Qwen Code, Kimi Code CLI, Augment Auggie, Devin, Kiro, Mistral Vibe, Aider, Cline, Amp |
-| Any other command | `agentbell run -- <command>` alerts when the command exits |
-
-`agentbell setup` shows the agents it finds and asks which to set up; `agentbell status` shows each agent's hooks, and anything you still need to do once (see *Troubleshooting*). Agent names are trademarks of their owners and are used only to say which tools AgentBell works with.
+| Anything else | `agentbell run -- <command>` alerts when the command exits |
 
 ## Troubleshooting
 
-`agentbell doctor` shows what AgentBell finds on your machine (settings, sound players, notification paths, each agent's hooks, the recent log) with a hint for each problem. `agentbell doctor --json` gives the same as JSON, to attach to an issue.
+Start with `agentbell doctor`: it checks your settings, sound players, notifications, each agent's hooks and the recent log, with a hint for each problem. `agentbell doctor --json` gives the same output to attach to an issue.
 
-- **No sound on Linux:** AgentBell plays through `pw-play` (PipeWire), `paplay` (PulseAudio) or `aplay` (ALSA). Install one of them, then run `agentbell test`.
-- **No notifications on macOS:** macOS shows AgentBell's notifications as coming from Script Editor. Allow them once in System Settings › Notifications › Script Editor. Sounds don't need this permission.
-- **macOS says the program can't be opened:** this happens only to an archive downloaded with a browser, which marks it as quarantined (Gatekeeper). The install scripts don't have this problem. Remove the mark with `xattr -d com.apple.quarantine ./agentbell`.
-- **Windows SmartScreen warns about agentbell.exe:** this happens only to an archive downloaded with a browser: the releases aren't signed with a paid certificate. Choose *More info → Run anyway*, or run `Unblock-File .\agentbell.exe` in PowerShell. The install script doesn't have this problem.
-- **PowerShell won't run a downloaded install.ps1:** the execution policy blocks script files (the `irm … | iex` one-liner is not affected). Run it with `powershell -ExecutionPolicy Bypass -File .\install.ps1`.
-- **Codex doesn't run the hook:** Codex asks you to trust a new hook once. Run `/hooks` in Codex and trust AgentBell's; `agentbell status` shows `needs-trust` until you do. An update of AgentBell keeps the hook trusted.
-- **Two sounds for one event:** the agent's own sound or notification is on too. `agentbell status` and `agentbell doctor` name the setting, so you can turn one of them off.
-- **WSL:** alerts play and show on the Windows desktop; `agentbell doctor` shows the Windows PowerShell it uses.
+- **No sound on Linux:** install `pw-play` (PipeWire), `paplay` (PulseAudio) or `aplay` (ALSA), then run `agentbell test`.
+- **No notifications on macOS:** they appear as coming from Script Editor. Allow them once in System Settings › Notifications › Script Editor.
+- **macOS says the program can't be opened:** only an archive downloaded with a browser is quarantined by Gatekeeper. Run `xattr -d com.apple.quarantine ./agentbell`, or use the install script.
+- **Windows SmartScreen warns about agentbell.exe:** only an archive downloaded with a browser gets this warning. Choose *More info → Run anyway*, run `Unblock-File .\agentbell.exe`, or use the install script.
+- **PowerShell won't run a downloaded install.ps1:** run it with `powershell -ExecutionPolicy Bypass -File .\install.ps1`. The `irm … | iex` command is not affected.
+- **Codex doesn't run the hook:** Codex asks you to trust a new hook once. Run `/hooks` in Codex and trust AgentBell's; `agentbell status` shows `needs-trust` until you do.
+- **Two sounds for one event:** the agent's own sound is on too. `agentbell status` names the setting to turn off.
+- **WSL:** alerts play and show on the Windows desktop.
+
+## Verify a download
+
+The installers and `agentbell update` always check each archive against `checksums.txt`. To check a release yourself, verify its [Sigstore](https://www.sigstore.dev/) signature with [cosign](https://github.com/sigstore/cosign) (replace `v1.2.3` with the release's tag):
+
+```sh
+cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
+  --certificate-identity "https://github.com/astro05/AgentBell/.github/workflows/release.yml@refs/tags/v1.2.3" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Each archive also has a build provenance attestation and an SPDX SBOM (`<archive>.sbom.json`):
+
+```sh
+gh attestation verify agentbell_linux_amd64.tar.gz --repo astro05/AgentBell
+```
 
 ## Platforms
 
-Windows 10/11, macOS, and Linux (PipeWire, PulseAudio or ALSA; X11 or Wayland), on x64 and arm64. WSL works too: alerts appear on the Windows desktop.
-
-## Originality
-
-AgentBell is an independent, original project: its code, text, sounds and name are its own, and no other project's code, documentation or sound designs were copied into it. Agent names appear only to say which tools it works with. The libraries it uses, and their licences, are listed in `THIRD_PARTY_NOTICES.txt` in every release archive.
+Windows 10 and 11, macOS, and Linux (PipeWire, PulseAudio or ALSA; X11 or Wayland), on x64 and arm64. WSL works too.
 
 ## License
 
 [MIT](LICENSE). Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+AgentBell is an independent project. Agent names are trademarks of their owners and are used only to say which tools it works with. The libraries it uses, and their licences, are listed in `THIRD_PARTY_NOTICES.txt` in every release archive.
