@@ -69,6 +69,9 @@ var codexGroups = hookGroups{
 	lists: []hookList{
 		{alert.EventDone, "Stop", "", false},
 		{alert.EventWaiting, "PermissionRequest", "", false},
+		// The start hooks (SPEC-Integrations-001 D16): the prompt, and every tool call, no matcher.
+		{alert.EventRunning, "UserPromptSubmit", "", false},
+		{alert.EventRunning, "PreToolUse", "", false},
 	},
 	entry: func(cmd setup.HookCommand, l hookList) []byte {
 		return compact(hookGroup{Hooks: []groupHook{{Type: "command", Command: cmd.Line(codexID, l.event), Async: true}}})
@@ -76,7 +79,10 @@ var codexGroups = hookGroups{
 }
 
 // codexLabels are Codex's names of the hook events in the keys of its trust records.
-var codexLabels = map[string]string{"Stop": "stop", "PermissionRequest": "permission_request"}
+var codexLabels = map[string]string{
+	"Stop": "stop", "PermissionRequest": "permission_request",
+	"UserPromptSubmit": "user_prompt_submit", "PreToolUse": "pre_tool_use",
+}
 
 // block is AgentBell's block for config.toml: one group per Event.
 func (codex) block(cmd setup.HookCommand) string {

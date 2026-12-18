@@ -68,6 +68,9 @@ var kimiEvents = []hookList{
 	{alert.EventDone, "Stop", "", false},
 	{alert.EventWaiting, "PermissionRequest", "", false},
 	{alert.EventError, "StopFailure", "", false},
+	// The start hooks (SPEC-Integrations-001 D16): the prompt, and every tool call, no matcher.
+	{alert.EventRunning, "UserPromptSubmit", "", false},
+	{alert.EventRunning, "PreToolUse", "", false},
 }
 
 // kimiTimeout is how long Kimi lets the Hook run, in seconds.

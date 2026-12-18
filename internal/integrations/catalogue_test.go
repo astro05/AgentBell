@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -542,6 +543,274 @@ func TestFolder(t *testing.T) {
 		for id := range mappers {
 			if !seen[id] {
 				t.Errorf("%s has no AC-49 case", id)
+			}
+		}
+	})
+}
+
+// startEvents are each Integration's two start hook events (SPEC-Integrations-001 §3.1 *Start
+// hooks*), as its files or plugin name them.
+var startEvents = map[string][2]string{
+	"claude-code":     {"UserPromptSubmit", "PreToolUse"},
+	"codex":           {"UserPromptSubmit", "PreToolUse"},
+	"gemini-cli":      {"BeforeAgent", "BeforeTool"},
+	"antigravity-cli": {"PreInvocation", "PreToolUse"},
+	"copilot-cli":     {"userPromptSubmitted", "preToolUse"},
+	"opencode":        {"session.status", "tool.execute.before"},
+	"grok-build":      {"UserPromptSubmit", "PreToolUse"},
+	"qwen-code":       {"UserPromptSubmit", "PreToolUse"},
+	"kimi-code":       {"UserPromptSubmit", "PreToolUse"},
+	"auggie":          {"PromptSubmit", "PreToolUse"},
+	"devin":           {"UserPromptSubmit", "PreToolUse"},
+	"kiro":            {"UserPromptSubmit", "PreToolUse"},
+	"vibe":            {"pre_agent", "pre_tool"},
+	"amp":             {"agent.start", "tool.call"},
+}
+
+// noStart are the Integrations that can't report running (D19).
+var noStart = []string{"aider", "cline"}
+
+// runningHook finds a start hook's command in a file: the line's Event, or the argv's.
+var runningHook = regexp.MustCompile(`--event running\b|"running"`)
+
+// startOf is the Integrations with start hooks, with what setup writes for each in an empty HOME.
+func startOf(t *testing.T) (home string, changes map[string][]edit.Change) {
+	t.Helper()
+	home, changes = installed(t)
+	for id := range changes {
+		if _, ok := startEvents[id]; !ok && !slices.Contains(noStart, id) {
+			t.Errorf("%s is neither in startEvents nor in noStart", id)
+		}
+	}
+	return home, changes
+}
+
+func TestStartHooks(t *testing.T) {
+	ctx := context.Background()
+	cmd := setup.HookCommand{Exe: goldenExe}
+
+	t.Run("SPEC-Integrations-001-AC-51 every Integration with start hooks writes its two entries, and only those", func(t *testing.T) {
+		home, changes := startOf(t)
+		for id, names := range startEvents {
+			var text []byte
+			for _, c := range changes[id] {
+				text = append(text, c.After...)
+			}
+			for _, name := range names {
+				if !bytes.Contains(text, []byte(name)) {
+					t.Errorf("%s: no %s entry", id, name)
+				}
+			}
+			if slices.Contains(plugins, id) {
+				continue // the plugin's own test runs its handlers (AC-57)
+			}
+			if n := len(runningHook.FindAll(text, -1)); n != 2 {
+				t.Errorf("%s: %d start hooks; want 2", id, n)
+			}
+			applied(t, changes[id])
+			st := integration(t, id).Check(ctx, system(home, nil), cmd)
+			if _, ok := st.Events[alert.EventRunning]; !ok {
+				t.Errorf("%s: Check has no running in Events: %v", id, st.Events)
+			}
+		}
+		// The golden files of the Integrations that can't report running hold no start hook.
+		for _, name := range []string{"aider/after-user-conf.yml", "cline/TaskComplete", "cline/TaskComplete.ps1"} {
+			if runningHook.Match(testdata(t, name)) {
+				t.Errorf("%s holds a start hook", name)
+			}
+		}
+	})
+
+	t.Run("SPEC-Integrations-001-AC-52 a start hook maps to running with no message; no other Hook does", func(t *testing.T) {
+		none := func(string) string { return "" }
+		shared := []byte(`{"session_id":"s-52","cwd":"/p52","message":"m","notification_type":"permission_prompt"}`)
+		plugin := []byte(`{"session":"s-52","message":"m","cwd":"/p52"}`)
+		for _, in := range integrations.All() {
+			id := in.AgentID()
+			m, ok := in.(alert.EventMapper)
+			if !ok || in.Unsupported() != "" {
+				continue
+			}
+			sample := shared
+			if slices.Contains(plugins, id) {
+				sample = plugin
+			}
+			_, starts := startEvents[id]
+			for _, payload := range [][]byte{nil, []byte("{not json"), sample} {
+				if starts {
+					got, ok := m.Map(alert.HookInput{Event: alert.EventRunning, Payload: payload, Getenv: none})
+					if !ok || got.Event != alert.EventRunning || got.Message != "" {
+						t.Errorf("%s: a start hook with %q maps to %+v, %v; want running, no message", id, payload, got, ok)
+					}
+					if bytes.Equal(payload, sample) && (got.Session != "s-52" || got.Folder != "/p52") {
+						t.Errorf("%s: a start hook with %s maps to Session %q, Folder %q; want s-52, /p52", id, payload, got.Session, got.Folder)
+					}
+				}
+				for _, e := range []alert.Event{alert.EventDone, alert.EventWaiting, alert.EventError, ""} {
+					if got, ok := m.Map(alert.HookInput{Event: e, Payload: payload, Getenv: none}); ok && got.Event == alert.EventRunning {
+						t.Errorf("%s: its %q Hook with %q maps to running", id, e, payload)
+					}
+				}
+			}
+		}
+	})
+
+	t.Run("SPEC-Integrations-001-AC-53 each Agent's own start payloads map to running, with its Session and folder", func(t *testing.T) {
+		for _, c := range []struct {
+			id, sample      string
+			env             map[string]string
+			session, folder string
+		}{
+			{"claude-code", "claude-code/payloads/user-prompt-submit.json", nil, "0b7c1a52-5e0f-4b8e-9a51-3f6f6f1d2c11", "/home/dev/app"},
+			{"claude-code", "claude-code/payloads/pre-tool-use.json", nil, "0b7c1a52-5e0f-4b8e-9a51-3f6f6f1d2c11", "/home/dev/app"},
+			// A Codex subagent's hook carries its parent's session_id: it counts for the parent.
+			{"codex", "codex/payloads/pre-tool-use-subagent.json", nil, "cx-1", "/work"},
+			{"auggie", "auggie/payloads/pre-tool-use.json", nil, "conv-xyz789", "/Users/u/project"},
+			{"devin", "devin/payloads/pre-tool-use.json", map[string]string{"DEVIN_PROJECT_DIR": "/d/proj"}, "dv-1", "/d/proj"},
+			{"kiro", "kiro/payloads/user-prompt-submit.json", nil, "abc123-def456-789", "/p"},
+			{"vibe", "vibe/payloads/pre-tool.json", nil, "vb-1", "/p"},
+			{"grok-build", "grok-build/payloads/pre-tool-use.json", nil, "gk-1", "/p"},
+		} {
+			m := integration(t, c.id).(alert.EventMapper)
+			got, ok := m.Map(alert.HookInput{Event: alert.EventRunning, Payload: testdata(t, c.sample), Getenv: func(k string) string { return c.env[k] }})
+			if want := (alert.Mapped{Event: alert.EventRunning, Session: c.session, Folder: c.folder}); !ok || got != want {
+				t.Errorf("%s: Map is %+v, %v; want %+v", c.sample, got, ok, want)
+			}
+		}
+		// Grok Build drops a subagent's done, not its start hooks (D18).
+		sub := []byte(`{"hookEventName":"PreToolUse","sessionId":"gk-1","cwd":"/p","subagentType":"explore"}`)
+		if got, ok := integration(t, "grok-build").(alert.EventMapper).Map(alert.HookInput{Event: alert.EventRunning, Payload: sub, Getenv: func(string) string { return "" }}); !ok || got.Event != alert.EventRunning {
+			t.Errorf("Grok Build: a subagent's start hook maps to %+v, %v; want running", got, ok)
+		}
+	})
+
+	t.Run("SPEC-Integrations-001-AC-55 files of AgentBell 0.6.2 are partial or outdated, and setup adds the start entries", func(t *testing.T) {
+		// Where each file of testdata/v0.6.2 goes: what AgentBell 0.6.2 wrote in an empty HOME.
+		old := map[string]string{
+			"aider.yml":               ".aider.conf.yml",
+			"amp.js":                  ".config/amp/plugins/agentbell.js",
+			"antigravity-cli.json":    ".gemini/config/hooks.json",
+			"auggie.json":             ".augment/settings.json",
+			"claude-code.json":        ".claude/settings.json",
+			"cline-TaskComplete":      "Documents/Cline/Hooks/TaskComplete",
+			"cline-TaskError":         "Documents/Cline/Hooks/TaskError",
+			"codex.json":              ".codex/hooks.json",
+			"copilot-cli.json":        ".copilot/hooks/agentbell.json",
+			"devin.json":              ".config/devin/config.json",
+			"gemini-cli.json":         ".gemini/settings.json",
+			"grok-build-desktop.json": ".cursor/hooks.json",
+			"grok-build.json":         ".grok/hooks/agentbell.json",
+			"kimi-code.toml":          ".kimi-code/config.toml",
+			"kiro.json":               ".kiro/hooks/agentbell.json",
+			"opencode.js":             ".config/opencode/plugins/agentbell.js",
+			"qwen-code.json":          ".qwen/settings.json",
+			"vibe.toml":               ".vibe/hooks.toml",
+		}
+		// The program the files run is there: they are AgentBell's of another version, not stale.
+		exe := filepath.Join(t.TempDir(), "agentbell")
+		if err := os.WriteFile(exe, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cmd := setup.HookCommand{Exe: exe}
+		oldExe, _ := json.Marshal(goldenExe)
+		newExe, _ := json.Marshal(exe)
+		markers := map[string][]byte{".grok/config.toml": []byte("# no settings\n"), ".cursor/argv.json": []byte("{}\n")}
+		// What setup writes in an empty HOME: the files 0.6.2's become.
+		fresh := t.TempDir()
+		put(t, fresh, markers)
+		want := map[string][]edit.Change{}
+		for _, in := range integrations.All() {
+			if in.Unsupported() == "" {
+				want[in.AgentID()], _ = in.Install(ctx, system(fresh, nil), cmd)
+			}
+		}
+		home := t.TempDir()
+		files := maps.Clone(markers)
+		for name, path := range old {
+			b := bytes.ReplaceAll(testdata(t, "v0.6.2/"+name), oldExe, newExe)
+			// The plugins write it in ASCII, with \u escapes.
+			files[path] = bytes.ReplaceAll(b, []byte(`"/opt/agent bell \u00e9/agentbell"`), newExe)
+		}
+		put(t, home, files)
+		sys := system(home, nil)
+		// The files AgentBell owns whole (its own files, its blocks, the plugins) are outdated; in
+		// the others, running alone is absent.
+		whole := []string{"copilot-cli", "opencode", "grok-build", "kimi-code", "kiro", "vibe", "amp"}
+		for _, in := range integrations.All() {
+			id := in.AgentID()
+			if in.Unsupported() != "" {
+				continue
+			}
+			before := in.Check(ctx, sys, cmd)
+			_, starts := startEvents[id]
+			wantState := setup.HookPartial
+			switch {
+			case !starts:
+				wantState = setup.HookInstalled
+			case slices.Contains(whole, id):
+				wantState = setup.HookOutdated
+			default:
+				if before.Events[alert.EventRunning] != setup.HookAbsent {
+					t.Errorf("%s: running is %q in 0.6.2's files; want absent", id, before.Events[alert.EventRunning])
+				}
+			}
+			if before.State != wantState {
+				t.Errorf("%s: Check of 0.6.2's files is %q (%v); want %q", id, before.State, before.Events, wantState)
+			}
+			changes, err := in.Install(ctx, sys, cmd)
+			if err != nil {
+				t.Fatalf("%s: Install: %v", id, err)
+			}
+			if !starts {
+				if len(changes) != 0 {
+					t.Errorf("%s: Install over 0.6.2's files: %d changes; want none", id, len(changes))
+				}
+				continue
+			}
+			if len(changes) == 0 {
+				t.Errorf("%s: Install over 0.6.2's files changes nothing", id)
+			}
+			// 0.6.2's files hold AgentBell's entries only: with the start entries added, each is
+			// what setup writes in an empty HOME.
+			for _, c := range changes {
+				rel, _ := filepath.Rel(home, c.Path)
+				found := false
+				for _, w := range want[id] {
+					if wrel, _ := filepath.Rel(fresh, w.Path); wrel == rel {
+						found = true
+						if !bytes.Equal(c.After, w.After) {
+							t.Errorf("%s: %s after setup:\n%s\nwant\n%s", id, rel, c.After, w.After)
+						}
+					}
+				}
+				if !found {
+					t.Errorf("%s: a change of %s, which setup doesn't write in an empty HOME", id, rel)
+				}
+			}
+			applied(t, changes)
+			after := in.Check(ctx, sys, cmd)
+			wantAfter := setup.HookInstalled
+			if id == "codex" {
+				wantAfter = setup.HookNeedsTrust // until the new entries are trusted in Codex
+			}
+			if after.State != wantAfter {
+				t.Errorf("%s: Check after setup is %q; want %q", id, after.State, wantAfter)
+			}
+		}
+	})
+
+	t.Run("SPEC-Integrations-001-AC-56 Aider and Cline get no start hook, and status doesn't miss one", func(t *testing.T) {
+		home, changes := startOf(t)
+		for _, id := range noStart {
+			for _, c := range changes[id] {
+				if runningHook.Match(c.After) {
+					t.Errorf("%s: %s holds a start hook", id, c.Path)
+				}
+			}
+			applied(t, changes[id])
+			st := integration(t, id).Check(ctx, system(home, nil), cmd)
+			if _, ok := st.Events[alert.EventRunning]; ok || st.State != setup.HookInstalled {
+				t.Errorf("%s: Check is %q with Events %v; want installed, no running", id, st.State, st.Events)
 			}
 		}
 	})

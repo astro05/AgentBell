@@ -1,23 +1,33 @@
 // AgentBell plugin: managed by agentbell setup; remove with agentbell uninstall.
-// It tells AgentBell when OpenCode finishes, waits for the user, or fails. OpenCode 2 calls
-// setup, OpenCode 1 calls server (SPEC-Integrations-001 D10).
+// It tells AgentBell when OpenCode works, finishes, waits for the user, or fails. OpenCode 2
+// calls setup, OpenCode 1 calls server (SPEC-Integrations-001 D10, D16).
 import { spawn } from "node:child_process";
 
 const exe = AGENTBELL_EXE;
 
-// The Event of each OpenCode event this plugin alerts on.
+// busy is running while the session works (SPEC-Integrations-001 D16): session.status says
+// busy, idle or retry.
+function busy(data) {
+  return data.status && data.status.type === "busy" ? "running" : "";
+}
+
+// The Event of each OpenCode event this plugin alerts on, or the function that tells it.
 const v2Events = {
+  "session.status": busy,
   "session.execution.succeeded": "done",
   "permission.asked": "waiting",
   "form.created": "waiting",
   "session.execution.failed": "error",
 };
 const v1Events = {
+  "session.status": busy,
   "session.idle": "done",
   "permission.asked": "waiting",
   "question.asked": "waiting",
   "session.error": "error",
 };
+// The before-tool hook of either host: every tool call, running.
+const toolEvents = { tool: "running" };
 
 function text(value) {
   return typeof value === "string" ? value : "";
@@ -52,19 +62,36 @@ function fresh(id) {
   return true;
 }
 
+// The sessions looked up so far, and whether each has a parent: a session keeps its parent, and
+// the before-tool hook asks for every tool call.
+const parents = new Map();
+
+async function hasParent(session, parentOf) {
+  if (parents.has(session)) {
+    return parents.get(session);
+  }
+  const parent = Boolean(await parentOf(session));
+  parents.set(session, parent);
+  if (parents.size > 256) {
+    parents.delete(parents.keys().next().value);
+  }
+  return parent;
+}
+
 // alert notifies AgentBell of one event, unless it comes from a subagent's session (one that
 // has a parent): the parent session's own events alert for it.
 async function alert(events, id, type, data, parentOf, cwd) {
-  const event = events[type];
+  data = data && typeof data === "object" ? data : {};
+  const rule = Object.hasOwn(events, type) ? events[type] : "";
+  const event = typeof rule === "function" ? rule(data) : rule;
   if (!event || !fresh(id)) {
     return;
   }
-  data = data && typeof data === "object" ? data : {};
   const form = data.form && typeof data.form === "object" ? data.form : {};
   const session = text(data.sessionID) || text(form.sessionID);
   if (session !== "") {
     try {
-      if (await parentOf(session)) {
+      if (await hasParent(session, parentOf)) {
         return;
       }
     } catch {
@@ -82,28 +109,54 @@ export default {
   setup(ctx) {
     const stop = new AbortController();
     const cwd = text(ctx && ctx.location && ctx.location.directory);
+    const parentOf = async (sessionID) => {
+      const session = await ctx.session.get({ sessionID });
+      return session && session.parentID;
+    };
     (async () => {
       for await (const e of ctx.event.subscribe({ signal: stop.signal, types: Object.keys(v2Events) })) {
-        alert(v2Events, e && e.id, e && e.type, e && e.data, async (sessionID) => {
-          const session = await ctx.session.get({ sessionID });
-          return session && session.parentID;
-        }, cwd).catch(() => {});
+        alert(v2Events, e && e.id, e && e.type, e && e.data, parentOf, cwd).catch(() => {});
       }
     })().catch(() => {});
-    return () => stop.abort();
+    // The before-tool hook decides nothing: it returns at once, with nothing (D17).
+    let unhook;
+    try {
+      if (ctx.tool && typeof ctx.tool.hook === "function") {
+        unhook = ctx.tool.hook("execute.before", (e) => {
+          alert(toolEvents, "", "tool", e, parentOf, cwd).catch(() => {});
+        });
+      }
+    } catch {
+      // a host without the hook: running comes from session.status alone
+    }
+    return () => {
+      stop.abort();
+      if (typeof unhook === "function") {
+        try {
+          unhook();
+        } catch {
+          // gone already
+        }
+      }
+    };
   },
 
   // OpenCode 1.
   async server(input) {
     const client = input && input.client;
     const cwd = text(input && input.directory);
+    const parentOf = async (id) => {
+      const found = await client.session.get({ path: { id } });
+      return found && found.data && found.data.parentID;
+    };
     return {
       event: async (input) => {
         const event = input && input.event;
-        alert(v1Events, event && event.id, event && event.type, event && event.properties, async (id) => {
-          const found = await client.session.get({ path: { id } });
-          return found && found.data && found.data.parentID;
-        }, cwd).catch(() => {});
+        alert(v1Events, event && event.id, event && event.type, event && event.properties, parentOf, cwd).catch(() => {});
+      },
+      // The before-tool hook decides nothing: it leaves output alone and returns at once (D17).
+      "tool.execute.before": (input) => {
+        alert(toolEvents, "", "tool", input, parentOf, cwd).catch(() => {});
       },
     };
   },

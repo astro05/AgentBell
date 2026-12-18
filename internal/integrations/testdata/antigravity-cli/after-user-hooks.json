@@ -11,6 +11,20 @@
         "command": "agentbell notify --agent antigravity-cli",
         "timeout": 10
       }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "agentbell notify --agent antigravity-cli --event running",
+        "timeout": 10
+      }
+    ],
+    "PreToolUse": [
+      {
+        "type": "command",
+        "command": "agentbell notify --agent antigravity-cli --event running",
+        "timeout": 10
+      }
     ]
   }
 }

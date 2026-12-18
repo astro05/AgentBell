@@ -72,6 +72,9 @@ var devinGroups = hookGroups{
 	lists: []hookList{
 		{alert.EventDone, "Stop", "", false},
 		{alert.EventWaiting, "PermissionRequest", "", false},
+		// The start hooks (SPEC-Integrations-001 D16): the prompt, and every tool call, no matcher.
+		{alert.EventRunning, "UserPromptSubmit", "", false},
+		{alert.EventRunning, "PreToolUse", "", false},
 	},
 	entry: func(cmd setup.HookCommand, l hookList) []byte {
 		return compact(hookGroup{Hooks: []groupHook{{Type: "command", Command: cmd.Line(devinID, l.event), Timeout: devinTimeout}}})

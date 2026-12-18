@@ -28,6 +28,9 @@ const (
 	// helperWait writes <dir>/started and waits for Ctrl+C; then writes <dir>/interrupted, takes a
 	// moment, writes <dir>/ending, and ends as Ctrl+C ends a program.
 	helperWait = "e2e-run-wait"
+	// helperTimed prints "pid=<its pid> at=<UnixNano>", sleeps the milliseconds of its second
+	// argument, prints "end=<UnixNano>", and exits with the code its first argument gives.
+	helperTimed = "e2e-run-timed"
 )
 
 // runHelper plays the helper args name, if they name one; it never returns then.
@@ -39,6 +42,15 @@ func runHelper(args []string) {
 	case helperEcho:
 		_, _ = io.Copy(os.Stdout, os.Stdin)
 		fmt.Fprintf(os.Stderr, "args: %q\n", args[1:])
+		code, _ := strconv.Atoi(args[1])
+		os.Exit(code)
+	case helperTimed:
+		fmt.Printf("pid=%d at=%d\n", os.Getpid(), time.Now().UnixNano())
+		if len(args) > 2 {
+			ms, _ := strconv.Atoi(args[2])
+			time.Sleep(time.Duration(ms) * time.Millisecond)
+		}
+		fmt.Printf("end=%d\n", time.Now().UnixNano())
 		code, _ := strconv.Atoi(args[1])
 		os.Exit(code)
 	case helperWait:
@@ -93,8 +105,13 @@ func wrapped(t *testing.T, m machine, dir string, stdin []byte, args ...string) 
 	return result{stdout.String(), stderr.String(), code}, cmd.Process.Pid
 }
 
-// dispatched is what the test build's Dispatch recorded.
+// dispatched is the end Alerts the test build's Dispatch recorded: every call but running.
 func dispatched(m machine) []string {
+	return slices.DeleteFunc(allDispatched(m), func(line string) bool { return strings.Contains(line, " event=running ") })
+}
+
+// allDispatched is every call the test build's Dispatch recorded.
+func allDispatched(m machine) []string {
 	b, _ := os.ReadFile(m.record)
 	var out []string
 	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
@@ -103,6 +120,22 @@ func dispatched(m machine) []string {
 		}
 	}
 	return out
+}
+
+// timed reads what helperTimed printed: its pid, when it started, and when it ended.
+func timed(t *testing.T, stdout string) (pid int, at, end time.Time) {
+	t.Helper()
+	var atNs, endNs int64
+	if _, err := fmt.Sscanf(stdout, "pid=%d at=%d\nend=%d\n", &pid, &atNs, &endNs); err != nil {
+		t.Fatalf("the helper printed %q: %v", stdout, err)
+	}
+	return pid, time.Unix(0, atNs), time.Unix(0, endNs)
+}
+
+// withEnv is m with more environment variables.
+func withEnv(m machine, kv ...string) machine {
+	m.environ = append(slices.Clone(m.environ), kv...)
+	return m
 }
 
 // selfAgent is the Agent the Wrapper names for this test binary.
@@ -118,6 +151,80 @@ func selfAgent(t *testing.T) string {
 
 func TestRun(t *testing.T) {
 	input := []byte("line one\r\nline two\x00 with a zero byte\n")
+
+	t.Run("SPEC-Setup-001-AC-51 the Wrapper sends running with its child as the Agent process, then the end", func(t *testing.T) {
+		self, _ := os.Executable()
+		for _, tc := range []struct {
+			code, sleep string
+			end         string
+		}{{"0", "300", "done"}, {"3", "300", "error"}, {"0", "0", "done"}} {
+			m := newMachine(t, nil)
+			r, wrapper := wrapped(t, m, "", nil, append([]string{"run", "--"}, helper(t, helperTimed, tc.code, tc.sleep)...)...)
+			child, at, _ := timed(t, r.stdout)
+			want, _ := strconv.Atoi(tc.code)
+			got := allDispatched(m)
+			if r.code != want || len(got) != 2 {
+				t.Fatalf("run -- helper %s %s: exit %d, Dispatch %q; want exit %d, running then %s", tc.code, tc.sleep, r.code, got, want, tc.end)
+			}
+			session := fmt.Sprintf("session=run-%d ", wrapper)
+			prefix := "Dispatch agent=" + selfAgent(t) + " event=running " + session + `folder="" `
+			var pid int
+			var startMs int64
+			var exe string
+			if !strings.HasPrefix(got[0], prefix) {
+				t.Errorf("the first Dispatch is %q; want it to start %q", got[0], prefix)
+			} else if _, err := fmt.Sscanf(strings.TrimPrefix(got[0], prefix), "process=%d start=%d exe=%s", &pid, &startMs, &exe); err != nil {
+				t.Errorf("the running Dispatch %q has no process: %v", got[0], err)
+			} else {
+				// A child that ended at once may have ended before the Wrapper read it: no start time.
+				start := time.UnixMilli(startMs)
+				if startMs == 0 && tc.sleep == "0" {
+					start = at
+				}
+				if pid != child || !strings.EqualFold(exe, filepath.Base(self)) || start.After(at) || at.Sub(start) > 10*time.Second {
+					t.Errorf("the running Dispatch names process %d started %v, %s; want the child %d, started before %v, %s", pid, start, exe, child, at, filepath.Base(self))
+				}
+			}
+			if !strings.HasPrefix(got[1], "Dispatch agent="+selfAgent(t)+" event="+tc.end+" "+session) {
+				t.Errorf("the second Dispatch is %q; want %s in the same session", got[1], tc.end)
+			}
+		}
+	})
+
+	t.Run("SPEC-Setup-001-AC-52 a running Dispatch that fails or hangs neither holds the child back nor the exit", func(t *testing.T) {
+		argv := append([]string{"run", "--"}, helper(t, helperTimed, "0", "300")...)
+		// The child's start after the Wrapper's, with Dispatch as it is: the least of three runs.
+		delay := func(m machine) (least time.Duration, exitAfterEnd time.Duration, code int) {
+			least = time.Hour
+			for range 3 {
+				before := time.Now()
+				r, _ := wrapped(t, m, "", nil, argv...)
+				exited := time.Now()
+				_, at, end := timed(t, r.stdout)
+				least = min(least, at.Sub(before))
+				exitAfterEnd, code = exited.Sub(end), r.code
+			}
+			return least, exitAfterEnd, code
+		}
+		m := newMachine(t, nil)
+		base, _, _ := delay(m)
+		for _, mode := range []string{"fail", "block"} {
+			mm := withEnv(m, "E2EFAKE_RUNNING="+mode)
+			got, exitAfterEnd, code := delay(mm)
+			if code != 0 || got > base+50*time.Millisecond {
+				t.Errorf("%s: exit %d; the child started %v after the Wrapper, %v with Dispatch as it is; want 0 and no more than 50 ms later", mode, code, got, base)
+			}
+			if mode == "block" && exitAfterEnd > 1200*time.Millisecond {
+				t.Errorf("block: the Wrapper exited %v after its child's end; want at most 1.2 s", exitAfterEnd)
+			}
+		}
+		log := readFile(t, logFile(m.home))
+		for _, want := range []string{"failed", "still sending after 1s"} {
+			if !strings.Contains(log, want) || !strings.Contains(log, "running") {
+				t.Errorf("the log doesn't say %q of the running Dispatch:\n%s", want, log)
+			}
+		}
+	})
 
 	t.Run("SPEC-Setup-001-AC-37 the command's streams pass through; exit 0 is done, 3 is error", func(t *testing.T) {
 		m := newMachine(t, nil)

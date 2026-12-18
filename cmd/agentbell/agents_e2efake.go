@@ -27,6 +27,9 @@ const (
 	fakeRecordVar = "E2EFAKE_RECORD" // a file that gets a line for each thing done outside HOME
 	fakeNowVar    = "E2EFAKE_NOW"    // the time the run starts at, RFC 3339; unset: the machine's clock
 	fakeTZVar     = "E2EFAKE_TZ"     // the local time zone, an IANA name; unset: the machine's
+	// fakeRunningVar is what Dispatch does with a running Request: "fail" records it and fails,
+	// "block" waits 5 s first; unset: records it.
+	fakeRunningVar = "E2EFAKE_RUNNING"
 )
 
 // agents returns the fake Agents the test asked for.
@@ -49,7 +52,22 @@ func removeAppRegistration() error { return record("RemoveAppRegistration") }
 // dispatcher records each Request the Wrapper gives, and gives no Alert.
 func dispatcher(*alert.Alerter) func(context.Context, cli.Env, alert.Request) alert.Outcome {
 	return func(_ context.Context, _ cli.Env, r alert.Request) alert.Outcome {
-		if record(fmt.Sprintf("Dispatch agent=%s event=%s session=%s folder=%q", r.Agent, r.Event, r.Session, r.Folder)) != nil {
+		mode := ""
+		if r.Event == alert.EventRunning {
+			mode = os.Getenv(fakeRunningVar)
+		}
+		if mode == "block" {
+			time.Sleep(5 * time.Second)
+		}
+		line := fmt.Sprintf("Dispatch agent=%s event=%s session=%s folder=%q", r.Agent, r.Event, r.Session, r.Folder)
+		if r.Process != nil {
+			start := int64(0) // none: the process had ended
+			if !r.Process.Start.IsZero() {
+				start = r.Process.Start.UnixMilli()
+			}
+			line += fmt.Sprintf(" process=%d start=%d exe=%s", r.Process.PID, start, r.Process.Exe)
+		}
+		if record(line) != nil || mode == "fail" {
 			return alert.OutcomeFailed
 		}
 		return alert.OutcomeHandedOff

@@ -1,0 +1,11 @@
+{
+  "agentbell": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "agentbell notify --agent antigravity-cli",
+        "timeout": 10
+      }
+    ]
+  }
+}

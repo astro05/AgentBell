@@ -1,0 +1,26 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agentbell notify --agent devin --event done",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agentbell notify --agent devin --event waiting",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

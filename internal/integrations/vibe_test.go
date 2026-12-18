@@ -40,8 +40,8 @@ func TestVibe(t *testing.T) {
 		var file struct {
 			Hooks []struct{ Name, Type, Match, Command string }
 		}
-		if err := toml.Unmarshal(changes[0].After, &file); err != nil || len(file.Hooks) != 5 {
-			t.Fatalf("the result has %d hooks, %v; want the user's and four", len(file.Hooks), err)
+		if err := toml.Unmarshal(changes[0].After, &file); err != nil || len(file.Hooks) != 7 {
+			t.Fatalf("the result has %d hooks, %v; want the user's, four and the two start hooks", len(file.Hooks), err)
 		}
 		names := map[string]bool{}
 		for _, h := range file.Hooks {
@@ -50,7 +50,7 @@ func TestVibe(t *testing.T) {
 			}
 			names[h.Name] = true
 		}
-		for _, want := range []string{"agentbell-done", "agentbell-waiting", "agentbell-question", "agentbell-error"} {
+		for _, want := range []string{"agentbell-done", "agentbell-waiting", "agentbell-question", "agentbell-error", "agentbell-running-prompt", "agentbell-running-tool"} {
 			if !names[want] {
 				t.Errorf("no hook named %s", want)
 			}

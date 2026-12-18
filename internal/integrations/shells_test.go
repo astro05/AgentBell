@@ -115,24 +115,84 @@ func TestShells(t *testing.T) {
 		}
 		script, scriptWant := clineLines(t)
 
-		for _, shell := range shells(t, lines, want, script, scriptWant) {
-			t.Run(shell.name, func(t *testing.T) {
-				record := filepath.Join(t.TempDir(), "record")
-				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-				defer cancel()
-				run := exec.CommandContext(ctx, shell.argv[0], shell.argv[1:]...)
-				run.Env = append(withoutPath(os.Environ()), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), recordVariable+"="+record)
-				if out, err := run.CombinedOutput(); err != nil {
-					t.Fatalf("%v\n%s", err, out)
-				}
-				b, _ := os.ReadFile(record)
-				got := strings.Split(strings.TrimSuffix(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n"), "\n")
-				if !slices.Equal(got, shell.want) {
-					t.Errorf("the fake was called with\n%q\nwant\n%q", got, shell.want)
-				}
-			})
-		}
+		runShells(t, bin, shells(t, lines, want, script, scriptWant), false)
 	})
+
+	t.Run("SPEC-Integrations-001-AC-54 a start hook decides nothing: no deciding field, and its line prints nothing and exits 0", func(t *testing.T) {
+		// The fields with which an Agent's hook allows, denies, blocks or changes its action, or
+		// picks the tools it runs for.
+		deciding := []string{"decision", "permissionDecision", "continue", "matcher", "match", "block", "suppressOutput"}
+		// An empty HOME: what holds a start hook (its group, Kiro's entry, the file) is AgentBell's.
+		_, changes := installed(t)
+		var lines, want []string
+		for _, in := range integrations.All() {
+			id := in.AgentID()
+			if in.Unsupported() != "" || slices.Contains(plugins, id) {
+				continue
+			}
+			starts := 0
+			for _, c := range changes[id] {
+				entries(t, c, func(obj map[string]any, _ string, holder map[string]any) {
+					if !isStartHook(obj) {
+						return
+					}
+					starts++
+					for _, key := range deciding {
+						_, inHook := obj[key]
+						_, inHolder := holder[key]
+						if inHook || inHolder {
+							t.Errorf("%s: %s: a start hook has the field %q", id, c.Path, key)
+						}
+					}
+				})
+			}
+			if _, ok := startEvents[id]; ok != (starts > 0) {
+				t.Errorf("%s: %d start hooks", id, starts)
+			}
+			if starts > 0 && !slices.Contains(argvForm, id) {
+				lines = append(lines, setup.HookCommand{}.Line(id, alert.EventRunning))
+				want = append(want, strings.Join(alert.NotifyArgs(id, alert.EventRunning), "\x1f"))
+			}
+		}
+		runShells(t, fakeAgentbell(t), shells(t, lines, want, nil, nil), true)
+	})
+}
+
+// isStartHook reports whether obj is a hook that runs AgentBell with the running Event: a line, or
+// an argv.
+func isStartHook(obj map[string]any) bool {
+	if strings.HasSuffix(stringOf(obj["command"]), "--event running") {
+		return true
+	}
+	args, _ := obj["args"].([]any)
+	return len(args) > 1 && args[len(args)-1] == "running" && args[len(args)-2] == "--event"
+}
+
+// runShells runs each shell, with the fake agentbell first on PATH, and checks the calls it
+// recorded; silent also wants the shell to print nothing.
+func runShells(t *testing.T, bin string, found []shell, silent bool) {
+	t.Helper()
+	for _, shell := range found {
+		t.Run(shell.name, func(t *testing.T) {
+			record := filepath.Join(t.TempDir(), "record")
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			run := exec.CommandContext(ctx, shell.argv[0], shell.argv[1:]...)
+			run.Env = append(withoutPath(os.Environ()), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), recordVariable+"="+record)
+			out, err := run.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			if silent && len(out) != 0 {
+				t.Errorf("the lines printed %q; want nothing", out)
+			}
+			b, _ := os.ReadFile(record)
+			got := strings.Split(strings.TrimSuffix(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n"), "\n")
+			if !slices.Equal(got, shell.want) {
+				t.Errorf("the fake was called with\n%q\nwant\n%q", got, shell.want)
+			}
+		})
+	}
 }
 
 type shell struct {

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/astro05/AgentBell/internal/alert"
 	"github.com/astro05/AgentBell/internal/setup/edit"
 	"github.com/astro05/AgentBell/internal/setup/setuptest"
 )
@@ -100,6 +101,33 @@ func TestSetup(t *testing.T) {
 		}
 		if backup := readFile(t, file+edit.BackupSuffix); backup != userSettings {
 			t.Errorf("the backup holds %q; want the file as it was", backup)
+		}
+	})
+
+	t.Run("SPEC-Setup-001-AC-50 a start hook is set up, checked and removed as the other Hooks", func(t *testing.T) {
+		fake := fakeJSON()
+		fake.Only = []alert.Event{alert.EventDone, alert.EventWaiting, alert.EventError, alert.EventRunning}
+		m := newMachine(t, []*setuptest.Fake{fake})
+		file := m.path(fake.File)
+		writeFile(t, file, userSettings)
+		got := m.run(t, "setup", "--agents", "fake-json", "--yes")
+		if got.code != 0 || !strings.Contains(got.stdout, "    + UserPromptSubmit hook: notify --agent fake-json --event running\n") || !strings.HasSuffix(got.stdout, "✓ Fake JSON  installed\n") {
+			t.Errorf("setup: exit %d, stderr %q, stdout\n%s\nwant the start hook added with the others", got.code, got.stderr, got.stdout)
+		}
+		after := readFile(t, file)
+		var doc struct {
+			Hooks map[string][]struct {
+				Args []string `json:"args"`
+			} `json:"hooks"`
+		}
+		if err := json.Unmarshal([]byte(after), &doc); err != nil || len(doc.Hooks["UserPromptSubmit"]) != 1 || !slices.Equal(doc.Hooks["UserPromptSubmit"][0].Args, []string{"notify", "--agent", "fake-json", "--event", "running"}) {
+			t.Errorf("after setup the file has no start hook (%v):\n%s", err, after)
+		}
+		if again := m.run(t, "setup", "--agents", "fake-json", "--yes"); again.code != 0 || readFile(t, file) != after || strings.Contains(again.stdout, "+ ") {
+			t.Errorf("setup again: exit %d, stdout\n%s\nwant no change", again.code, again.stdout)
+		}
+		if got := m.run(t, "uninstall", "--all", "--yes"); got.code != 0 || readFile(t, file) != userSettings {
+			t.Errorf("uninstall: exit %d, stderr %q; the file is\n%s\nwant it as it was", got.code, got.stderr, readFile(t, file))
 		}
 	})
 

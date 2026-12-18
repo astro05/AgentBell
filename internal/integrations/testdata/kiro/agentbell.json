@@ -18,6 +18,24 @@
         "command": "agentbell notify --agent kiro --event waiting"
       },
       "timeout": 10
+    },
+    {
+      "name": "agentbell-running-prompt",
+      "trigger": "UserPromptSubmit",
+      "action": {
+        "type": "command",
+        "command": "agentbell notify --agent kiro --event running"
+      },
+      "timeout": 10
+    },
+    {
+      "name": "agentbell-running-tool",
+      "trigger": "PreToolUse",
+      "action": {
+        "type": "command",
+        "command": "agentbell notify --agent kiro --event running"
+      },
+      "timeout": 10
     }
   ]
 }

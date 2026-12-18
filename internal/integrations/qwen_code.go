@@ -58,6 +58,9 @@ var qwenGroups = hookGroups{
 		// idle_prompt is left out: it repeats the end of the turn (D4).
 		{alert.EventWaiting, "Notification", "permission_prompt", false},
 		{alert.EventError, "StopFailure", "", false},
+		// The start hooks (SPEC-Integrations-001 D16): the prompt, and every tool call, no matcher.
+		{alert.EventRunning, "UserPromptSubmit", "", false},
+		{alert.EventRunning, "PreToolUse", "", false},
 	},
 	entry: func(cmd setup.HookCommand, l hookList) []byte {
 		return compact(hookGroup{Matcher: l.matcher, Hooks: []groupHook{{Type: "command", Command: cmd.Line(qwenCodeID, l.event), Timeout: qwenTimeout}}})

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 // The OpenCode plugin AgentBell writes, in fake OpenCode 1 and 2 hosts (SPEC-Integrations-001
-// AC-44). Run by plugins_test.go: AGENTBELL_PLUGIN is the generated plugin, AGENTBELL_EXE the
+// AC-44, AC-57). Run by plugins_test.go: AGENTBELL_PLUGIN is the generated plugin, AGENTBELL_EXE the
 // program path it was generated for.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -87,7 +87,7 @@ test("SPEC-Integrations-001-AC-44 OpenCode 2: done, waiting and error; nothing f
   assert.equal(typeof stop, "function");
   await settle();
   stop();
-  assert.deepEqual([...asked].sort(), ["form.created", "permission.asked", "session.execution.failed", "session.execution.succeeded"]);
+  assert.deepEqual([...asked].sort(), ["form.created", "permission.asked", "session.execution.failed", "session.execution.succeeded", "session.status"]);
   spawned("/w/v2 proj", [
     ["done", "ses_1", ""],
     ["waiting", "ses_1", "Allow bash?"],
@@ -141,4 +141,97 @@ test("SPEC-Integrations-001-AC-44 a host that fails costs nothing", async () => 
   await hooks.event({ event: { type: "session.idle", properties: { sessionID: "s2" } } });
   await settle();
   spawned("", [["done", "s2", ""]]);
+});
+
+test("SPEC-Integrations-001-AC-57 OpenCode 2: busy and every tool call report running; idle, retry and a subagent's don't", async () => {
+  calls.length = 0;
+  const events = [
+    { id: "st_1", type: "session.status", data: { sessionID: "ses_9", status: { type: "busy" } } },
+    { id: "st_2", type: "session.status", data: { sessionID: "ses_9", status: { type: "retry", attempt: 1, message: "rate limit", next: 0 } } },
+    { id: "st_3", type: "session.status", data: { sessionID: "ses_9", status: { type: "idle" } } },
+    { id: "st_4", type: "session.status", data: { sessionID: "sub_9", status: { type: "busy" } } },
+    { id: "st_5", type: "session.status", data: { sessionID: "ses_9" } },
+  ];
+  let hook;
+  let unhooked = false;
+  let lookups = 0;
+  const stop = plugin.setup({
+    location: { directory: "/w/v2" },
+    event: {
+      async *subscribe({ signal, types }) {
+        for (const e of events) {
+          if (!signal.aborted && types.includes(e.type)) {
+            yield e;
+          }
+        }
+      },
+    },
+    tool: {
+      hook(name, fn) {
+        assert.equal(name, "execute.before");
+        hook = fn;
+        return () => {
+          unhooked = true;
+        };
+      },
+    },
+    session: {
+      async get({ sessionID }) {
+        lookups++;
+        return sessionID === "sub_9" ? { id: sessionID, parentID: "ses_9" } : { id: sessionID };
+      },
+    },
+  });
+  await settle();
+  assert.equal(typeof hook, "function");
+  const event = { tool: "bash", sessionID: "ses_9", agent: "build", messageID: "msg_1", id: "call_1", input: { command: "ls" } };
+  const before = Date.now();
+  assert.equal(hook(event), undefined);
+  assert.ok(Date.now() - before < 100, "the hook returns at once");
+  hook({ ...event, id: "call_2" });
+  hook({ ...event, id: "call_3", sessionID: "sub_9" });
+  await settle();
+  stop();
+  assert.equal(unhooked, true);
+  assert.ok(lookups <= 2, `each session is looked up once, not ${lookups} times`);
+  spawned("/w/v2", [
+    ["running", "ses_9", ""],
+    ["running", "ses_9", ""],
+    ["running", "ses_9", ""],
+  ]);
+});
+
+test("SPEC-Integrations-001-AC-57 OpenCode 1: busy and tool.execute.before report running; the hook leaves the call alone", async () => {
+  calls.length = 0;
+  const hooks = await plugin.server({
+    directory: "/w/v1",
+    client: {
+      session: {
+        async get({ path: { id } }) {
+          return { data: id === "kid" ? { id, parentID: "s7" } : { id } };
+        },
+      },
+    },
+  });
+  for (const event of [
+    { type: "session.status", properties: { sessionID: "s7", status: { type: "busy" } } },
+    { type: "session.status", properties: { sessionID: "s7", status: { type: "idle" } } },
+    { type: "session.status", properties: { sessionID: "s7", status: { type: "retry", attempt: 2, message: "", next: 0 } } },
+    { type: "session.status", properties: { sessionID: "kid", status: { type: "busy" } } },
+  ]) {
+    await hooks.event({ event });
+  }
+  const output = { args: { command: "ls" } };
+  const before = Date.now();
+  assert.equal(await hooks["tool.execute.before"]({ tool: "bash", sessionID: "s7", callID: "c1" }, output), undefined);
+  assert.ok(Date.now() - before < 100, "the hook returns at once");
+  assert.deepEqual(output, { args: { command: "ls" } });
+  await hooks["tool.execute.before"]({ tool: "bash", sessionID: "kid", callID: "c2" }, output);
+  await hooks["tool.execute.before"](undefined, output);
+  await settle();
+  spawned("/w/v1", [
+    ["running", "s7", ""],
+    ["running", "s7", ""],
+    ["running", "", ""],
+  ]);
 });

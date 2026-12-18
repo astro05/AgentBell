@@ -41,8 +41,8 @@ func TestAuggie(t *testing.T) {
 				t.Errorf("the result has no %s", want)
 			}
 		}
-		if !slices.Equal(changes[0].Summary, []string{"add Stop hook: notify --agent auggie", "add Notification hook: notify --agent auggie --event waiting"}) {
-			t.Errorf("the summary is %q; want the Stop hook without an Event, the Notification hook waiting", changes[0].Summary)
+		if !slices.Equal(changes[0].Summary, []string{"add Stop hook: notify --agent auggie", "add Notification hook: notify --agent auggie --event waiting", "add PromptSubmit hook: notify --agent auggie --event running", "add PreToolUse hook: notify --agent auggie --event running"}) {
+			t.Errorf("the summary is %q; want the Stop hook without an Event, the Notification hook waiting, the two start hooks running", changes[0].Summary)
 		}
 	})
 

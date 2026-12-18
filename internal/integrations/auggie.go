@@ -76,6 +76,9 @@ var auggieGroups = hookGroups{
 	lists: []hookList{
 		{alert.EventDone, "Stop", "", true},
 		{alert.EventWaiting, "Notification", "", false},
+		// The start hooks (SPEC-Integrations-001 D16): the prompt, and every tool call, no matcher.
+		{alert.EventRunning, "PromptSubmit", "", false},
+		{alert.EventRunning, "PreToolUse", "", false},
 	},
 	entry: func(cmd setup.HookCommand, l hookList) []byte {
 		argv := cmd.Argv(auggieID, l.arg())

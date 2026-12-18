@@ -34,9 +34,12 @@ func (antigravityCLI) Overlaps(context.Context, setup.System) []string         {
 func (antigravityCLI) OwnNotifications(context.Context, setup.System) []string { return nil }
 
 // Map decides from the Stop payload: error when it carries an error or ends in ERROR; nothing
-// when the user cancelled the turn, being there (Q7); done otherwise.
+// when the user cancelled the turn, being there (Q7); done otherwise. The start hooks are running.
 func (antigravityCLI) Map(in alert.HookInput) (alert.Mapped, bool) {
 	out := sharedMap(in)
+	if in.Event == alert.EventRunning {
+		return out, true // a start hook (D16): nothing in its payload decides
+	}
 	var stop struct {
 		Error             any    `json:"error"`
 		TerminationReason string `json:"terminationReason"`
@@ -74,6 +77,9 @@ var antigravityHooks = hookGroups{
 	flat: true,
 	lists: []hookList{
 		{alert.EventDone, "Stop", "", true},
+		// The start hooks (SPEC-Integrations-001 D16): the prompt, and every tool call, no matcher.
+		{alert.EventRunning, "PreInvocation", "", false},
+		{alert.EventRunning, "PreToolUse", "", false},
 	},
 	entry: func(cmd setup.HookCommand, l hookList) []byte {
 		return compact(groupHook{Type: "command", Command: cmd.Line(antigravityCLIID, l.arg()), Timeout: antigravityTimeout})

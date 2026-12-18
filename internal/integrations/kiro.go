@@ -56,6 +56,9 @@ var kiroHooks = []struct {
 }{
 	{"agentbell-done", "Stop", alert.EventDone},
 	{"agentbell-waiting", "PermissionRequest", alert.EventWaiting},
+	// The start hooks (SPEC-Integrations-001 D16): the prompt, and every tool call, no matcher.
+	{"agentbell-running-prompt", "UserPromptSubmit", alert.EventRunning},
+	{"agentbell-running-tool", "PreToolUse", alert.EventRunning},
 }
 
 // kiroTimeout is how long Kiro lets the Hook run, in seconds.
@@ -93,7 +96,7 @@ func (kiro) content(cmd setup.HookCommand) []byte {
 const kiroVersionNote = "Permission alerts need Kiro IDE 1.4.236+ or Kiro CLI 3.4.0+"
 
 var kiroOwn = func() ownFile {
-	o := ownFile{events: []alert.Event{alert.EventDone, alert.EventWaiting}, notes: []string{kiroVersionNote}}
+	o := ownFile{events: []alert.Event{alert.EventDone, alert.EventWaiting, alert.EventRunning}, notes: []string{kiroVersionNote}}
 	for _, h := range kiroHooks {
 		o.hooks = append(o.hooks, h.trigger+" hook: "+strings.Join(alert.NotifyArgs(kiroID, h.event), " "))
 	}

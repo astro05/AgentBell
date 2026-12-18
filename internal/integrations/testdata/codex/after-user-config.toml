@@ -25,4 +25,16 @@ async = true
 type = "command"
 command = "agentbell notify --agent codex --event waiting"
 async = true
+
+[[hooks.UserPromptSubmit]]
+[[hooks.UserPromptSubmit.hooks]]
+type = "command"
+command = "agentbell notify --agent codex --event running"
+async = true
+
+[[hooks.PreToolUse]]
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "agentbell notify --agent codex --event running"
+async = true
 # <<< agentbell <<<

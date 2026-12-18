@@ -2,6 +2,8 @@
   "hooks": {
     "Stop": [ {"hooks":[{"type":"command","command":"agentbell notify --agent grok-build --event done"}]} ],
     "Notification": [ {"matcher":"permission_prompt","hooks":[{"type":"command","command":"agentbell notify --agent grok-build --event waiting"}]} ],
-    "StopFailure": [ {"hooks":[{"type":"command","command":"agentbell notify --agent grok-build --event error"}]} ]
+    "StopFailure": [ {"hooks":[{"type":"command","command":"agentbell notify --agent grok-build --event error"}]} ],
+    "UserPromptSubmit": [ {"hooks":[{"type":"command","command":"agentbell notify --agent grok-build --event running"}]} ],
+    "PreToolUse": [ {"hooks":[{"type":"command","command":"agentbell notify --agent grok-build --event running"}]} ]
   }
 }

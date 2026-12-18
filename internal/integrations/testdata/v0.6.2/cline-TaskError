@@ -1,0 +1,5 @@
+#!/bin/sh
+
+# >>> agentbell >>>
+agentbell notify --agent cline --event error </dev/null || true
+# <<< agentbell <<<

@@ -1,0 +1,1 @@
+{"hook_event_name":"PreToolUse","conversation_id":"conv-xyz789","workspace_roots":["/Users/u/project"],"tool_name":"launch-process","tool_input":{"command":"ls"}}

@@ -63,10 +63,10 @@ func TestKimiCode(t *testing.T) {
 		}
 		golden(t, "kimi-code/after-user-config.toml", changes[0].After)
 		var cfg struct{ Hooks []map[string]any }
-		if err := toml.Unmarshal(changes[0].After, &cfg); err != nil || len(cfg.Hooks) != 4 {
-			t.Fatalf("the result has %d hooks, %v; want the user's and AgentBell's three", len(cfg.Hooks), err)
+		if err := toml.Unmarshal(changes[0].After, &cfg); err != nil || len(cfg.Hooks) != 6 {
+			t.Fatalf("the result has %d hooks, %v; want the user's and AgentBell's five", len(cfg.Hooks), err)
 		}
-		for i, want := range []string{"Stop", "PermissionRequest", "StopFailure"} {
+		for i, want := range []string{"Stop", "PermissionRequest", "StopFailure", "UserPromptSubmit", "PreToolUse"} {
 			hook := cfg.Hooks[i+1]
 			keys := make([]string, 0, len(hook))
 			for key := range hook {

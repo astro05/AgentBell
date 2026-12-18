@@ -40,6 +40,32 @@
           "error"
         ]
       }
+    ],
+    "userPromptSubmitted": [
+      {
+        "type": "command",
+        "exec": "/opt/agent bell é/agentbell",
+        "args": [
+          "notify",
+          "--agent",
+          "copilot-cli",
+          "--event",
+          "running"
+        ]
+      }
+    ],
+    "preToolUse": [
+      {
+        "type": "command",
+        "exec": "/opt/agent bell é/agentbell",
+        "args": [
+          "notify",
+          "--agent",
+          "copilot-cli",
+          "--event",
+          "running"
+        ]
+      }
     ]
   }
 }

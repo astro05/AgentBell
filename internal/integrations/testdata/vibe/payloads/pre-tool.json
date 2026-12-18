@@ -1,0 +1,1 @@
+{"session_id":"vb-1","parent_session_id":null,"transcript_path":"/home/u/.vibe/sessions/vb-1.jsonl","cwd":"/p","hook_event_name":"pre_tool","tool_name":"bash","tool_call_id":"call_1","tool_input":{"command":"ls"}}

@@ -39,6 +39,42 @@
           }
         ]
       }
+    ],
+    "PromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/agent bell é/agentbell",
+            "args": [
+              "notify",
+              "--agent",
+              "auggie",
+              "--event",
+              "running"
+            ],
+            "timeout": 10000
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/agent bell é/agentbell",
+            "args": [
+              "notify",
+              "--agent",
+              "auggie",
+              "--event",
+              "running"
+            ],
+            "timeout": 10000
+          }
+        ]
+      }
     ]
   }
 }

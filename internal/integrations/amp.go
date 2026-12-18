@@ -66,10 +66,14 @@ func (a amp) OwnNotifications(_ context.Context, sys setup.System) []string {
 const ampRestartNote = "Restart Amp, or reload its configuration, to load the plugin"
 
 var ampOwn = ownFile{
-	events: []alert.Event{alert.EventDone, alert.EventError},
-	hooks:  []string{"agent.end plugin: " + strings.Join(alert.NotifyArgs(ampID, ""), " ")},
-	notes:  []string{ampRestartNote},
-	stale:  pluginStale,
+	events: []alert.Event{alert.EventDone, alert.EventError, alert.EventRunning},
+	hooks: []string{
+		"agent.end plugin: " + strings.Join(alert.NotifyArgs(ampID, ""), " "),
+		"agent.start plugin: " + strings.Join(alert.NotifyArgs(ampID, alert.EventRunning), " "),
+		"tool.call plugin: " + strings.Join(alert.NotifyArgs(ampID, alert.EventRunning), " "),
+	},
+	notes: []string{ampRestartNote},
+	stale: pluginStale,
 }
 
 func (a amp) Install(_ context.Context, sys setup.System, cmd setup.HookCommand) ([]edit.Change, error) {

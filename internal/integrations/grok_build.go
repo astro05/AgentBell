@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -45,6 +46,10 @@ func (grokBuild) Host(getenv func(string) string) (isHost bool, session string) 
 // turn the user aborted give no Alert; the desktop Hook names no Event, and its status decides.
 func (grokBuild) Map(in alert.HookInput) (alert.Mapped, bool) {
 	out := withFolder(sharedMap(in), in, "GROK_WORKSPACE_ROOT", "CURSOR_PROJECT_DIR")
+	if out.Event == alert.EventRunning {
+		// The filters below are the done, waiting and error Hooks' (D18).
+		return out, true
+	}
 	var p struct {
 		Status       string `json:"status"`
 		Reason       string `json:"reason"`
@@ -141,6 +146,9 @@ var grokHooks = []hookList{
 	{alert.EventDone, "Stop", "", false},
 	{alert.EventWaiting, "Notification", "permission_prompt", false},
 	{alert.EventError, "StopFailure", "", false},
+	// The start hooks (SPEC-Integrations-001 D16): the prompt, and every tool call, no matcher.
+	{alert.EventRunning, "UserPromptSubmit", "", false},
+	{alert.EventRunning, "PreToolUse", "", false},
 }
 
 // tuiContent is AgentBell's own file for the TUI.
@@ -162,7 +170,9 @@ func (grokBuild) tuiContent(cmd setup.HookCommand) []byte {
 var grokTUIOwn = func() ownFile {
 	o := ownFile{}
 	for _, l := range grokHooks {
-		o.events = append(o.events, l.event)
+		if !slices.Contains(o.events, l.event) {
+			o.events = append(o.events, l.event)
+		}
 		o.hooks = append(o.hooks, l.name+" hook: "+strings.Join(alert.NotifyArgs(grokBuildID, l.event), " "))
 	}
 	return o

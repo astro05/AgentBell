@@ -82,6 +82,9 @@ var copilotHooks = []struct {
 	{"agentStop", alert.EventDone, ""},
 	{"notification", alert.EventWaiting, strings.Join(copilotWaiting, "|")},
 	{"errorOccurred", alert.EventError, ""},
+	// The start hooks (SPEC-Integrations-001 D16): the prompt, and every tool call.
+	{"userPromptSubmitted", alert.EventRunning, ""},
+	{"preToolUse", alert.EventRunning, ""},
 }
 
 type copilotHook struct {
@@ -94,9 +97,11 @@ type copilotHook struct {
 type copilotFile struct {
 	Version int `json:"version"`
 	Hooks   struct {
-		AgentStop     []copilotHook `json:"agentStop"`
-		Notification  []copilotHook `json:"notification"`
-		ErrorOccurred []copilotHook `json:"errorOccurred"`
+		AgentStop           []copilotHook `json:"agentStop"`
+		Notification        []copilotHook `json:"notification"`
+		ErrorOccurred       []copilotHook `json:"errorOccurred"`
+		UserPromptSubmitted []copilotHook `json:"userPromptSubmitted"`
+		PreToolUse          []copilotHook `json:"preToolUse"`
 	} `json:"hooks"`
 }
 
@@ -104,7 +109,7 @@ type copilotFile struct {
 func (copilotCLI) content(cmd setup.HookCommand) []byte {
 	var f copilotFile
 	f.Version = 1
-	lists := []*[]copilotHook{&f.Hooks.AgentStop, &f.Hooks.Notification, &f.Hooks.ErrorOccurred}
+	lists := []*[]copilotHook{&f.Hooks.AgentStop, &f.Hooks.Notification, &f.Hooks.ErrorOccurred, &f.Hooks.UserPromptSubmitted, &f.Hooks.PreToolUse}
 	for i, h := range copilotHooks {
 		argv := cmd.Argv(copilotCLIID, h.event)
 		*lists[i] = []copilotHook{{Type: "command", Matcher: h.matcher, Exec: argv[0], Args: argv[1:]}}
@@ -129,7 +134,9 @@ var copilotOwn = func() ownFile {
 		},
 	}
 	for _, h := range copilotHooks {
-		o.events = append(o.events, h.event)
+		if !slices.Contains(o.events, h.event) {
+			o.events = append(o.events, h.event)
+		}
 		o.hooks = append(o.hooks, h.name+" hook: "+strings.Join(alert.NotifyArgs(copilotCLIID, h.event), " "))
 	}
 	return o

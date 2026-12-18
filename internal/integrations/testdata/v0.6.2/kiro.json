@@ -1,0 +1,23 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "agentbell-done",
+      "trigger": "Stop",
+      "action": {
+        "type": "command",
+        "command": "agentbell notify --agent kiro --event done"
+      },
+      "timeout": 10
+    },
+    {
+      "name": "agentbell-waiting",
+      "trigger": "PermissionRequest",
+      "action": {
+        "type": "command",
+        "command": "agentbell notify --agent kiro --event waiting"
+      },
+      "timeout": 10
+    }
+  ]
+}

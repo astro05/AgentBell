@@ -22,4 +22,14 @@ timeout = 10
 event = "StopFailure"
 command = "agentbell notify --agent kimi-code --event error"
 timeout = 10
+
+[[hooks]]
+event = "UserPromptSubmit"
+command = "agentbell notify --agent kimi-code --event running"
+timeout = 10
+
+[[hooks]]
+event = "PreToolUse"
+command = "agentbell notify --agent kimi-code --event running"
+timeout = 10
 # <<< agentbell <<<

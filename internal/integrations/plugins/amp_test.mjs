@@ -51,7 +51,7 @@ test("SPEC-Integrations-001-AC-45 Amp: agent.end done and error alert, cancelled
       handlers[name] = handler;
     },
   });
-  assert.deepEqual(Object.keys(handlers), ["agent.end"]);
+  assert.deepEqual(Object.keys(handlers), ["agent.end", "agent.start", "tool.call"]);
   for (const status of ["done", "error", "cancelled"]) {
     const result = handlers["agent.end"]({ thread: { id: "T-1" }, message: "ok", id: "m-1", status, messages: [] }, {});
     assert.equal(result, undefined);
@@ -96,5 +96,24 @@ test("SPEC-Integrations-001-AC-45 Amp: an Amp without agent.end doesn't stop the
     }),
   );
   assert.doesNotThrow(() => plugin({}));
+  assert.deepEqual(printed, []);
+});
+
+test("SPEC-Integrations-001-AC-57 Amp: agent.start and tool.call report running with the thread; tool.call decides nothing", () => {
+  calls.length = 0;
+  const handlers = {};
+  plugin({ system: { workspaceRoot: "file:///w/amp" }, helpers, on(name, handler) { handlers[name] = handler; } });
+  assert.equal(handlers["agent.start"]({ thread: { id: "T-3" }, id: "m-2", message: "go" }, {}), undefined);
+  const before = Date.now();
+  assert.equal(handlers["tool.call"]({ thread: { id: "T-3" }, tool: "Bash", input: { cmd: "ls" } }, {}), undefined);
+  assert.ok(Date.now() - before < 100, "tool.call returns at once");
+  const running = JSON.stringify({ session: "T-3", message: "", cwd: "/w/amp" });
+  assert.deepEqual(
+    calls.map((c) => [c.file, ...c.args]),
+    [
+      [exe, "notify", "--agent", "amp", "--event", "running", running],
+      [exe, "notify", "--agent", "amp", "--event", "running", running],
+    ],
+  );
   assert.deepEqual(printed, []);
 });

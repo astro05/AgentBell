@@ -1,5 +1,6 @@
 // AgentBell plugin: managed by agentbell setup; remove with agentbell uninstall.
-// It tells AgentBell when Amp's agent ends a turn: done, or error (SPEC-Integrations-001 D10).
+// It tells AgentBell when Amp's agent ends a turn: done, or error (SPEC-Integrations-001 D10);
+// and when it starts one or calls a tool: running (D16). It never decides anything for Amp.
 import { spawn } from "node:child_process";
 
 const exe = AGENTBELL_EXE;
@@ -30,20 +31,34 @@ function notify(event, session, cwd) {
   }
 }
 
-export default function (amp) {
+// on subscribes handler to Amp's event name; an Amp without that event leaves the others working.
+function on(amp, name, handler) {
   try {
-    amp.on("agent.end", (event) => {
+    amp.on(name, (event) => {
       try {
-        const status = event && event.status;
-        if (status === "cancelled") {
-          return; // the user stopped the turn
-        }
-        notify(status === "error" ? "error" : "done", event && event.thread && event.thread.id, folder(amp));
+        handler(event);
       } catch {
         // never into Amp
       }
+      return undefined; // tool.call: no decision, Amp goes on as it would
     });
   } catch {
-    // an Amp without this event: the plugin does nothing
+    // an Amp without this event: nothing for it
   }
+}
+
+function thread(event) {
+  return event && event.thread && event.thread.id;
+}
+
+export default function (amp) {
+  on(amp, "agent.end", (event) => {
+    const status = event && event.status;
+    if (status === "cancelled") {
+      return; // the user stopped the turn
+    }
+    notify(status === "error" ? "error" : "done", thread(event), folder(amp));
+  });
+  on(amp, "agent.start", (event) => notify("running", thread(event), folder(amp)));
+  on(amp, "tool.call", (event) => notify("running", thread(event), folder(amp)));
 }

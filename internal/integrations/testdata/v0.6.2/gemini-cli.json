@@ -1,0 +1,27 @@
+{
+  "hooks": {
+    "AfterAgent": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agentbell notify --agent gemini-cli --event done",
+            "timeout": 10000
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "ToolPermission",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agentbell notify --agent gemini-cli --event waiting",
+            "timeout": 10000
+          }
+        ]
+      }
+    ]
+  }
+}

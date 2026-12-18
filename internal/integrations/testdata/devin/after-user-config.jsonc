@@ -25,6 +25,28 @@
           }
         ]
       }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agentbell notify --agent devin --event running",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agentbell notify --agent devin --event running",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

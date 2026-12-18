@@ -62,6 +62,8 @@ func TestCodex(t *testing.T) {
 		wantSummary := []string{
 			"add Stop hook: notify --agent codex --event done",
 			"add PermissionRequest hook: notify --agent codex --event waiting",
+			"add UserPromptSubmit hook: notify --agent codex --event running",
+			"add PreToolUse hook: notify --agent codex --event running",
 		}
 
 		// What setup makes of the user's hooks.json, to the byte.
@@ -119,7 +121,9 @@ func TestCodex(t *testing.T) {
 		// removes the block (Q6). AgentBell's Stop group is the second of config.toml's list.
 		cfgPath := filepath.Join(home, ".codex", "config.toml")
 		records := "\n[hooks.state.'" + cfgPath + ":stop:1:0']\ntrusted_hash = \"sha256:02\"\n\n" +
-			"[hooks.state.'" + cfgPath + ":permission_request:0:0']\ntrusted_hash = \"sha256:03\"\n"
+			"[hooks.state.'" + cfgPath + ":permission_request:0:0']\ntrusted_hash = \"sha256:03\"\n\n" +
+			"[hooks.state.'" + cfgPath + ":user_prompt_submit:0:0']\ntrusted_hash = \"sha256:04\"\n\n" +
+			"[hooks.state.'" + cfgPath + ":pre_tool_use:0:0']\ntrusted_hash = \"sha256:05\"\n"
 		installed, err := os.ReadFile(cfgPath)
 		if err != nil {
 			t.Fatal(err)
@@ -279,15 +283,15 @@ func TestCodex(t *testing.T) {
 		record := func(key, hash string) string {
 			return "[hooks.state.'" + key + "']\ntrusted_hash = \"" + hash + "\"\n"
 		}
-		trust(record(file+":stop:0:0", "sha256:01"), record(file+":stop:1:0", "sha256:02"), record(file+":permission_request:0:0", "sha256:03"))
+		trust(record(file+":stop:0:0", "sha256:01"), record(file+":stop:1:0", "sha256:02"), record(file+":permission_request:0:0", "sha256:03"), record(file+":user_prompt_submit:0:0", "sha256:04"), record(file+":pre_tool_use:0:0", "sha256:05"))
 		if st := codex.Check(ctx, sys, cmd); st.State != setup.HookInstalled || len(st.Notes) != 0 {
 			t.Errorf("with both hooks trusted Check is %q with notes %q; want installed and no note", st.State, st.Notes)
 		}
-		trust(record(file+":stop:0:0", "sha256:01"), record(file+":permission_request:0:0", "sha256:03"))
+		trust(record(file+":stop:0:0", "sha256:01"), record(file+":permission_request:0:0", "sha256:03"), record(file+":user_prompt_submit:0:0", "sha256:04"), record(file+":pre_tool_use:0:0", "sha256:05"))
 		if st := codex.Check(ctx, sys, cmd); st.State != setup.HookNeedsTrust {
 			t.Errorf("with only the user's Stop hook trusted Check is %q; want needs-trust", st.State)
 		}
-		trust(record(file+":stop:1:0", ""), record(file+":permission_request:0:0", "sha256:03"))
+		trust(record(file+":stop:1:0", ""), record(file+":permission_request:0:0", "sha256:03"), record(file+":user_prompt_submit:0:0", "sha256:04"), record(file+":pre_tool_use:0:0", "sha256:05"))
 		if st := codex.Check(ctx, sys, cmd); st.State != setup.HookNeedsTrust {
 			t.Errorf("with an empty hash Check is %q; want needs-trust", st.State)
 		}
@@ -295,7 +299,7 @@ func TestCodex(t *testing.T) {
 		windows := sys
 		windows.GOOS = "windows"
 		odd := `\\?\` + strings.ToUpper(file)
-		trust(record(odd+":stop:1:0", "sha256:02"), record(odd+":permission_request:0:0", "sha256:03"))
+		trust(record(odd+":stop:1:0", "sha256:02"), record(odd+":permission_request:0:0", "sha256:03"), record(odd+":user_prompt_submit:0:0", "sha256:04"), record(odd+":pre_tool_use:0:0", "sha256:05"))
 		if st := codex.Check(ctx, windows, cmd); st.State != setup.HookInstalled {
 			t.Errorf("with the records' paths as Codex writes them on Windows Check is %q; want installed", st.State)
 		}
@@ -305,7 +309,7 @@ func TestCodex(t *testing.T) {
 			t.Logf("no link on this machine (%v): the linked path is not tested", err)
 		} else {
 			via := filepath.Join(linked, "hooks.json")
-			trust(record(via+":stop:1:0", "sha256:02"), record(via+":permission_request:0:0", "sha256:03"))
+			trust(record(via+":stop:1:0", "sha256:02"), record(via+":permission_request:0:0", "sha256:03"), record(via+":user_prompt_submit:0:0", "sha256:04"), record(via+":pre_tool_use:0:0", "sha256:05"))
 			if st := codex.Check(ctx, sys, cmd); st.State != setup.HookInstalled {
 				t.Errorf("with the records' paths through a link Check is %q; want installed", st.State)
 			}

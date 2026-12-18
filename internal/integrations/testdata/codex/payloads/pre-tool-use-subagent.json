@@ -1,0 +1,1 @@
+{"session_id":"cx-1","transcript_path":"/tmp/t.jsonl","cwd":"/work","hook_event_name":"PreToolUse","model":"gpt-5.5","turn_id":"t2","agent_id":"worker-1","tool_name":"shell","tool_input":{"command":"ls"}}

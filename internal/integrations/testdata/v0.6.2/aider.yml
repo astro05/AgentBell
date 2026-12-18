@@ -1,0 +1,4 @@
+# >>> agentbell >>>
+notifications: true
+notifications-command: agentbell notify --agent aider --event waiting
+# <<< agentbell <<<

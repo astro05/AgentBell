@@ -37,6 +37,28 @@
         ]
       }
     ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agentbell notify --agent qwen-code --event running",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agentbell notify --agent qwen-code --event running",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
   },
   "model": { "name": "qwen3-coder-plus" },
 }

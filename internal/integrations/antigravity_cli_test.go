@@ -31,8 +31,8 @@ func TestAntigravityCLI(t *testing.T) {
 		put(t, home, map[string][]byte{hooks: testdata(t, "antigravity-cli/user-hooks.json")})
 		sys := system(home, nil)
 		changes, err := agy.Install(ctx, sys, cmd)
-		if err != nil || len(changes) != 1 || !slices.Equal(changes[0].Summary, []string{"add Stop hook: notify --agent antigravity-cli"}) {
-			t.Fatalf("Install: %v, changes %+v; want one change adding the Stop hook without an Event", err, changes)
+		if err != nil || len(changes) != 1 || !slices.Equal(changes[0].Summary, []string{"add Stop hook: notify --agent antigravity-cli", "add PreInvocation hook: notify --agent antigravity-cli --event running", "add PreToolUse hook: notify --agent antigravity-cli --event running"}) {
+			t.Fatalf("Install: %v, changes %+v; want one change adding the Stop hook without an Event and the two start hooks", err, changes)
 		}
 		golden(t, "antigravity-cli/after-user-hooks.json", changes[0].After)
 		if !strings.Contains(string(changes[0].After), `"command": "agentbell notify --agent antigravity-cli",`) {

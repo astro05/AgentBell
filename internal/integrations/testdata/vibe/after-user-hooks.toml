@@ -34,4 +34,16 @@ type = "notification"
 match = "turn_failed"
 command = "agentbell notify --agent vibe --event error"
 timeout = 10
+
+[[hooks]]
+name = "agentbell-running-prompt"
+type = "pre_agent"
+command = "agentbell notify --agent vibe --event running"
+timeout = 10
+
+[[hooks]]
+name = "agentbell-running-tool"
+type = "pre_tool"
+command = "agentbell notify --agent vibe --event running"
+timeout = 10
 # <<< agentbell <<<

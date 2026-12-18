@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/astro05/AgentBell/internal/alert"
 	"github.com/astro05/AgentBell/internal/cli/ui"
 	"github.com/astro05/AgentBell/internal/setup"
 	"github.com/astro05/AgentBell/internal/setup/edit"
@@ -59,6 +60,48 @@ func TestStatus(t *testing.T) {
 		}
 		if doc := b.status(t); doc.Problems != 0 {
 			t.Errorf("status after setup counts %d problems; want none", doc.Problems)
+		}
+	})
+}
+
+func TestStatusRunning(t *testing.T) {
+	t.Run("SPEC-Setup-001-AC-49 an Agent set up before start hooks is partial; one that can't report running has no running key", func(t *testing.T) {
+		start := fakeJSON() // set up by a version before start hooks: done, waiting and error
+		start.Only = []alert.Event{alert.EventDone, alert.EventWaiting, alert.EventError}
+		other := fakeLine() // offers no running, as Aider and Cline
+		b := newBox(t, start, other)
+		if got := b.run(t, "setup", "--agents", "fake-json,fake-line", "--yes"); got.exit != 0 {
+			t.Fatalf("setup: exit %d, stderr %q", got.exit, got.stderr)
+		}
+		// This version offers running too.
+		start.Only = append(start.Only, alert.EventRunning)
+
+		doc := b.status(t)
+		byID := map[string]int{}
+		for i, a := range doc.Agents {
+			byID[a.ID] = i
+		}
+		a := doc.Agents[byID["fake-json"]]
+		if a.Hook != "partial" || a.Events["running"] != "absent" || a.Events["done"] != "installed" {
+			t.Errorf("fake-json: hook %q, events %v; want partial, running absent, done installed", a.Hook, a.Events)
+		}
+		o := doc.Agents[byID["fake-line"]]
+		if _, has := o.Events["running"]; o.Hook != "installed" || has {
+			t.Errorf("fake-line: hook %q, events %v; want installed and no running key", o.Hook, o.Events)
+		}
+		text := b.run(t, "status")
+		if !strings.Contains(text.stdout, "Fake JSON  some events have no hook") || !strings.Contains(text.stdout, "agentbell setup --agents fake-json") {
+			t.Errorf("status:\n%s\nwant the Next steps line of EC-30 for Fake JSON", text.stdout)
+		}
+		if strings.Contains(text.stdout, "Fake Line  some events") {
+			t.Errorf("status:\n%s\nwant no Next steps line for Fake Line", text.stdout)
+		}
+		// setup adds the start hook only.
+		if got := b.run(t, "setup", "--agents", "fake-json", "--yes"); got.exit != 0 {
+			t.Fatalf("setup: exit %d, stderr %q", got.exit, got.stderr)
+		}
+		if st := b.state(start); st.State != setup.HookInstalled || st.Events[alert.EventRunning] != setup.HookInstalled {
+			t.Errorf("after setup Check is %q with events %v; want installed, running too", st.State, st.Events)
 		}
 	})
 }

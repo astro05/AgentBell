@@ -34,6 +34,28 @@
         ]
       }
     ],
+    "BeforeAgent": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agentbell notify --agent gemini-cli --event running",
+            "timeout": 10000
+          }
+        ]
+      }
+    ],
+    "BeforeTool": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agentbell notify --agent gemini-cli --event running",
+            "timeout": 10000
+          }
+        ]
+      }
+    ],
   },
   "theme": "GitHub",
 }

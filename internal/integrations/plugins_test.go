@@ -30,9 +30,12 @@ func TestPlugins(t *testing.T) {
 	}
 	// A path with a quote, backslashes and a letter outside ASCII (EC-18).
 	exe := `C:\Users\Jo"sé\agentbell.exe`
-	for _, tc := range []struct{ name, id, test string }{
-		{"SPEC-Integrations-001-AC-44 the OpenCode plugin in fake OpenCode 1 and 2 hosts", "opencode", "opencode_test.mjs"},
-		{"SPEC-Integrations-001-AC-45 the Amp plugin in a fake Amp host", "amp", "amp_test.mjs"},
+	// Each runs the tests of the file whose names carry its AC.
+	for _, tc := range []struct{ name, id, test, ac string }{
+		{"SPEC-Integrations-001-AC-44 the OpenCode plugin in fake OpenCode 1 and 2 hosts", "opencode", "opencode_test.mjs", "AC-44"},
+		{"SPEC-Integrations-001-AC-45 the Amp plugin in a fake Amp host", "amp", "amp_test.mjs", "AC-45"},
+		{"SPEC-Integrations-001-AC-57 the OpenCode plugin reports running, and its before-tool hook decides nothing", "opencode", "opencode_test.mjs", "AC-57"},
+		{"SPEC-Integrations-001-AC-57 the Amp plugin reports running, and its tool.call handler decides nothing", "amp", "amp_test.mjs", "AC-57"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			changes, err := integration(t, tc.id).Install(context.Background(), system(t.TempDir(), nil), setup.HookCommand{Exe: exe})
@@ -44,10 +47,12 @@ func TestPlugins(t *testing.T) {
 			put(t, dir, map[string][]byte{"agentbell.js": changes[0].After, "package.json": []byte(`{"type": "module"}` + "\n")})
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			run := exec.CommandContext(ctx, node, "--test", filepath.Join("plugins", tc.test))
+			run := exec.CommandContext(ctx, node, "--test", "--test-reporter=tap", "--test-name-pattern", "SPEC-Integrations-001-"+tc.ac+" ", filepath.Join("plugins", tc.test))
 			run.Env = append(os.Environ(), "AGENTBELL_PLUGIN="+plugin, "AGENTBELL_EXE="+exe)
 			if out, err := run.CombinedOutput(); err != nil {
 				t.Errorf("node --test %s: %v\n%s", tc.test, err, out)
+			} else if !bytes.Contains(out, []byte("# pass ")) || bytes.Contains(out, []byte("# pass 0\n")) {
+				t.Errorf("node --test %s ran no test of %s:\n%s", tc.test, tc.ac, out)
 			}
 		})
 	}

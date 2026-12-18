@@ -49,15 +49,29 @@ func (v vibe) Detect(ctx context.Context, sys setup.System) setup.Detection {
 	return detectDir(ctx, sys, "vibe", []string{"vibe", "--version"}, v.dir(sys))
 }
 
-// vibeHooks are AgentBell's entries: Vibe's notification, the entry's name, and the Event.
-var vibeHooks = []struct {
-	match, name string
-	event       alert.Event
-}{
-	{"turn_completed", "agentbell-done", alert.EventDone},
-	{"approval_requested", "agentbell-waiting", alert.EventWaiting},
-	{"question_asked", "agentbell-question", alert.EventWaiting},
-	{"turn_failed", "agentbell-error", alert.EventError},
+// vibeHooks are AgentBell's entries: Vibe's hook type, its notification (none for the other
+// types), the entry's name, and the Event.
+type vibeHook struct {
+	typ, match, name string
+	event            alert.Event
+}
+
+var vibeHooks = []vibeHook{
+	{"notification", "turn_completed", "agentbell-done", alert.EventDone},
+	{"notification", "approval_requested", "agentbell-waiting", alert.EventWaiting},
+	{"notification", "question_asked", "agentbell-question", alert.EventWaiting},
+	{"notification", "turn_failed", "agentbell-error", alert.EventError},
+	// The start hooks (SPEC-Integrations-001 D16): once per turn, and every tool call, no match.
+	{"pre_agent", "", "agentbell-running-prompt", alert.EventRunning},
+	{"pre_tool", "", "agentbell-running-tool", alert.EventRunning},
+}
+
+// what is the entry's name in a summary: its notification, else its hook type.
+func (h vibeHook) what() string {
+	if h.match != "" {
+		return h.match
+	}
+	return h.typ
 }
 
 // vibeTimeout is how long Vibe lets the Hook run, in seconds.
@@ -69,17 +83,20 @@ func (vibe) body(cmd setup.HookCommand) string {
 		if i > 0 {
 			b.WriteString("\n")
 		}
-		fmt.Fprintf(&b, "[[hooks]]\nname = %q\ntype = \"notification\"\nmatch = %q\ncommand = %s\ntimeout = %d\n",
-			h.name, h.match, strconv.Quote(cmd.Line(vibeID, h.event)), vibeTimeout)
+		fmt.Fprintf(&b, "[[hooks]]\nname = %q\ntype = %q\n", h.name, h.typ)
+		if h.match != "" {
+			fmt.Fprintf(&b, "match = %q\n", h.match)
+		}
+		fmt.Fprintf(&b, "command = %s\ntimeout = %d\n", strconv.Quote(cmd.Line(vibeID, h.event)), vibeTimeout)
 	}
 	return b.String()
 }
 
 var vibeBlock = func() blockFile {
 	b := blockFile{format: edit.FormatTOML, pos: edit.BlockAtEnd, check: edit.CheckTOML, mode: 0o644,
-		events: []alert.Event{alert.EventDone, alert.EventWaiting, alert.EventError}}
+		events: []alert.Event{alert.EventDone, alert.EventWaiting, alert.EventError, alert.EventRunning}}
 	for _, h := range vibeHooks {
-		b.hooks = append(b.hooks, h.match+" hook: "+strings.Join(alert.NotifyArgs(vibeID, h.event), " "))
+		b.hooks = append(b.hooks, h.what()+" hook: "+strings.Join(alert.NotifyArgs(vibeID, h.event), " "))
 	}
 	return b
 }()

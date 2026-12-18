@@ -14,8 +14,10 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/astro05/AgentBell/internal/alert"
+	"github.com/astro05/AgentBell/internal/applog"
 	"github.com/astro05/AgentBell/internal/cli"
 	"github.com/astro05/AgentBell/internal/platform"
 )
@@ -25,6 +27,13 @@ const (
 	codeRunStart    = "E_RUN_START"
 	exitCantStart   = 127
 	exitInterrupted = 130
+)
+
+// How long the Wrapper lets its running Dispatch go on (D25): reading the child's process before
+// it waits for the child, and the whole Dispatch before it exits.
+const (
+	runningProcWait = 100 * time.Millisecond
+	runningWait     = time.Second
 )
 
 // agentID is the form of an Agent ID (SPEC-Integrations-001 §3.1).
@@ -73,7 +82,19 @@ func (s *Setup) run(ctx context.Context, env cli.Env, agent string, args []strin
 	if err := cmd.Start(); err != nil {
 		return &cli.Error{Code: codeRunStart, Exit: exitCantStart, Message: fmt.Sprintf("can't start %s: %s", args[0], startProblem(args[0], err))}
 	}
+	session := fmt.Sprintf("run-%d", os.Getpid())
+	child, sent := s.sendRunning(ctx, env, agent, session, cmd)
+	// The child's start time is read while it runs: a child that ends at once is still there.
+	select {
+	case <-child:
+	case <-time.After(runningProcWait):
+	}
 	_ = cmd.Wait() // the exit is read from the process state; a copy error of a stream adds nothing
+	select {
+	case <-sent:
+	case <-time.After(runningWait):
+		logRunning(env, agent, "still sending after "+runningWait.String())
+	}
 	code, interrupted := platform.ExitOf(cmd.ProcessState)
 	switch {
 	case interrupted:
@@ -86,8 +107,39 @@ func (s *Setup) run(ctx context.Context, env cli.Env, agent string, args []strin
 	if code != 0 {
 		event = alert.EventError
 	}
-	s.deps.Dispatch(ctx, env, alert.Request{Agent: agent, Event: event, Session: fmt.Sprintf("run-%d", os.Getpid())})
+	s.deps.Dispatch(ctx, env, alert.Request{Agent: agent, Event: event, Session: session})
 	return exitWith(code)
+}
+
+// sendRunning gives the running Event of the Wrapper's child in the background (D25, INV-12):
+// child is closed once the child's process has been read, sent once Dispatch has returned. A
+// failure is logged and changes nothing.
+func (s *Setup) sendRunning(ctx context.Context, env cli.Env, agent, session string, cmd *exec.Cmd) (child, sent <-chan struct{}) {
+	read, done := make(chan struct{}), make(chan struct{})
+	pid := cmd.Process.Pid
+	go func() {
+		defer close(done)
+		// A child that has already ended has no start time to read: without one, it is gone
+		// (platform.Alive), as it is.
+		p, err := platform.ProcOf(pid)
+		if err != nil {
+			p = platform.Proc{PID: pid, Exe: filepath.Base(cmd.Path)}
+		}
+		r := alert.Request{Agent: agent, Event: alert.EventRunning, Session: session, Process: &p}
+		close(read)
+		if outcome := s.deps.Dispatch(ctx, env, r); outcome == alert.OutcomeFailed {
+			logRunning(env, agent, string(outcome))
+		}
+	}()
+	return read, done
+}
+
+// logRunning logs that the Wrapper's running Event didn't go through.
+func logRunning(env cli.Env, agent, outcome string) {
+	if env.Log == nil {
+		return
+	}
+	env.Log.Write(applog.Record{Level: applog.Warn, Cmd: "run", Agent: agent, Event: string(alert.EventRunning), Outcome: outcome})
 }
 
 // exitWith is the result of a command that ended with code.

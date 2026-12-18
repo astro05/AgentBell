@@ -105,6 +105,7 @@ var eventKeys = map[alert.Event]string{
 	alert.EventDone:    "Stop",
 	alert.EventWaiting: "Notification",
 	alert.EventError:   "StopFailure",
+	alert.EventRunning: "UserPromptSubmit",
 }
 
 // entry is one Hook of a Fake in a JSON file.

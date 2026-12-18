@@ -70,6 +70,9 @@ var geminiGroups = hookGroups{
 	lists: []hookList{
 		{alert.EventDone, "AfterAgent", "", false},
 		{alert.EventWaiting, "Notification", "ToolPermission", false},
+		// The start hooks (SPEC-Integrations-001 D16): the prompt, and every tool call, no matcher.
+		{alert.EventRunning, "BeforeAgent", "", false},
+		{alert.EventRunning, "BeforeTool", "", false},
 	},
 	entry: func(cmd setup.HookCommand, l hookList) []byte {
 		return compact(hookGroup{Matcher: l.matcher, Hooks: []groupHook{{Type: "command", Command: cmd.Line(geminiCLIID, l.event), Timeout: geminiTimeout}}})
