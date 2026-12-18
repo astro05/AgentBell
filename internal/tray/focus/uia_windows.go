@@ -36,6 +36,7 @@ const (
 	treeScopeDescendants = 4
 	propControlType      = 30003 // UIA_ControlTypePropertyId
 	propClassName        = 30012 // UIA_ClassNamePropertyId
+	controlTypeTab       = 50018 // UIA_TabControlTypeId
 	controlTypeTabItem   = 50019 // UIA_TabItemControlTypeId
 	patternSelectionItem = 10010 // UIA_SelectionItemPatternId
 	vtI4                 = 3
@@ -51,10 +52,12 @@ const (
 const (
 	slotRelease = 2
 
+	slotCompareElements         = 3  // IUIAutomation
 	slotElementFromHandle       = 6  // IUIAutomation
 	slotCreatePropertyCondition = 23 // IUIAutomation
 
 	slotSetFocus          = 3  // IUIAutomationElement
+	slotFindFirst         = 5  // IUIAutomationElement
 	slotFindAll           = 6  // IUIAutomationElement
 	slotGetCurrentPattern = 16 // IUIAutomationElement
 	slotCurrentName       = 23 // IUIAutomationElement
@@ -109,8 +112,34 @@ func selectPaneNamed(win windows.HWND, name string, mark func()) bool {
 }
 
 // uia is UI Automation on the window of one Windows Terminal, with the two conditions used.
+// The tabs are looked for in the tab strip, tabs: in a tenth of the time the whole window takes.
 type uia struct {
-	window, isTab, isPane *comObject
+	auto, window, tabs, isTab, isPane *comObject
+}
+
+// How long Windows Terminal is given to show a title on a tab, and a tab's panes, before the
+// search moves on. Both take 5 to 40 ms; the search looks again as soon as it can. Once a pane
+// is made active, its tab's name changes at once to that pane's title: a name other than the
+// marker ends the wait early.
+const (
+	titleWait = 100 * time.Millisecond
+	paneWait  = 150 * time.Millisecond
+	tabWait   = 200 * time.Millisecond
+)
+
+// within looks, by ok, as often as it can until ok says yes or the time is up. Before each
+// look it calls mark: the Agent may change its title meanwhile.
+func within(d time.Duration, mark func(), ok func() bool) bool {
+	for end := time.Now().Add(d); ; {
+		mark()
+		if ok() {
+			return true
+		}
+		if !time.Now().Before(end) {
+			return false
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 func uiaSelect(win windows.HWND, name string, mark func()) bool {
@@ -125,7 +154,7 @@ func uiaSelect(win windows.HWND, name string, mark func()) bool {
 		return false
 	}
 	defer auto.release()
-	var u uia
+	u := uia{auto: auto}
 	if auto.call(slotElementFromHandle, uintptr(win), uintptr(unsafe.Pointer(&u.window))) < 0 || u.window == nil {
 		return false
 	}
@@ -146,23 +175,36 @@ func uiaSelect(win windows.HWND, name string, mark func()) bool {
 		return false
 	}
 	defer u.isPane.release()
+	u.tabs = u.window
+	tabView := variant{vt: vtI4, val: controlTypeTab}
+	var isTabView, strip *comObject
+	if auto.call(slotCreatePropertyCondition, propControlType, uintptr(unsafe.Pointer(&tabView)), uintptr(unsafe.Pointer(&isTabView))) >= 0 && isTabView != nil {
+		if u.window.call(slotFindFirst, treeScopeDescendants, uintptr(unsafe.Pointer(isTabView)), uintptr(unsafe.Pointer(&strip))) >= 0 && strip != nil {
+			u.tabs = strip
+			defer strip.release()
+		}
+		isTabView.release()
+	}
 
 	// The pane is the active one of its tab, whose name is then the pane's: it shows up within
 	// a moment of being marked.
-	for end := time.Now().Add(400 * time.Millisecond); time.Now().Before(end); {
-		mark() // again each time: the Agent may change its title meanwhile
-		time.Sleep(50 * time.Millisecond)
-		if u.selectTab(name) {
-			return true
-		}
+	if within(titleWait, mark, func() bool { return u.selectTab(name) }) {
+		return true
 	}
 	// Otherwise it is behind the active pane of its tab.
 	return u.searchTabs(name, mark)
 }
 
+// tabNamed says whether a tab is called name.
+func (u uia) tabNamed(name string) bool {
+	tab := findNamed(u.tabs, u.isTab, name)
+	tab.release()
+	return tab != nil
+}
+
 // selectTab selects the tab called name: the tab whose active pane is called name.
 func (u uia) selectTab(name string) bool {
-	tab := findNamed(u.window, u.isTab, name)
+	tab := findNamed(u.tabs, u.isTab, name)
 	if tab == nil {
 		return false
 	}
@@ -174,7 +216,7 @@ func (u uia) selectTab(name string) bool {
 // selected tab's panes can be seen, so each other tab is selected in turn. The tab that was
 // selected is selected again when none holds the pane.
 func (u uia) searchTabs(name string, mark func()) bool {
-	tabs := findAll(u.window, u.isTab)
+	tabs := findAll(u.tabs, u.isTab)
 	defer releaseAll(tabs)
 	var was *comObject
 	for _, t := range tabs {
@@ -183,15 +225,26 @@ func (u uia) searchTabs(name string, mark func()) bool {
 			break
 		}
 	}
-	if was != nil && u.searchPanes(name, mark) {
+	if was != nil && u.searchPanes(was, name, mark) {
 		return true
 	}
 	for _, t := range tabs {
-		if t == was || !selectItem(t) {
+		if t == was {
 			continue
 		}
-		time.Sleep(100 * time.Millisecond) // for the tab's panes to come into the tree
-		if u.searchPanes(name, mark) {
+		before := u.firstPane()
+		if !selectItem(t) {
+			before.release()
+			continue
+		}
+		// The tab's panes come into the tree in place of the last tab's.
+		within(tabWait, func() {}, func() bool {
+			p := u.firstPane()
+			defer p.release()
+			return p != nil && !u.same(p, before)
+		})
+		before.release()
+		if u.tabNamed(name) || u.searchPanes(t, name, mark) {
 			return true
 		}
 	}
@@ -201,9 +254,9 @@ func (u uia) searchTabs(name string, mark func()) bool {
 	return false
 }
 
-// searchPanes makes each pane of the selected tab its active one in turn, until the tab is
-// called name. When none is, the pane that was active is made active again.
-func (u uia) searchPanes(name string, mark func()) bool {
+// searchPanes makes each pane of the selected tab, tab, its active one in turn, until the tab
+// is called name. When none is, the pane that was active is made active again.
+func (u uia) searchPanes(tab *comObject, name string, mark func()) bool {
 	panes := findAll(u.window, u.isPane)
 	defer releaseAll(panes)
 	if len(panes) < 2 {
@@ -216,22 +269,45 @@ func (u uia) searchPanes(name string, mark func()) bool {
 		}
 	}
 	for _, p := range panes {
-		if p == active || p.call(slotSetFocus) < 0 {
+		if p == active {
 			continue
 		}
-		for range 3 {
-			mark()
-			time.Sleep(50 * time.Millisecond)
-			if tab := findNamed(u.window, u.isTab, name); tab != nil {
-				tab.release()
-				return true
-			}
+		was := nameOf(tab)
+		if p.call(slotSetFocus) < 0 {
+			continue
+		}
+		moved := false
+		within(paneWait, mark, func() bool {
+			now := nameOf(tab)
+			moved = now != was
+			return moved
+		})
+		if moved && nameOf(tab) == name {
+			return true
 		}
 	}
 	if active != nil {
 		active.call(slotSetFocus)
 	}
 	return false
+}
+
+// firstPane is the first pane in the tree; nil when none. The caller releases it.
+func (u uia) firstPane() *comObject {
+	var p *comObject
+	if u.window.call(slotFindFirst, treeScopeDescendants, uintptr(unsafe.Pointer(u.isPane)), uintptr(unsafe.Pointer(&p))) < 0 {
+		return nil
+	}
+	return p
+}
+
+// same says whether a and b are the same element; b may be nil.
+func (u uia) same(a, b *comObject) bool {
+	if b == nil {
+		return false
+	}
+	var eq int32
+	return u.auto.call(slotCompareElements, uintptr(unsafe.Pointer(a)), uintptr(unsafe.Pointer(b)), uintptr(unsafe.Pointer(&eq))) >= 0 && eq != 0
 }
 
 // selectItem selects a tab.
