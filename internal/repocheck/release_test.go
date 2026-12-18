@@ -74,7 +74,7 @@ func TestReleaseWorkflow(t *testing.T) {
 		}
 
 		checks, release0 := release.Jobs["checks"], release.Jobs["release"]
-		if os := slices.Sorted(slices.Values(checks.Strategy.Matrix.OS)); !slices.Equal(os, []string{"macos-latest", "ubuntu-latest", "windows-latest"}) {
+		if os := slices.Sorted(slices.Values(checks.Strategy.Matrix.OS)); !slices.Equal(os, []string{"macos-15-intel", "ubuntu-latest", "windows-latest"}) {
 			t.Errorf("the checks run on %q; want Windows, macOS and Linux", os)
 		}
 		var all strings.Builder

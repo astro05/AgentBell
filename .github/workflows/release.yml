@@ -19,7 +19,9 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        # macOS on Intel, as in ci.yml: the arm64 pool left this job unassigned twice (run 50347167942).
+        # The darwin/arm64 install is still tried on macos-latest by release-smoke.yml after publishing.
+        os: [windows-latest, macos-15-intel, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
