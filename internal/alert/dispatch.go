@@ -64,6 +64,14 @@ func (a *Alerter) give(env cli.Env, r Request, ignored string, started time.Time
 }
 
 func (a *Alerter) dispatch(env cli.Env, r Request) (Outcome, string) {
+	// The Session state is written first, whatever the settings then decide (D19): the Tray
+	// shows what the Agent does, not what was heard. running ends there (D18).
+	o := a.originOf(env, r.Folder)
+	a.recordSession(env, r, o, env.Now())
+	if r.Event == EventRunning {
+		return OutcomeRecorded, ""
+	}
+
 	// The settings come first, in this order (§3.1): a skipped Alert rings no bell and starts
 	// nothing.
 	c := env.Config
@@ -92,7 +100,7 @@ func (a *Alerter) dispatch(env cli.Env, r Request) (Outcome, string) {
 	}
 	if wantNotification {
 		// Only the foreground knows the Agent's folder and terminal (D13); neither is logged.
-		args = append(args, a.originOf(env, r.Folder).args()...)
+		args = append(args, o.args()...)
 	}
 	code := ""
 	if wantSound && len(a.deps.Players(env)) == 0 {

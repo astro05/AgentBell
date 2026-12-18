@@ -40,6 +40,8 @@ type Alerter struct {
 	start    func(argv, environ []string) error // starts the background alert process
 	bell     func() bool                        // rings the terminal bell; false without a terminal
 	deadline time.Duration                      // how long the background alert process may run
+	// ancestors reads the process table for the Focus target (D21).
+	ancestors func(pid, max int) ([]platform.Proc, error)
 }
 
 // New returns an Alerter that uses d.
@@ -50,7 +52,7 @@ func New(d Deps) *Alerter {
 	if d.Host == nil {
 		d.Host = func(cli.Env) Host { return Host{GOOS: runtime.GOOS} }
 	}
-	return &Alerter{deps: d, start: platform.StartDetached, bell: ringBell, deadline: alertDeadline}
+	return &Alerter{deps: d, start: platform.StartDetached, bell: ringBell, deadline: alertDeadline, ancestors: platform.Ancestors}
 }
 
 // RemoveAppRegistration deletes the Windows app ID that Desktop notifications registered for

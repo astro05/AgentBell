@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -706,6 +707,11 @@ func TestNotifyKeepsThePayloadPrivate(t *testing.T) {
 			if err != nil {
 				return err
 			}
+			if filepath.Base(filepath.Dir(path)) == "sessions" {
+				// The Session state keeps the project and the working folder for the Tray, and
+				// nothing else of the payload (INV-05 since SPEC-Alert-001 0.10.0, Q12).
+				b = withoutOrigin(t, b)
+			}
 			if strings.Contains(path, marker) || bytes.Contains(b, []byte(marker)) {
 				t.Errorf("%s holds the payload's marker", path)
 			}
@@ -755,4 +761,60 @@ func TestNotifyOrigin(t *testing.T) {
 			t.Errorf("the log names the project:\n%s", log)
 		}
 	})
+}
+
+func TestNotifyRunning(t *testing.T) {
+	t.Run("SPEC-Alert-001-AC-63 a running call costs at most 50 ms in the median of 10", func(t *testing.T) {
+		s := withPlayers(t, "pw-play", "afplay")
+		const runs = 10
+		for range runs {
+			r, _ := hook(t, s, func(stdin io.WriteCloser) {
+				_, _ = io.WriteString(stdin, `{"session_id":"s1","hook_event_name":"PreToolUse","cwd":"/w/api"}`)
+				_ = stdin.Close()
+			}, "notify", "--agent", "claude-code", "--event", "running")
+			r.silent(t, "notify --event running")
+		}
+		b, err := os.ReadFile(logFile(s.home))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var took []int
+		for _, line := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
+			if !strings.Contains(line, " cmd=notify ") {
+				continue
+			}
+			if !strings.Contains(line, " event=running outcome=recorded ") {
+				t.Errorf("record %q; want event=running outcome=recorded", line)
+			}
+			_, ms, _ := strings.Cut(line, " duration_ms=")
+			n, err := strconv.Atoi(strings.Fields(ms)[0])
+			if err != nil {
+				t.Fatalf("record %q has no duration_ms", line)
+			}
+			took = append(took, n)
+		}
+		if len(took) != runs {
+			t.Fatalf("%d notify records; want %d", len(took), runs)
+		}
+		slices.Sort(took)
+		median := (took[runs/2-1] + took[runs/2]) / 2
+		t.Logf("notify --event running, %d runs: median %d ms, slowest %d ms", runs, median, took[runs-1])
+		if median > 50 {
+			t.Errorf("the median duration_ms is %d; want at most 50", median)
+		}
+	})
+}
+
+// withoutOrigin is a Session file without its project and folder, the two fields that may hold
+// the Agent's working folder.
+func withoutOrigin(t *testing.T, b []byte) []byte {
+	t.Helper()
+	var session map[string]any
+	if err := json.Unmarshal(b, &session); err != nil {
+		t.Fatalf("a Session file doesn't parse: %v", err)
+	}
+	delete(session, "project")
+	delete(session, "folder")
+	out, _ := json.Marshal(session)
+	return out
 }

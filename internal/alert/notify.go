@@ -28,14 +28,16 @@ func (a *Alerter) notifyCommand() cli.Command {
 		Name:    "notify",
 		Group:   cli.GroupAlerts,
 		Summary: "Give an Alert (the command an Agent's Hook runs)",
-		Usage: `Usage: agentbell notify [--agent <id>] [--event done|waiting|error] [<payload-json>]
+		Usage: `Usage: agentbell notify [--agent <id>] [--event running|done|waiting|error] [<payload-json>]
 
 Gives an Alert for an Agent's Event. An Agent's Hook runs this command; it prints nothing
 and always exits 0. What it did is in the log.
 
 Flags:
   --agent <id>     the Agent the Hook belongs to, e.g. claude-code
-  --event <event>  done, waiting or error; default: what the Agent's payload says, else done
+  --event <event>  running, done, waiting or error; default: what the Agent's payload says,
+                   else done. running gives no Alert: it only records that the Agent started
+                   working, for the tray
 
 The Agent's JSON payload is read from stdin, or taken from the last argument.
 `,

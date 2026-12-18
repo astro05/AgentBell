@@ -17,6 +17,7 @@ import (
 
 	"github.com/astro05/AgentBell/internal/alert"
 	"github.com/astro05/AgentBell/internal/cli"
+	"github.com/astro05/AgentBell/internal/platform"
 )
 
 // fakeMapper is an Integration's EventMapper: it records what Map is given and answers as told.
@@ -55,23 +56,24 @@ func (idlePlayer) Play(context.Context, alert.Sound) error {
 // machine is what one test gives AgentBell: its Integrations, players, environment and stdin.
 type machine struct {
 	mappers    []alert.EventMapper
-	players    []alert.Player         // the usable players; nil: one that is never asked to play
-	noPlayer   bool                   // no usable player
-	notifiers  []alert.Notifier       // the usable notifiers; nil: none
-	broken     bool                   // looking for players panics: a programming mistake
-	deadline   time.Duration          // how long the background alert process may run; 0: as in the product
-	bell       bool                   // there is a terminal whose bell can ring
-	startFails bool                   // the background process can't be started
-	vars       map[string]string      // environment variables
-	config     string                 // the text of the config file; "": there is none
-	stdin      io.Reader              // nil: empty
-	state      string                 // the folder that holds the state folder; "": one of this run's own
-	now        func() time.Time       // the clock; nil: the real one
-	host       *alert.Host            // what the doctor section reads of the machine; nil: this one
-	getwd      func() (string, error) // the folder AgentBell runs in; nil: one that fails, so there is no Origin
-	color      bool                   // stdout is a terminal that shows colour
-	width      int                    // stdout is a terminal this wide; 0: not a terminal
-	stdout     *bytes.Buffer          // where stdout goes, for a test that watches it while it grows; nil: a buffer of its own
+	players    []alert.Player                              // the usable players; nil: one that is never asked to play
+	noPlayer   bool                                        // no usable player
+	notifiers  []alert.Notifier                            // the usable notifiers; nil: none
+	broken     bool                                        // looking for players panics: a programming mistake
+	deadline   time.Duration                               // how long the background alert process may run; 0: as in the product
+	bell       bool                                        // there is a terminal whose bell can ring
+	startFails bool                                        // the background process can't be started
+	vars       map[string]string                           // environment variables
+	config     string                                      // the text of the config file; "": there is none
+	stdin      io.Reader                                   // nil: empty
+	state      string                                      // the folder that holds the state folder; "": one of this run's own
+	now        func() time.Time                            // the clock; nil: the real one
+	host       *alert.Host                                 // what the doctor section reads of the machine; nil: this one
+	getwd      func() (string, error)                      // the folder AgentBell runs in; nil: one that fails, so there is no Origin
+	color      bool                                        // stdout is a terminal that shows colour
+	width      int                                         // stdout is a terminal this wide; 0: not a terminal
+	stdout     *bytes.Buffer                               // where stdout goes, for a test that watches it while it grows; nil: a buffer of its own
+	ancestors  func(pid, max int) ([]platform.Proc, error) // the process table; nil: an empty chain
 }
 
 // ran is what one command did, as far as anyone outside can tell.
@@ -141,6 +143,11 @@ func (m machine) exec(t *testing.T, other func(*alert.Alerter) cli.Command, args
 	if m.deadline != 0 {
 		alerter.SetDeadline(m.deadline)
 	}
+	ancestors := m.ancestors
+	if ancestors == nil {
+		ancestors = func(int, int) ([]platform.Proc, error) { return nil, nil }
+	}
+	alerter.SetAncestors(ancestors)
 	alerter.SetStart(func(argv, _ []string) error {
 		if m.startFails {
 			return errors.New("the program can't be started")

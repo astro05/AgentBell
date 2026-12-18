@@ -2,6 +2,8 @@
 
 package alert
 
+import "github.com/astro05/AgentBell/internal/platform"
+
 // Event is the reason for an Alert.
 type Event string
 
@@ -10,12 +12,13 @@ const (
 	EventDone    Event = "done"    // the Agent finished its turn
 	EventWaiting Event = "waiting" // it needs the user's input or permission
 	EventError   Event = "error"   // it stopped on an error
+	EventRunning Event = "running" // it started working; gives no Alert, only the Session state (D18)
 )
 
 // ParseEvent returns the Event named s: exact, lower case.
 func ParseEvent(s string) (Event, bool) {
 	switch e := Event(s); e {
-	case EventDone, EventWaiting, EventError:
+	case EventDone, EventWaiting, EventError, EventRunning:
 		return e, true
 	}
 	return "", false
@@ -44,7 +47,7 @@ type HookInput struct {
 
 // Mapped is the Alert an EventMapper makes of a hook call.
 type Mapped struct {
-	Event   Event  // required: done, waiting or error
+	Event   Event  // required: running, done, waiting or error
 	Session string // the Agent's session id, or ""
 	Message string // waiting only: the Agent's own short text, or ""
 	Folder  string // the working folder the payload names, as given, or ""; used only when absolute (Origin)
@@ -54,9 +57,10 @@ type Mapped struct {
 type Request struct {
 	Agent   string // AgentID or ""
 	Event   Event
-	Session string // "" if unknown
-	Message string // waiting only; "" if none
-	Folder  string // the Agent's working folder, absolute; "" or a relative path: the folder the caller runs in (Origin)
+	Session string         // "" if unknown
+	Message string         // waiting only; "" if none
+	Folder  string         // the Agent's working folder, absolute; "" or a relative path: the folder the caller runs in (Origin)
+	Process *platform.Proc // the Agent process when the caller knows it (the Wrapper: its child); nil: Dispatch finds it (D21)
 }
 
 // Outcome is what Dispatch did with a Request; it is also the outcome in the log.
@@ -74,4 +78,5 @@ const (
 	OutcomeSkippedDisabled  Outcome = "skipped-disabled"  // sound and desktop notification both off
 	OutcomeSkippedIgnored   Outcome = "skipped-ignored"   // EventMapper.Map returned ok=false
 	OutcomeFailed           Outcome = "failed"            // the background process couldn't start (E_PROCESS_START)
+	OutcomeRecorded         Outcome = "recorded"          // a running Event: Session state written, nothing else (D18)
 )

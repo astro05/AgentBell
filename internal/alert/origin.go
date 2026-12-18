@@ -58,7 +58,7 @@ func IsTerminalApp(name string) bool {
 
 // origin is the Origin of an Alert as _alert gets it: the project, the terminal, and the place
 // that keeps two projects apart in the replacement key.
-type origin struct{ project, terminal, place string }
+type origin struct{ project, terminal, place, folder string }
 
 // originOf works out the Origin of an Alert whose Agent works in folder (§3.1 "Origin"): that
 // folder when it is absolute, else the one this process runs in; the terminal from env.
@@ -71,6 +71,7 @@ func (a *Alerter) originOf(env cli.Env, folder string) origin {
 	}
 	o := origin{terminal: TerminalApp(env.Getenv)}
 	if folder != "" {
+		o.folder = filepath.Clean(folder)
 		o.project, o.place = desktop.Project(folder), desktop.Place(folder)
 	}
 	return o
