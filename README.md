@@ -101,13 +101,40 @@ Afterwards:
 | `agentbell run -- <command>` | Alert when any other command exits |
 | `agentbell help` | List every command; `agentbell help <command>` shows a command's flags and examples |
 
+## Tray
+
+```sh
+agentbell tray
+```
+
+A bell in the taskbar (Windows), the menu bar (macOS) or the panel (Linux) that shows your agents at a glance. It is opt-in: nothing runs until you start it. `agentbell tray --autostart on` starts it when you sign in, and `agentbell tray --stop` closes it.
+
+- The icon counts the agents that are working and those waiting for you, and turns amber when one waits.
+- Its menu lists each agent with its project, its state (running, waiting or done) and how long it has been so. Pick one to bring it forward: **Go to**.
+- From the same menu: mute everything or one project for a while, give a project its own sound, turn the sound or desktop notifications on or off, and run `agentbell doctor`.
+- Clicking a desktop notification goes to its agent too, on Windows, and on Linux while the tray runs.
+
+How far Go to gets depends on where the agent runs:
+
+| Where the agent runs | Go to brings forward |
+|---|---|
+| Classic console (Windows), Terminal.app and iTerm2 (macOS), Konsole (Linux), WezTerm, kitty, tmux | the exact tab or pane |
+| VS Code, Cursor, Windsurf, JetBrains IDEs | the editor window of the project, not its terminal tab |
+| Other terminals on Linux with X11, sway or Hyprland | the terminal window |
+| Windows Terminal, other terminals on macOS | the app; find the tab yourself |
+| GNOME on Wayland | nothing: the system doesn't let other programs bring a window forward |
+
+On macOS, the first Go to into Terminal.app or iTerm2 asks you to let AgentBell control it (System Settings › Privacy & Security › Automation); without that, Go to only brings the app forward. Notifications on macOS can't be clicked through to an agent. On Linux the panel needs StatusNotifierItem support: on GNOME, the AppIndicator extension.
+
 ## Update
 
 ```sh
 agentbell update
 ```
 
-The same on every system. `agentbell update --check` only says whether a newer release exists. The download's checksum is checked before anything is replaced, and your agents' hooks keep working.
+The same on every system. `agentbell update --check` only says whether a newer release exists. The download's checksum is checked before anything is replaced, and your agents' hooks keep working. A running tray is started again from the new version.
+
+To go back to a version without the tray, run `agentbell uninstall --all` with the newer version first, then install the older one and run its `agentbell setup`: the newer hooks would make an older AgentBell alert on every prompt.
 
 ## Uninstall
 
@@ -116,7 +143,7 @@ The same on every system. `agentbell update --check` only says whether a newer r
 | macOS, Linux | `curl -fsSL https://raw.githubusercontent.com/astro05/AgentBell/main/install/install.sh \| sh -s -- --uninstall` |
 | Windows | `$env:AGENTBELL_UNINSTALL=1; irm https://raw.githubusercontent.com/astro05/AgentBell/main/install/install.ps1 \| iex` |
 
-It removes every hook AgentBell added, its settings and logs, the program, and its own PATH line or entry.
+It closes the tray and removes its sign-in entry, then every hook AgentBell added, its settings and logs, the program, and its own PATH line or entry.
 
 ## Agents
 

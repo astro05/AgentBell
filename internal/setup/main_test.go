@@ -75,6 +75,11 @@ type box struct {
 	exe    string // the running program; "": <home>/bin/agentbell, which the box makes
 	onPath bool   // agentbell is found on PATH
 	purged *int   // counts calls of RemoveAppRegistration
+	// tray, when not nil, gets a line for each call of StopTray, RemoveAutostart and
+	// RemoveAppRegistration, with whether the state folder was still there; stopErr and
+	// autostartErr are what the first two return.
+	tray                  *[]string
+	stopErr, autostartErr error
 	// A person at a terminal that reads lines (TerminalLine), who types answer; none when "".
 	answer string
 	// What stdout is: a terminal of width columns, showing colour when color. 0, false: no terminal.
@@ -179,7 +184,16 @@ func (b box) exec(wrap func(io.Writer) io.Writer, args ...string) ran {
 			if b.purged != nil {
 				*b.purged++
 			}
+			b.trayCall("RemoveAppRegistration")
 			return nil
+		},
+		StopTray: func(context.Context, cli.Env) error {
+			b.trayCall("StopTray")
+			return b.stopErr
+		},
+		RemoveAutostart: func(cli.Env) error {
+			b.trayCall("RemoveAutostart")
+			return b.autostartErr
 		},
 	})
 	var got ran
@@ -221,6 +235,15 @@ func (b box) exec(wrap func(io.Writer) io.Writer, args ...string) ran {
 		}
 	}
 	return got
+}
+
+// trayCall records a call of the purge's Deps, and whether the state folder was there then.
+func (b box) trayCall(name string) {
+	if b.tray == nil {
+		return
+	}
+	_, err := os.Stat(filepath.Join(b.home, "state", "agentbell"))
+	*b.tray = append(*b.tray, fmt.Sprintf("%s state=%v", name, err == nil))
 }
 
 // blockWrites makes every write of AgentBell to the file name fail, its backup included: folders

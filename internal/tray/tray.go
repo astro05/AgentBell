@@ -174,6 +174,28 @@ func (t *Tray) startCommand(ctx context.Context, env cli.Env) error {
 		Message: host.ErrUnavailable.Error() + " (the tray didn't start; run 'agentbell tray --foreground' to see why)"}
 }
 
+// Restart stops the running Tray and starts the one of exe, detached, waiting for its heartbeat:
+// what `update` does after it has swapped the program (SPEC-Distribution-001 D17).
+func Restart(ctx context.Context, env cli.Env, exe string) error {
+	if err := Stop(ctx, env.Dirs); err != nil {
+		return err
+	}
+	if err := platform.StartDetached([]string{exe, "tray", "--foreground"}, nil); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(startWait)
+	for time.Now().Before(deadline) && ctx.Err() == nil {
+		if Running(env.Dirs) {
+			return nil
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return errors.New("the new tray didn't start")
+}
+
 func (t *Tray) stopCommand(ctx context.Context, env cli.Env) error {
 	st := env.Style()
 	err := stop(ctx, env.Dirs)

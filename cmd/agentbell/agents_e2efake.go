@@ -49,6 +49,12 @@ func agents() []setup.Integration {
 // removeAppRegistration records that it was called, and leaves the registry alone.
 func removeAppRegistration() error { return record("RemoveAppRegistration") }
 
+// stopTray and removeAutostart record that they were called, and leave the machine's Tray and
+// sign-in entries alone.
+func stopTray(context.Context, cli.Env) error { return record("StopTray") }
+
+func removeAutostart(cli.Env) error { return record("RemoveAutostart") }
+
 // dispatcher records each Request the Wrapper gives, and gives no Alert.
 func dispatcher(*alert.Alerter) func(context.Context, cli.Env, alert.Request) alert.Outcome {
 	return func(_ context.Context, _ cli.Env, r alert.Request) alert.Outcome {

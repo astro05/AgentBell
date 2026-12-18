@@ -48,6 +48,22 @@ func lacking(section string, want ...string) []string {
 func TestDocs(t *testing.T) {
 	readme := readDoc(t, "README.md")
 
+	t.Run("SPEC-Distribution-001-AC-44 README has Tray, Uninstall says the tray closes, Update says how to go back; the first tray release says so too", func(t *testing.T) {
+		if m := lacking(readme["Tray"], "agentbell tray", "opt-in", "--autostart on", "--stop", "Go to", "VS Code", "Windows Terminal", "GNOME on Wayland", "macOS", "Automation"); len(m) > 0 {
+			t.Errorf("README.md Tray lacks %q", m)
+		}
+		if m := lacking(readme["Uninstall"], "closes the tray"); len(m) > 0 {
+			t.Errorf("README.md Uninstall lacks %q", m)
+		}
+		if m := lacking(readme["Update"], "go back to a version without the tray", "agentbell uninstall --all", "with the newer version first"); len(m) > 0 {
+			t.Errorf("README.md Update lacks %q", m)
+		}
+		config := readFile(t, ".goreleaser.yaml")
+		if m := lacking(config, "header: |", "(eq .Major 1) (eq .Minor 2) (eq .Patch 0)", "`agentbell tray`", "opt-in", "`agentbell uninstall --all` with this version first"); len(m) > 0 {
+			t.Errorf(".goreleaser.yaml's release header lacks %q", m)
+		}
+	})
+
 	t.Run("SPEC-001-AC-40 README has Install per OS, Agents, Troubleshooting and License; CONTRIBUTING has Adding an Integration", func(t *testing.T) {
 		for _, h := range []string{"Install", "macOS", "Linux", "Windows", "Agents", "Troubleshooting", "License"} {
 			if _, ok := readme[h]; !ok {

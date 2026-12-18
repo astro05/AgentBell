@@ -331,6 +331,54 @@ func TestInstallPs1(t *testing.T) {
 		}
 	})
 
+	t.Run("SPEC-Distribution-001-AC-42 -Uninstall waits for agentbell.exe to be free, and keeps everything with E_IN_USE when it stays in use", func(t *testing.T) {
+		shell := shells(t)[0]
+		const mine = `C:\Other Tools`
+		for _, tc := range []struct {
+			name  string
+			sleep string // the milliseconds the program runs on; "": until it is killed
+		}{{"ends after 1 s", "1000"}, {"never ends", ""}} {
+			b := newPsBox(t, "", mine)
+			if r := b.file(t, shell); r.code != 0 {
+				t.Fatalf("%s: install: exit %d, stderr %q", tc.name, r.code, r.stderr)
+			}
+			argv := []string{helperSleep}
+			if tc.sleep != "" {
+				argv = append(argv, tc.sleep)
+			}
+			running := exec.Command(b.exe(), argv...)
+			if err := running.Start(); err != nil {
+				t.Fatal(err)
+			}
+			exited := make(chan struct{})
+			go func() { _ = running.Wait(); close(exited) }()
+			r := b.file(t, shell, "-Uninstall")
+			if got := recorded(t, b.record); !slices.Contains(got, "uninstall --all --purge --yes") {
+				t.Errorf("%s: agentbell.exe was asked %q; want uninstall --all --purge --yes", tc.name, got)
+			}
+			_, dirErr := os.Stat(b.dir())
+			path, _ := b.userPath(t)
+			if tc.sleep != "" {
+				if r.code != 0 || !errors.Is(dirErr, os.ErrNotExist) {
+					t.Errorf("%s: exit %d, stderr %q, folder %v; want 0 and the folder removed once the program ended", tc.name, r.code, r.stderr, dirErr)
+				}
+				<-exited
+				continue
+			}
+			select {
+			case <-exited:
+				t.Errorf("%s: the program ended", tc.name)
+			default:
+			}
+			_ = running.Process.Kill()
+			<-exited
+			wantErr := "agentbell installer: agentbell.exe is in use; close the AgentBell tray (agentbell tray --stop) and run this again (E_IN_USE)"
+			if r.code != 1 || !strings.Contains(r.stderr, wantErr) || dirErr != nil || !strings.Contains(path, b.dir()) {
+				t.Errorf("%s: exit %d, stderr %q, folder %v, Path %q; want 1, E_IN_USE, the folder and its Path entry kept", tc.name, r.code, r.stderr, dirErr, path)
+			}
+		}
+	})
+
 	t.Run("SPEC-Distribution-001-AC-22 PSScriptAnalyzer finds no errors; without a terminal there is no prompt", func(t *testing.T) {
 		shell := shells(t)[0]
 		b := newPsBox(t, "", "")

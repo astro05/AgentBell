@@ -258,6 +258,9 @@ type runOpts struct {
 	home    string
 	vars    map[string]string
 	colour  bool // stdout and stderr are terminals with colour
+	// trayRunning is whether a Tray runs; restart, when not nil, is RestartTray.
+	trayRunning bool
+	restart     func(exe string) error
 }
 
 // run runs `agentbell update <args>` for in against s.
@@ -277,12 +280,17 @@ func run(t *testing.T, s *server, in install, o runOpts, args ...string) ran {
 	}
 	state := t.TempDir()
 	var stdout, stderr bytes.Buffer
-	cmd := update.Command(update.Deps{
-		Get:        o.get,
-		Executable: func() (string, error) { return exe, nil },
-		Home:       func() (string, error) { return o.home, nil },
-		Rename:     o.rename,
-	})
+	deps := update.Deps{
+		Get:         o.get,
+		Executable:  func() (string, error) { return exe, nil },
+		Home:        func() (string, error) { return o.home, nil },
+		Rename:      o.rename,
+		TrayRunning: func(cli.Env) bool { return o.trayRunning },
+	}
+	if o.restart != nil {
+		deps.RestartTray = func(_ context.Context, _ cli.Env, exe string) error { return o.restart(exe) }
+	}
+	cmd := update.Command(deps)
 	code := cli.Run(context.Background(), []cli.Command{cmd}, append([]string{"update"}, args...), cli.Env{
 		Terminal: terminal,
 		Stdin:    strings.NewReader(o.answer),

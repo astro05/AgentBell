@@ -95,6 +95,16 @@ public static extern System.IntPtr SendMessageTimeout(System.IntPtr hWnd, uint M
         if (Test-Path -LiteralPath $exe) {
             & $exe uninstall --all --purge --yes
             if ($LASTEXITCODE -ne 0) { Write-Step "'agentbell uninstall' failed; the program is removed anyway" }
+            # Windows keeps the file of a running program: a Hook's notify ends within seconds, a
+            # Tray that didn't stop doesn't (SPEC-Distribution-001 D18).
+            for ($try = 1; $try -le 5; $try++) {
+                try { Remove-Item -LiteralPath $exe -Force; break } catch {
+                    if ($try -eq 5) {
+                        Exit-Installer 'E_IN_USE' 'agentbell.exe is in use; close the AgentBell tray (agentbell tray --stop) and run this again'
+                    }
+                    Start-Sleep -Milliseconds 500
+                }
+            }
         }
         if (Test-Path -LiteralPath $installDir) {
             try { Remove-Item -LiteralPath $installDir -Recurse -Force } catch {

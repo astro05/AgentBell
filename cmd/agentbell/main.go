@@ -53,12 +53,17 @@ func main() {
 		System:                system,
 		Hook:                  hook,
 		RemoveAppRegistration: removeAppRegistration,
+		StopTray:              stopTray,
+		RemoveAutostart:       removeAutostart,
 		Dispatch:              dispatcher(alerter),
 	})
 	tr := tray.New(tray.Deps{})
 	commands := append(alerter.Commands(), installer.Commands()...)
 	commands = append(commands, tr.Commands()...)
-	commands = append(commands, cli.Doctor(alerter.DoctorSection, installer.DoctorSection, tr.DoctorSection), update.Command(update.Deps{}))
+	commands = append(commands, cli.Doctor(alerter.DoctorSection, installer.DoctorSection, tr.DoctorSection), update.Command(update.Deps{
+		TrayRunning: func(env cli.Env) bool { return tray.Running(env.Dirs) },
+		RestartTray: tray.Restart,
+	}))
 	code := cli.Run(ctx, commands, os.Args[1:], cli.Env{
 		Stdin:  os.Stdin,
 		Stdout: os.Stdout,

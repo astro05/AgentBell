@@ -59,6 +59,10 @@ type Deps struct {
 	Home       func() (string, error)              // nil: os.UserHomeDir
 	Rename     func(oldpath, newpath string) error // nil: os.Rename
 	VerifyFor  time.Duration                       // 0: 5 s
+	// TrayRunning reports whether a Tray runs (SPEC-Tray-001 Running), and RestartTray stops it
+	// and starts the one of exe (D17); nil: no Tray to restart.
+	TrayRunning func(env cli.Env) bool
+	RestartTray func(ctx context.Context, env cli.Env, exe string) error
 }
 
 // options are the flags of `update`.
@@ -75,6 +79,9 @@ type report struct {
 	Latest        string `json:"latest"`
 	Result        string `json:"result"` // "up-to-date", "available", "updated" or "refused"
 	Command       string `json:"command"`
+	// TrayRestarted is there once the program is updated: whether a running Tray was started
+	// again from it (D17).
+	TrayRestarted *bool `json:"trayRestarted,omitempty"`
 }
 
 // tagPattern is a release tag: vMAJOR.MINOR.PATCH, maybe with a pre-release part.
@@ -241,7 +248,25 @@ func (d Deps) run(ctx context.Context, env cli.Env, o options) error {
 		return err
 	}
 	doc.Result = "updated"
-	return finish(env, o, doc, ui.MarkOK, fmt.Sprintf("Updated agentbell %s → %s.", current, doc.Latest))
+	// A running Tray is the old program: it is started again from the new one (D17). That it
+	// can't be is a line to act on, not a failed update.
+	restarted, trayErr := false, error(nil)
+	if d.TrayRunning != nil && d.RestartTray != nil && d.TrayRunning(env) {
+		if trayErr = d.RestartTray(ctx, env, exe); trayErr == nil {
+			restarted = true
+		}
+	}
+	doc.TrayRestarted = &restarted
+	err = finish(env, o, doc, ui.MarkOK, fmt.Sprintf("Updated agentbell %s → %s.", current, doc.Latest))
+	if !o.asJSON {
+		switch {
+		case restarted:
+			fmt.Fprintln(env.Stdout, env.Style().Mark(ui.MarkOK), "Restarted the tray.")
+		case trayErr != nil:
+			fmt.Fprintln(env.Stdout, env.Style().Mark(ui.MarkWarn), "Restart the tray: agentbell tray --stop, then agentbell tray")
+		}
+	}
+	return err
 }
 
 // finish prints the outcome as the JSON document, or as one line of text after its mark (D16).

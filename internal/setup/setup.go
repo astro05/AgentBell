@@ -22,6 +22,11 @@ type Deps struct {
 	Hook         func(env cli.Env, sys System) HookCommand // how Hooks call AgentBell (NewHookCommand)
 	// RemoveAppRegistration is alert.RemoveAppRegistration: what `uninstall --purge` also undoes.
 	RemoveAppRegistration func() error
+	// StopTray stops a running Tray (SPEC-Tray-001 Stop), and RemoveAutostart removes its entry
+	// that starts it at sign-in (SPEC-Tray-001 RemoveAutostart): what `uninstall --purge` does
+	// before it deletes any folder (D26). nil: nothing to do.
+	StopTray        func(ctx context.Context, env cli.Env) error
+	RemoveAutostart func(env cli.Env) error
 	// Dispatch is Alerter.Dispatch: how the Wrapper gives its Alert (D12).
 	Dispatch func(ctx context.Context, env cli.Env, r alert.Request) alert.Outcome
 }

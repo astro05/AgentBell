@@ -88,7 +88,7 @@ Flags:
 				// The log tells what went wrong, and the settings are needed to try again.
 				fmt.Fprintln(env.Stderr, "agentbell: AgentBell's own settings, log and cache are kept: not every agent's hooks could be removed")
 			default:
-				s.purge(env, out)
+				err = s.purge(ctx, env, out)
 			}
 			fmt.Fprintln(out, `To remove the agentbell program itself, see "Uninstall" in the README.`)
 			return err
@@ -127,9 +127,28 @@ func planRemoval(ctx context.Context, sys System, picked []Integration, named bo
 	return todo, touched
 }
 
+// The Tray's codes (SPEC-Tray-001), when the purge can't stop it or remove its entry (D26).
+const (
+	codeTrayStop       = "E_TRAY_STOP"
+	codeAutostartWrite = "E_AUTOSTART_WRITE"
+)
+
 // purge deletes what AgentBell keeps for itself: its config file, its state and cache folders,
-// and the app ID of its Desktop notifications on Windows (§3.3). Never the program.
-func (s *Setup) purge(env cli.Env, out io.Writer) {
+// and the app ID of its Desktop notifications on Windows (§3.3). Never the program. A running
+// Tray is stopped and its sign-in entry removed first (D26): a Tray that can't be stopped, or an
+// entry that can't be removed, is a problem (exit 3), and the rest of the purge goes on.
+func (s *Setup) purge(ctx context.Context, env cli.Env, out io.Writer) error {
+	var problems []*cli.Error
+	if s.deps.StopTray != nil {
+		if err := s.deps.StopTray(ctx, env); err != nil {
+			problems = append(problems, &cli.Error{Code: codeTrayStop, Exit: 3, Message: err.Error() + "; run 'agentbell tray --stop'"})
+		}
+	}
+	if s.deps.RemoveAutostart != nil {
+		if err := s.deps.RemoveAutostart(env); err != nil {
+			problems = append(problems, &cli.Error{Code: codeAutostartWrite, Exit: 3, Message: "the tray still starts at sign-in: " + err.Error()})
+		}
+	}
 	failed := false
 	if file := env.Dirs.ConfigFile; file != "" {
 		if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
@@ -150,7 +169,15 @@ func (s *Setup) purge(env cli.Env, out io.Writer) {
 	}
 	if failed {
 		fmt.Fprintln(env.Stderr, "agentbell: warning: some of AgentBell's own files couldn't be deleted")
-		return
+	} else {
+		fmt.Fprintln(out, "Deleted AgentBell's own settings, log and cache.")
 	}
-	fmt.Fprintln(out, "Deleted AgentBell's own settings, log and cache.")
+	if len(problems) == 0 {
+		return nil
+	}
+	// Each problem has its line; the last is the command's error.
+	for _, p := range problems[:len(problems)-1] {
+		fmt.Fprintf(env.Stderr, "agentbell: %s (%s)\n", p.Message, p.Code)
+	}
+	return problems[len(problems)-1]
 }

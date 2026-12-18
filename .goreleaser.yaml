@@ -90,3 +90,11 @@ release:
     name: AgentBell
   name_template: "AgentBell {{ .Tag }}"
   prerelease: auto
+  # The first release with the tray (v1.2.0 and its release candidates) says what is new and how
+  # to go back (SPEC-Distribution-001 D20).
+  header: |
+    {{- if and (eq .Major 1) (eq .Minor 2) (eq .Patch 0) -}}
+    **New: `agentbell tray`**, a bell in the taskbar, menu bar or panel that shows your agents at a glance. It is opt-in: nothing runs until you start it. See *Tray* in the README.
+
+    **Going back** to an older version: run `agentbell uninstall --all` with this version first, then install the older one and run its `agentbell setup`.
+    {{- end -}}

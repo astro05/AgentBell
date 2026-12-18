@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -44,12 +45,22 @@ func fakeAgentbell() {
 	os.Exit(0)
 }
 
-// sleepHelper keeps running for a while, when asked to.
+// sleepHelper keeps running for a while, when asked to: the milliseconds of its argument, else
+// runTimeout.
 func sleepHelper(args []string) {
-	if len(args) == 1 && args[0] == helperSleep {
-		time.Sleep(runTimeout)
-		os.Exit(0)
+	if len(args) == 0 || args[0] != helperSleep || len(args) > 2 {
+		return
 	}
+	wait := runTimeout
+	if len(args) == 2 {
+		ms, err := strconv.Atoi(args[1])
+		if err != nil {
+			return
+		}
+		wait = time.Duration(ms) * time.Millisecond
+	}
+	time.Sleep(wait)
+	os.Exit(0)
 }
 
 // The release assets of every target: archives that hold this test binary as agentbell. They

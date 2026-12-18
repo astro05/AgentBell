@@ -447,8 +447,8 @@ func TestSetup(t *testing.T) {
 				t.Errorf("after --purge %s is still there (%v)", path, err)
 			}
 		}
-		if record := readFile(t, m.record); record != "RemoveAppRegistration\n" {
-			t.Errorf("--purge did outside HOME: %q; want the app registration removed once", record)
+		if record := readFile(t, m.record); record != "StopTray\nRemoveAutostart\nRemoveAppRegistration\n" {
+			t.Errorf("--purge did outside HOME: %q; want the Tray stopped, its sign-in entry and the app registration removed, once each", record)
 		}
 		if now, err := os.ReadFile(fakebell(t)); err != nil || !bytes.Equal(now, program) {
 			t.Errorf("the program was touched (%v)", err)

@@ -5,6 +5,8 @@ package update_test
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -189,6 +191,51 @@ func TestConfirm(t *testing.T) {
 
 		if got := run(t, s, newInstall(t), runOpts{}, "--version", "banana"); got.exit != 2 || !strings.Contains(got.stderr, "(E_USAGE)") {
 			t.Errorf("--version banana: exit %d, stderr %q; want E_USAGE", got.exit, got.stderr)
+		}
+	})
+}
+
+func TestTray(t *testing.T) {
+	t.Run("SPEC-Distribution-001-AC-40 after the swap a running Tray is started again from the new program", func(t *testing.T) {
+		t.Setenv(fakeVar, "1.3.0")
+		s := serve(t, goodRelease(t, "v1.3.0"))
+		in := newInstall(t)
+		var calls []string
+		restart := func(exe string) error {
+			b, _ := os.ReadFile(exe)
+			calls = append(calls, exe+" swapped="+fmt.Sprint(!bytes.Equal(b, in.content)))
+			return nil
+		}
+		got := run(t, s, in, runOpts{trayRunning: true, restart: restart}, "--yes")
+		want := "✓ Updated agentbell 1.2.3 → 1.3.0.\n✓ Restarted the tray.\n"
+		if got.exit != 0 || got.stdout != want || !slices.Equal(calls, []string{in.exe + " swapped=true"}) {
+			t.Errorf("update --yes with a Tray: exit %d, stdout %q, calls %q; want %q and one restart from the new program", got.exit, got.stdout, calls, want)
+		}
+
+		calls = nil
+		in = newInstall(t)
+		got = run(t, s, in, runOpts{trayRunning: true, restart: restart}, "--yes", "--json")
+		if got.exit != 0 || !strings.Contains(got.stdout, `"trayRestarted":true`) || len(calls) != 1 {
+			t.Errorf("update --yes --json with a Tray: exit %d, stdout %q; want trayRestarted true", got.exit, got.stdout)
+		}
+		calls = nil
+		got = run(t, s, newInstall(t), runOpts{trayRunning: false, restart: restart}, "--yes", "--json")
+		if got.exit != 0 || !strings.Contains(got.stdout, `"trayRestarted":false`) || len(calls) != 0 {
+			t.Errorf("update --yes --json without a Tray: exit %d, stdout %q, calls %q; want trayRestarted false and no restart", got.exit, got.stdout, calls)
+		}
+		if got := run(t, s, newInstall(t), runOpts{}, "--check", "--json"); strings.Contains(got.stdout, "trayRestarted") {
+			t.Errorf("update --check --json: %q; want no trayRestarted before an update", got.stdout)
+		}
+	})
+
+	t.Run("SPEC-Distribution-001-AC-41 a Tray that can't be restarted is a line to act on, not a failed update", func(t *testing.T) {
+		t.Setenv(fakeVar, "1.3.0")
+		s := serve(t, goodRelease(t, "v1.3.0"))
+		in := newInstall(t)
+		got := run(t, s, in, runOpts{trayRunning: true, restart: func(string) error { return errors.New("the AgentBell tray (pid 7) didn't stop") }}, "--yes")
+		want := "✓ Updated agentbell 1.2.3 → 1.3.0.\n! Restart the tray: agentbell tray --stop, then agentbell tray\n"
+		if b, _ := os.ReadFile(in.exe); got.exit != 0 || got.stdout != want || bytes.Equal(b, in.content) {
+			t.Errorf("update --yes, restart failing: exit %d, stdout %q; want 0, %q and the program updated", got.exit, got.stdout, want)
 		}
 	})
 }

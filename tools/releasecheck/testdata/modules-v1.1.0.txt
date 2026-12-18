@@ -1,0 +1,11 @@
+# The modules linked into the binaries of the release before the Tray, v1.1.0 (go.mod at that tag),
+# one per line. A release may link only these, plus purego in its darwin builds
+# (SPEC-Distribution-001 D19, AC-43).
+git.sr.ht/~jackmordaunt/go-toast/v2
+github.com/go-ole/go-ole
+github.com/goccy/go-yaml
+github.com/godbus/dbus/v5
+github.com/pelletier/go-toml/v2
+github.com/tailscale/hujson
+golang.org/x/sys
+golang.org/x/term
