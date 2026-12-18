@@ -53,6 +53,12 @@ type Deps struct {
 	GOOS  string                                                         // nil: runtime.GOOS
 	// Doctor starts what Run doctor shows (D11); nil: the OS's terminal.
 	Doctor func(env cli.Env, exe string) error
+	// Update starts what Update AgentBell shows (D18); nil: the OS's terminal running
+	// update --pause.
+	Update func(env cli.Env, exe string) error
+	// Run runs argv, at most 60 s, and gives its standard output: the status and setup that
+	// Settings › Agents runs (D17); nil: platform.RunBounded.
+	Run func(ctx context.Context, argv []string) ([]byte, error)
 }
 
 // Tray holds the Tray's commands.
@@ -78,6 +84,12 @@ func New(d Deps) *Tray {
 	t := &Tray{deps: d}
 	if t.deps.Doctor == nil {
 		t.deps.Doctor = func(env cli.Env, exe string) error { return runDoctor(env, t.deps.GOOS, exe, osDoctor) }
+	}
+	if t.deps.Update == nil {
+		t.deps.Update = func(env cli.Env, exe string) error { return runUpdate(env, t.deps.GOOS, exe, osDoctor) }
+	}
+	if t.deps.Run == nil {
+		t.deps.Run = runBounded
 	}
 	return t
 }

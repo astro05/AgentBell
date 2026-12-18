@@ -118,6 +118,8 @@ type machine struct {
 	host                    *fakeHost
 	goTo                    func(alert.Session) tray.Result
 	started                 atomic.Int32
+	runFn                   func(argv []string) ([]byte, error) // the programs the Tray runs; nil: none found
+	updates                 atomic.Int32
 	ctx                     context.Context
 }
 
@@ -178,6 +180,13 @@ func (m *machine) newTray() *tray.Tray {
 		},
 		Exe:  func() (string, error) { return filepath.Join(m.home, "bin", "agentbell"), nil },
 		GOOS: runtime.GOOS,
+		Run: func(_ context.Context, argv []string) ([]byte, error) {
+			if m.runFn == nil {
+				return nil, errors.New("no such program")
+			}
+			return m.runFn(argv)
+		},
+		Update: func(cli.Env, string) error { m.updates.Add(1); return nil },
 	})
 }
 
@@ -510,6 +519,71 @@ func TestTrayCard(t *testing.T) {
 		}
 		if img := look.Glyph(24, true); img.Bounds().Dx() != 24 {
 			t.Errorf("Glyph(24) is %v", img.Bounds())
+		}
+	})
+
+	t.Run("SPEC-Tray-001-AC-29 Settings lists the Agents, connects the missing ones and updates AgentBell", func(t *testing.T) {
+		m := newMachine(t)
+		exe := filepath.Join(m.home, "bin", "agentbell")
+		var mu sync.Mutex
+		var setups [][]string
+		connected := false
+		m.runFn = func(argv []string) ([]byte, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch argv[1] {
+			case "status":
+				hook := "absent"
+				if connected {
+					hook = "installed"
+				}
+				return []byte(`{"schemaVersion":1,"agents":[
+					{"id":"claude-code","name":"Claude Code","supported":true,"installed":true,"hook":"installed","problem":""},
+					{"id":"codex","name":"Codex CLI","supported":true,"installed":true,"hook":"` + hook + `","problem":""},
+					{"id":"gemini-cli","name":"Gemini CLI","supported":true,"installed":true,"hook":"outdated","problem":""},
+					{"id":"qwen-code","name":"Qwen Code","supported":true,"installed":false,"hook":"absent","problem":""},
+					{"id":"kiro","name":"Kiro","supported":true,"installed":true,"hook":"absent","problem":"E_SETTINGS_PARSE"},
+					{"id":"zed","name":"Zed","supported":false,"installed":true,"hook":"absent","problem":""}]}`), nil
+			case "setup":
+				setups = append(setups, argv)
+				connected = true
+				return []byte(`{"schemaVersion":1,"dryRun":false,"agents":[
+					{"id":"codex","result":"installed","code":"","changes":[],"notes":[]},
+					{"id":"gemini-cli","result":"updated","code":"","changes":[],"notes":["Restart Gemini CLI to load the hook"]}]}`), nil
+			}
+			return nil, errors.New("unexpected " + argv[1])
+		}
+		m.foreground(t)
+		m.waitFor(t, "the Agents", func() bool {
+			it, ok := m.host.item("Settings", "Agents · 1 connected, 2 to connect")
+			return ok && len(it.Children) > 0
+		})
+		agents, _ := m.host.item("Settings", "Agents")
+		var got []string
+		for _, it := range agents.Children {
+			got = append(got, fmt.Sprintf("%s|%t|%t", it.Label, it.Checked, it.Disabled))
+		}
+		want := []string{"Claude Code|true|false", "Codex CLI — connect|false|false", "Gemini CLI — update its hook|false|false",
+			"Kiro — can't read its settings|false|true", "|false|false", "Connect all (2)|false|false"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("Agents %q; want %q", got, want)
+		}
+		m.host.click(t, "Settings", "Agents", "Connect all (2)")
+		mu.Lock()
+		if len(setups) != 1 || !slices.Equal(setups[0], []string{exe, "setup", "--agents", "codex,gemini-cli", "--yes", "--json"}) {
+			t.Errorf("setup ran %q", setups)
+		}
+		mu.Unlock()
+		if it, ok := m.host.item("✓ "); !ok || it.Label != "✓ Connected Codex CLI, Gemini CLI. Restart Gemini CLI to load the hook" {
+			t.Errorf("header %q; want what was connected and what to restart", it.Label)
+		}
+		m.waitFor(t, "the Agents read again", func() bool {
+			_, ok := m.host.item("Settings", "Agents · 2 connected, 1 to connect")
+			return ok
+		})
+		m.host.click(t, "Settings", "Update AgentBell…")
+		if m.updates.Load() != 1 {
+			t.Error("Update AgentBell didn't start the update")
 		}
 	})
 

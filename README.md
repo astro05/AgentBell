@@ -111,7 +111,7 @@ A bell in the taskbar (Windows), the menu bar (macOS) or the panel (Linux) that 
 
 - The icon counts the agents that are working and those waiting for you, and turns amber when one waits. On Windows the bell takes the taskbar's own colour, with a green dot while an agent works and an amber one while one waits, and three tiles beside it count the agents running (green), waiting (amber) and done (grey).
 - Its menu lists each agent with its project, its state (running, waiting or done, with a coloured dot) and how long it has been so, those waiting for you first. Pick one to bring it forward: **Go to**.
-- From the same menu: **Mute** everything for a while, mute one project or give it its own sound (**Projects**), and in **Settings** turn the sound or desktop notifications on or off, start the tray with your sign-in, or run `agentbell doctor`.
+- From the same menu: **Mute** everything for a while, mute one project or give it its own sound (**Projects**), and in **Settings** turn the sound or desktop notifications on or off, see which agents are connected and connect the others (**Agents**, which runs `agentbell setup` for them), update AgentBell (it opens a window running `agentbell update`), start the tray with your sign-in, or run `agentbell doctor`.
 - On Windows 11 the bell and the tiles are put on the taskbar the first time they show, rather than under the ^ arrow. If you hide one there (Settings › Personalization › Taskbar › Other system tray icons), it stays hidden; you can drag them to reorder them.
 - Clicking a desktop notification goes to its agent too, on Windows, and on Linux while the tray runs.
 

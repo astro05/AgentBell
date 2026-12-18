@@ -95,10 +95,12 @@ func (t *Tray) runForeground(ctx context.Context, env cli.Env) error {
 	})
 
 	err = h.Run(ctx, s.look(), host.Events{Clicked: s.click, Opening: func() {
+		s.refreshAgents(false)
 		s.poll()
 		h.Show(s.look())
 	}}, func() {
 		logRecord(env, cmdTray, "", "started", "")
+		s.refreshAgents(true)
 		if n, ok := h.(host.Notifier); ok {
 			_ = n.ServeNotifications(func(key string) { s.goTo(key) })
 		}
@@ -156,20 +158,26 @@ type state struct {
 	host host.Host
 	ctx  context.Context
 
-	mu        sync.Mutex
-	files     map[string]fileStamp // the Session files as last listed, by key
-	sessions  map[string]alert.Session
-	mute      alert.Mute
-	config    config.Config
-	confAt    fileStamp
-	view      View
-	flash     map[string]time.Time // rows showing "(can't bring forward)" until then
-	errText   string               // the menu header's error
-	errUntil  time.Time
-	ids       map[string]int // stable menu ids, by action name
-	actions   map[int]func()
-	shown     string // what the host shows, to tell a change
-	autostart bool
+	mu       sync.Mutex
+	files    map[string]fileStamp // the Session files as last listed, by key
+	sessions map[string]alert.Session
+	mute     alert.Mute
+	config   config.Config
+	confAt   fileStamp
+	view     View
+	flash    map[string]time.Time // rows showing "(can't bring forward)" until then
+	errText  string               // the menu header's message, its mark first: an error, or how an action went
+	errUntil time.Time
+	// Settings › Agents (D17): the Agents as `status` last listed them, when, and whether a read
+	// is under way.
+	agents      []agentRow
+	agentsKnown bool
+	agentsAt    time.Time
+	agentsBusy  bool
+	ids         map[string]int // stable menu ids, by action name
+	actions     map[int]func()
+	shown       string // what the host shows, to tell a change
+	autostart   bool
 }
 
 // fileStamp tells a file's change: its size and modification time.
@@ -281,7 +289,7 @@ func (s *state) signature(at time.Time) string {
 	if at.Before(s.errUntil) {
 		b.WriteString(s.errText)
 	}
-	fmt.Fprintf(&b, "|%v|%v", s.config.Sound, s.config.DesktopNotification)
+	fmt.Fprintf(&b, "|%v|%v|%t%v", s.config.Sound, s.config.DesktopNotification, s.agentsKnown, s.agents)
 	for _, p := range s.config.Projects {
 		fmt.Fprintf(&b, "%s=%s;", p.Folder, p.Sound)
 	}
@@ -346,10 +354,17 @@ func (s *state) click(id int) {
 	}
 }
 
-// setError shows message in the menu header for 5 s.
+// setError shows message in the menu header, after ✗, for 5 s.
 func (s *state) setError(message string) {
 	s.mu.Lock()
-	s.errText, s.errUntil = message, s.env.Now().Add(flashFor)
+	s.errText, s.errUntil = "✗ "+message, s.env.Now().Add(flashFor)
+	s.mu.Unlock()
+}
+
+// setNote shows how an action went in the menu header, after ✓, for 10 s.
+func (s *state) setNote(message string) {
+	s.mu.Lock()
+	s.errText, s.errUntil = "✓ "+message, s.env.Now().Add(2*flashFor)
 	s.mu.Unlock()
 }
 

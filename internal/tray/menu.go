@@ -18,25 +18,31 @@ import (
 
 // The labels of the menu (§3.1 "Menu").
 const (
-	labelNoAgents  = "No agents"
-	labelClearDone = "Clear done"
-	labelMute      = "Mute"
-	labelFor30     = "30 minutes"
-	labelFor1h     = "1 hour"
-	labelTomorrow  = "Until tomorrow"
-	labelProjects  = "Projects"
-	labelSettings  = "Settings"
-	labelMute30    = "Mute 30 min"
-	labelMute1h    = "Mute 1 hour"
-	labelMuteTmrw  = "Mute until tomorrow"
-	labelUnmute    = "Unmute"
-	labelSound     = "Sound"
-	labelSoundMenu = "Default Sound"
-	labelDefault   = "Default"
-	labelDesktop   = "Desktop notifications"
-	labelDoctor    = "Run doctor"
-	labelLogin     = "Start with login"
-	labelQuit      = "Quit"
+	labelNoAgents   = "No agents"
+	labelClearDone  = "Clear done"
+	labelMute       = "Mute"
+	labelFor30      = "30 minutes"
+	labelFor1h      = "1 hour"
+	labelTomorrow   = "Until tomorrow"
+	labelProjects   = "Projects"
+	labelSettings   = "Settings"
+	labelMute30     = "Mute 30 min"
+	labelMute1h     = "Mute 1 hour"
+	labelMuteTmrw   = "Mute until tomorrow"
+	labelUnmute     = "Unmute"
+	labelSound      = "Sound"
+	labelSoundMenu  = "Default Sound"
+	labelDefault    = "Default"
+	labelDesktop    = "Desktop notifications"
+	labelDoctor     = "Run doctor"
+	labelAgents     = "Agents"
+	labelChecking   = "Checking…"
+	labelNoAgent    = "No agents found"
+	labelConnectAll = "Connect all"
+	labelAllOK      = "All connected"
+	labelUpdate     = "Update AgentBell…"
+	labelLogin      = "Start with login"
+	labelQuit       = "Quit"
 )
 
 // id is the stable menu id of an action: the same action keeps its id while the menu changes
@@ -60,7 +66,7 @@ func (s *state) menu(at time.Time) []host.Item {
 		items = append(items, host.Item{Label: "🔕 Muted until " + v.MutedUntil, Disabled: true})
 	}
 	if at.Before(s.errUntil) {
-		items = append(items, host.Item{Label: "✗ " + s.errText, Disabled: true})
+		items = append(items, host.Item{Label: s.errText, Disabled: true})
 	}
 	items = append(items, sep)
 
@@ -123,11 +129,60 @@ func (s *state) menu(at time.Time) []host.Item {
 			s.setting("desktopNotification.enabled", fmt.Sprint(!s.configNow().DesktopNotification.Enabled))
 		}), Label: labelDesktop, Checkable: true, Checked: c.DesktopNotification.Enabled},
 		sep,
+		s.agentsMenu(),
+		{ID: s.id("update", s.runUpdate), Label: labelUpdate},
+		sep,
 		{ID: s.id("login", s.toggleLogin), Label: labelLogin, Checkable: true, Checked: s.autostart},
 		{ID: s.id("doctor", s.runDoctor), Label: labelDoctor},
 	}})
 	items = append(items, sep, host.Item{ID: s.id("quit", s.quit), Label: labelQuit})
 	return items
+}
+
+// agentsMenu is Settings › Agents (D17): each Agent `status` lists, checked when connected,
+// one that isn't connects on a click, then Connect all. Its label counts them.
+func (s *state) agentsMenu() host.Item {
+	if !s.agentsKnown {
+		return host.Item{Label: labelAgents, Children: []host.Item{{Label: labelChecking, Disabled: true}}}
+	}
+	var items []host.Item
+	var missing []string
+	connected := 0
+	for _, a := range s.agents {
+		id := a.ID
+		it := host.Item{ID: s.id("agent:"+id, func() { s.connect([]string{id}) }), Label: a.Name, Checkable: true}
+		switch {
+		case a.connected():
+			it.Checked = true
+			connected++
+		case a.Problem != "":
+			it.Label += " — can't read its settings"
+			it.Disabled = true
+		case a.Hook == "absent":
+			it.Label += " — connect"
+			missing = append(missing, id)
+		default:
+			it.Label += " — update its hook"
+			missing = append(missing, id)
+		}
+		items = append(items, it)
+	}
+	if len(items) == 0 {
+		items = append(items, host.Item{Label: labelNoAgent, Disabled: true})
+	}
+	items = append(items, host.Item{Separator: true})
+	if len(missing) > 0 {
+		ids := missing
+		items = append(items, host.Item{ID: s.id("agents:connect-all", func() { s.connect(ids) }),
+			Label: fmt.Sprintf("%s (%d)", labelConnectAll, len(missing))})
+	} else {
+		items = append(items, host.Item{Label: labelAllOK, Disabled: true})
+	}
+	label := fmt.Sprintf("%s · %d connected", labelAgents, connected)
+	if len(missing) > 0 {
+		label += fmt.Sprintf(", %d to connect", len(missing))
+	}
+	return host.Item{Label: label, Children: items}
 }
 
 // projectsMenu is a submenu per project of the listed Sessions, by place.
@@ -282,6 +337,16 @@ func (s *state) runDoctor() {
 	exe, err := s.t.deps.Exe()
 	if err == nil {
 		err = s.t.deps.Doctor(s.env, exe)
+	}
+	if err != nil {
+		s.setError(err.Error())
+	}
+}
+
+func (s *state) runUpdate() {
+	exe, err := s.t.deps.Exe()
+	if err == nil {
+		err = s.t.deps.Update(s.env, exe)
 	}
 	if err != nil {
 		s.setError(err.Error())

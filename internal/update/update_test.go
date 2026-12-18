@@ -240,6 +240,22 @@ func TestTray(t *testing.T) {
 	})
 }
 
+func TestPause(t *testing.T) {
+	t.Run("SPEC-Distribution-001-AC-45 update --pause is the text report, and waits only in a terminal", func(t *testing.T) {
+		t.Setenv(fakeVar, "1.3.0")
+		s := serve(t, goodRelease(t, "v1.3.0"))
+		in := newInstall(t)
+		got := run(t, s, in, runOpts{}, "--yes", "--pause")
+		if want := "✓ Updated agentbell 1.2.3 → 1.3.0.\n"; got.exit != 0 || got.stdout != want {
+			t.Errorf("update --yes --pause, stdin not a terminal: exit %d, stdout %q; want 0, %q and no wait", got.exit, got.stdout, want)
+		}
+		got = run(t, s, newInstall(t), runOpts{}, "--json", "--pause")
+		if got.exit != 2 || !strings.Contains(got.stderr, "(E_USAGE)") {
+			t.Errorf("update --json --pause: exit %d, stderr %q; want 2 and E_USAGE", got.exit, got.stderr)
+		}
+	})
+}
+
 func TestPermission(t *testing.T) {
 	t.Run("SPEC-Distribution-001-AC-36 a folder that can't be written is told before any download", func(t *testing.T) {
 		t.Setenv(fakeVar, "1.3.0")

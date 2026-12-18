@@ -43,3 +43,8 @@ func SetRunKey(key string) func() {
 func RunDoctor(env cli.Env, goos, exe string, start func([]string) error, lookPath func(string) (string, error), report func(string) ([]byte, error)) error {
 	return runDoctor(env, goos, exe, doctorOS{start: start, lookPath: lookPath, report: report})
 }
+
+// RunUpdate is runUpdate with the machine's calls given.
+func RunUpdate(env cli.Env, goos, exe string, start func([]string) error, lookPath func(string) (string, error)) error {
+	return runUpdate(env, goos, exe, doctorOS{start: start, lookPath: lookPath})
+}

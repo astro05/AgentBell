@@ -5,6 +5,7 @@ package update
 import (
 	"archive/tar"
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -67,8 +68,8 @@ type Deps struct {
 
 // options are the flags of `update`.
 type options struct {
-	check, yes, asJSON bool
-	version            string
+	check, yes, asJSON, pause bool
+	version                   string
 }
 
 // report is the `update --json` document; the field order is the contract (§3.2).
@@ -94,7 +95,7 @@ func Command(d Deps) cli.Command {
 		Name:    "update",
 		Group:   cli.GroupUpkeep,
 		Summary: "Update AgentBell to the latest release",
-		Usage: `Usage: agentbell update [--check] [--version vX.Y.Z] [--yes] [--json]
+		Usage: `Usage: agentbell update [--check] [--version vX.Y.Z] [--yes] [--json] [--pause]
 
 Updates this copy of AgentBell to the latest release from GitHub, after checking
 the download's checksum. A copy built with 'go install' is updated with Go
@@ -106,12 +107,14 @@ Flags:
   --version vX.Y.Z   install that release instead of the latest (also an older one)
   --yes              don't ask before updating
   --json             print one JSON document instead of text
+  --pause            at the end, wait for Enter (the tray's Update window)
 `,
 		Flags: func(fs *flag.FlagSet) {
 			fs.BoolVar(&o.check, "check", false, "")
 			fs.StringVar(&o.version, "version", "", "")
 			fs.BoolVar(&o.yes, "yes", false, "")
 			fs.BoolVar(&o.asJSON, "json", false, "")
+			fs.BoolVar(&o.pause, "pause", false, "")
 		},
 		Run: func(ctx context.Context, env cli.Env, args []string) error {
 			if len(args) > 0 {
@@ -120,7 +123,19 @@ Flags:
 			if o.version != "" && !tagPattern.MatchString(o.version) {
 				return cli.UsageError(fmt.Sprintf("--version %q is not a release tag like v1.2.3", o.version))
 			}
-			return d.run(ctx, env, o)
+			if o.pause && o.asJSON {
+				return cli.UsageError("--pause goes with the text report, not --json")
+			}
+			err := d.run(ctx, env, o)
+			if o.pause && cli.StdinIsTerminal(env.Stdin) {
+				// D18: the window the Tray opened stays until the user has read it, the error too.
+				if err != nil {
+					fmt.Fprintln(env.Stdout, env.Style().Mark(ui.MarkProblem), err.Error())
+				}
+				fmt.Fprintln(env.Stdout, env.Style().Dim("Press Enter to close."))
+				_, _ = bufio.NewReader(env.Stdin).ReadString('\n')
+			}
+			return err
 		},
 	}
 }

@@ -66,7 +66,7 @@ Flags:
 			if err := ctx.Err(); err != nil {
 				return err // Ctrl+C ends the report: exit 130
 			}
-			if pause && stdinIsTerminal(env.Stdin) {
+			if pause && StdinIsTerminal(env.Stdin) {
 				// D19: the window the Tray opened stays until the user has read it.
 				_, _ = fmt.Fprintln(env.Stdout, env.Style().Dim("Press Enter to close."))
 				_, _ = bufio.NewReader(env.Stdin).ReadString('\n')
@@ -76,8 +76,8 @@ Flags:
 	}
 }
 
-// stdinIsTerminal reports whether stdin is a terminal a person types into.
-func stdinIsTerminal(stdin io.Reader) bool {
+// StdinIsTerminal reports whether stdin is a terminal a person types into.
+func StdinIsTerminal(stdin io.Reader) bool {
 	f, ok := stdin.(*os.File)
 	return ok && term.IsTerminal(int(f.Fd()))
 }

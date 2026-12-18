@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/astro05/AgentBell/internal/cli"
@@ -86,5 +87,50 @@ func TestRunDoctor(t *testing.T) {
 				t.Fatalf("got %v, want the report's place", err)
 			}
 		})
+	})
+}
+
+func TestRunUpdate(t *testing.T) {
+	t.Run("SPEC-Tray-001-AC-30 Update AgentBell opens a terminal with update --pause", func(t *testing.T) {
+		const exe = "/opt/agent bell/agentbell"
+		for _, c := range []struct {
+			goos string
+			path []string
+			want func(dir string) []string
+		}{
+			{"windows", nil, func(string) []string {
+				return []string{"cmd.exe", "/c", "start", "AgentBell update", exe, "update", "--pause"}
+			}},
+			{"darwin", nil, func(dir string) []string { return []string{"open", filepath.Join(dir, "update.command")} }},
+			{"linux", []string{"gnome-terminal"}, func(string) []string {
+				return []string{"/usr/bin/gnome-terminal", "--", exe, "update", "--pause"}
+			}},
+		} {
+			state := t.TempDir()
+			var started [][]string
+			err := tray.RunUpdate(cli.Env{Dirs: platform.Dirs{State: state}}, c.goos, exe,
+				func(argv []string) error { started = append(started, argv); return nil },
+				func(name string) (string, error) {
+					if slices.Contains(c.path, name) {
+						return "/usr/bin/" + name, nil
+					}
+					return "", exec.ErrNotFound
+				})
+			dir := filepath.Join(state, "tray")
+			if err != nil || len(started) != 1 || !slices.Equal(started[0], c.want(dir)) {
+				t.Fatalf("%s: started %q, %v; want %q", c.goos, started, err, c.want(dir))
+			}
+			if c.goos == "darwin" {
+				if b, err := os.ReadFile(filepath.Join(dir, "update.command")); err != nil || string(b) != "#!/bin/sh\nexec '/opt/agent bell/agentbell' update --pause\n" {
+					t.Fatalf("update.command %q, %v", b, err)
+				}
+			}
+		}
+		err := tray.RunUpdate(cli.Env{Dirs: platform.Dirs{State: t.TempDir()}}, "linux", exe,
+			func([]string) error { t.Fatal("started something"); return nil },
+			func(string) (string, error) { return "", exec.ErrNotFound })
+		if err == nil || !strings.Contains(err.Error(), "agentbell update") {
+			t.Fatalf("no terminal: %v; want the command to run", err)
+		}
 	})
 }
