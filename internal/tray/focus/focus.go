@@ -264,6 +264,17 @@ func inChain(s alert.Session, names ...string) (platform.Proc, bool) {
 // editors are VS Code and its forks, by the executable name of their command.
 var editors = []string{"code", "cursor", "windsurf", "code-insiders"}
 
+// editorParent says whether the Agent's parent is an editor: the process after the Agent in the
+// chain.
+func editorParent(s alert.Session) bool {
+	for i, p := range s.Focus.Chain {
+		if p.PID == s.Focus.Agent.PID && i+1 < len(s.Focus.Chain) {
+			return slices.Contains(editors, exeName(s.Focus.Chain[i+1].Exe))
+		}
+	}
+	return false
+}
+
 // jetBrains are the launchers of the JetBrains IDEs.
 var jetBrains = []string{"idea", "idea64", "pycharm", "pycharm64", "goland", "goland64", "webstorm", "webstorm64",
 	"clion", "clion64", "rider", "rider64", "phpstorm", "phpstorm64", "rubymine", "rubymine64", "datagrip", "datagrip64", "studio", "studio64"}
@@ -428,6 +439,12 @@ func (sys System) methods(s alert.Session) []method {
 
 	switch s.Terminal {
 	case "":
+		// Claude Code that VS Code started itself (its parent is the editor) is in VS Code's
+		// panel, never in a console: its panel is tried first (D23).
+		panel := TerminalName(s) == "VS Code" && editorParent(s)
+		if panel {
+			vscodeClaude()
+		}
 		if sys.GOOS == "windows" {
 			terminalRows()
 			add("console-window", LevelPane, func(context.Context) error { return sys.Native.consoleWindow(chain) })
@@ -435,7 +452,9 @@ func (sys System) methods(s alert.Session) []method {
 		// An Agent an editor started itself, with no terminal: its Agent panel (D21).
 		switch TerminalName(s) {
 		case "VS Code":
-			vscodeClaude()
+			if !panel {
+				vscodeClaude()
+			}
 			editor()
 		case "JetBrains":
 			jetBrainsIDE()

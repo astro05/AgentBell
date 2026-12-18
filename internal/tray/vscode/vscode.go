@@ -242,7 +242,7 @@ func Ask(ctx context.Context, dir string, r Request, wait time.Duration) (Answer
 		select {
 		case <-ctx.Done():
 			return Answer{}, ctx.Err()
-		case <-time.After(10 * time.Millisecond):
+		case <-time.After(2 * time.Millisecond):
 		}
 	}
 }

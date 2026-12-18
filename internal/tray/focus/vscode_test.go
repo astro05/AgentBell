@@ -140,4 +140,19 @@ func TestGoToClaudePanel(t *testing.T) {
 			})
 		}
 	})
+	t.Run("SPEC-Tray-001-AC-39 Claude Code that VS Code started itself: its panel is tried before any console method", func(t *testing.T) {
+		f := &fakeMachine{}
+		sys := f.system("windows")
+		sys.VSCode = func(context.Context, vscode.Request) (vscode.Answer, error) {
+			f.record([]string{"helper"})
+			return vscode.Answer{Shown: "claude", Folder: "/home/ada/shop"}, nil
+		}
+		sys.ClaudeSession = func(int) string { return id }
+		s := panel("claude-code")
+		s.Focus.Chain = append([]platform.Proc{s.Focus.Agent}, s.Focus.Chain[1:]...) // claude.exe, then Code.exe
+		r := sys.GoTo(t.Context(), s)
+		if r.Method != "vscode-claude" || len(f.calls) == 0 || f.calls[0][0] != "helper" {
+			t.Fatalf("got %+v after %q; want the helper asked first", r, f.calls)
+		}
+	})
 }

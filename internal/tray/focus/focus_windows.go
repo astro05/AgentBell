@@ -267,6 +267,15 @@ func (user32) setForeground(h windows.HWND) bool {
 }
 
 func (user32) exeOf(pid int) string {
+	// The process's own image name: far quicker than a snapshot of every process.
+	if h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid)); err == nil {
+		defer func() { _ = windows.CloseHandle(h) }()
+		buf := make([]uint16, windows.MAX_LONG_PATH)
+		n := uint32(len(buf))
+		if windows.QueryFullProcessImageName(h, 0, &buf[0], &n) == nil {
+			return windows.UTF16ToString(buf[:n])
+		}
+	}
 	p, err := platform.ProcOf(pid)
 	if err != nil {
 		return ""
