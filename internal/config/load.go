@@ -118,6 +118,8 @@ func (l *loader) root(root *hujson.Object) {
 			l.cooldown(m.Value)
 		case keyAgents:
 			l.members(m.Value, key, l.agent)
+		case keyProjects:
+			l.projects(m.Value)
 		default:
 			l.unknown(key)
 		}

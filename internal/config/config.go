@@ -18,6 +18,7 @@ type Config struct {
 	Events              struct{ Done, Waiting, Error bool }
 	CooldownSeconds     int                      // 0..60
 	Agents              map[string]AgentSettings // key: Agent ID
+	Projects            []ProjectSettings        // the Project Sounds, in file order, one per folder (0.15.0)
 
 	fromFile map[string]bool // the dotted keys whose value came from the file
 }

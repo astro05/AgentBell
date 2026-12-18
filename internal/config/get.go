@@ -19,6 +19,8 @@ type Setting struct {
 	Key    string // dotted
 	Value  any    // bool, int, or string (SoundRef)
 	Source string // SourceDefault or SourceFile
+
+	Project string // the folder of a Project Sound (key project.sound); "" for every other key
 }
 
 // Settings lists every key, in the order of Keys, with the Sound of each Event (REQ-Alert-002);
@@ -40,6 +42,9 @@ func (c Config) Settings() []Setting {
 			source = SourceFile
 		}
 		settings = append(settings, Setting{Key: key, Value: value, Source: source})
+	}
+	for _, p := range c.Projects {
+		settings = append(settings, Setting{Key: keyProjectSound, Value: string(p.Sound), Source: SourceFile, Project: p.Folder})
 	}
 	return settings
 }

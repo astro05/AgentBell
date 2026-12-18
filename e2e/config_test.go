@@ -3,9 +3,12 @@
 package e2e
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -24,6 +27,8 @@ type listing struct {
 		Key    string `json:"key"`
 		Value  any    `json:"value"`
 		Source string `json:"source"`
+		// Project is the folder of a Project Sound (0.15.0); no other setting has the field.
+		Project *string `json:"project"`
 	} `json:"settings"`
 	Problems []struct {
 		Key     string `json:"key"`
@@ -528,4 +533,132 @@ func TestConfigReadOnly(t *testing.T) {
 			t.Errorf("the folder holds %v (%v); want config.json only, no temporary file", entries, err)
 		}
 	})
+}
+
+// runFrom runs agentbell with args in folder, with the environment environ.
+func runFrom(t *testing.T, environ []string, folder string, args ...string) result {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), agentbell, args...)
+	cmd.Dir, cmd.Env = folder, environ
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	code := 0
+	if err := cmd.Run(); err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			t.Fatalf("agentbell %s: %v", strings.Join(args, " "), err)
+		}
+		code = exit.ExitCode()
+	}
+	return result{stdout.String(), stderr.String(), code}
+}
+
+func TestConfigProjectSound(t *testing.T) {
+	t.Run("SPEC-001-AC-59 config set, get and unset project.sound by folder, changing only that entry", func(t *testing.T) {
+		home := t.TempDir()
+		environ, file := configIn(home)
+		tmp := t.TempDir()
+		api := filepath.Join(tmp, "api")
+		web := filepath.Join(api, "web")
+		if err := os.MkdirAll(web, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		const before = "{\n  // my settings\n  \"version\": 1,\n  \"cooldownSeconds\": 5 // five\n}\n"
+		writeFile(t, file, before)
+
+		ok := func(r result, what string) {
+			t.Helper()
+			if r.code != 0 || r.stderr != "" {
+				t.Fatalf("%s: exit %d, %q", what, r.code, r.stderr)
+			}
+		}
+		ok(runIn(t, environ, agentbell, "config", "set", "project.sound", "bell", "--project", api), "set --project api")
+		first := readFile(t, file)
+		ok(runIn(t, environ, agentbell, "config", "set", "project.sound", "bell", "--project", api), "set again")
+		if again := readFile(t, file); again != first {
+			t.Errorf("setting the same Sound again changed the file:\n%s\n%s", first, again)
+		}
+		if !strings.HasPrefix(first, "{\n  // my settings\n  \"version\": 1,\n  \"cooldownSeconds\": 5, // five\n") {
+			t.Errorf("the rest of the file changed:\n%s", first)
+		}
+		ok(runFrom(t, environ, web, "config", "set", "project.sound", "chime"), "set from web")
+
+		var c struct {
+			Projects []struct{ Folder, Sound string }
+		}
+		if err := json.Unmarshal([]byte(stripComments(readFile(t, file))), &c); err != nil {
+			t.Fatalf("the file is no longer JSON: %v\n%s", err, readFile(t, file))
+		}
+		if len(c.Projects) != 2 || c.Projects[0].Folder != api || c.Projects[1].Folder != web || c.Projects[1].Sound != "chime" {
+			t.Errorf("projects = %+v; want api bell, then web chime", c.Projects)
+		}
+
+		if r := runIn(t, environ, agentbell, "config", "get", "project.sound", "--project", filepath.Join(web, "x")); r.stdout != "\"chime\"\n" {
+			t.Errorf("get --project web/x = %q, %q; want \"chime\"", r.stdout, r.stderr)
+		}
+		if r := runIn(t, environ, agentbell, "config", "get", "project.sound", "--project", tmp); r.stdout != "null\n" {
+			t.Errorf("get --project tmp = %q, %q; want null", r.stdout, r.stderr)
+		}
+		saved := readFile(t, file)
+		if r := runIn(t, environ, agentbell, "config", "set", "project.sound", "bell", "--project", filepath.Join(tmp, "gone")); r.code != 2 || !strings.Contains(r.stderr, "(E_CONFIG_VALUE)") {
+			t.Errorf("set --project gone: exit %d, %q; want E_CONFIG_VALUE, exit 2", r.code, r.stderr)
+		}
+		if r := runFrom(t, environ, web, "config", "set", "sound.default", "bell", "--project", "."); r.code != 2 || !strings.Contains(r.stderr, "(E_USAGE)") {
+			t.Errorf("set sound.default --project: exit %d, %q; want E_USAGE, exit 2", r.code, r.stderr)
+		}
+		if after := readFile(t, file); after != saved {
+			t.Errorf("a refused set changed the file")
+		}
+
+		ok(runIn(t, environ, agentbell, "config", "unset", "project.sound", "--project", api), "unset api")
+		unset := readFile(t, file)
+		if strings.Contains(unset, `"bell"`) || !strings.Contains(unset, `"chime"`) || !strings.HasPrefix(unset, "{\n  // my settings\n") {
+			t.Errorf("after unset api:\n%s", unset)
+		}
+		ok(runIn(t, environ, agentbell, "config", "unset", "project.sound", "--project", api), "unset api again")
+		if again := readFile(t, file); again != unset {
+			t.Errorf("a second unset changed the file")
+		}
+	})
+
+	t.Run("SPEC-001-AC-61 config list shows one row per Project Sound, and only those have a project", func(t *testing.T) {
+		home := t.TempDir()
+		environ, file := configIn(home)
+		api, web := filepath.Join(home, "api"), filepath.Join(home, "web")
+		q := func(s string) string { b, _ := json.Marshal(s); return string(b) }
+		writeFile(t, file, `{"agents": {"codex": {"muted": true}}, "projects": [{"folder": `+q(api)+`, "sound": "bell"}, {"folder": `+q(web)+`, "sound": "chime"}]}`)
+
+		l := list(t, environ)
+		var rows []string
+		for i, s := range l.Settings {
+			switch {
+			case s.Key == "project.sound" && s.Project != nil:
+				rows = append(rows, fmt.Sprintf("%d %s %v %s", i, *s.Project, s.Value, s.Source))
+			case s.Project != nil:
+				t.Errorf("%s has a project field", s.Key)
+			}
+		}
+		n := len(l.Settings)
+		if want := []string{fmt.Sprintf("%d %s bell file", n-2, api), fmt.Sprintf("%d %s chime file", n-1, web)}; strings.Join(rows, "|") != strings.Join(want, "|") {
+			t.Errorf("project rows %q; want %q, last after the Agents", rows, want)
+		}
+		r := runIn(t, environ, agentbell, "config", "list")
+		for _, folder := range []string{api, web} {
+			if !strings.Contains(r.stdout, "project.sound · "+folder) {
+				t.Errorf("config list has no row for %s:\n%s", folder, r.stdout)
+			}
+		}
+	})
+}
+
+// stripComments drops the // comments a config file may hold, for encoding/json.
+func stripComments(text string) string {
+	var out []string
+	for _, line := range strings.Split(text, "\n") {
+		if at := strings.Index(line, "//"); at >= 0 && !strings.Contains(line[:at], `"`) || at >= 0 && strings.Count(line[:at], `"`)%2 == 0 {
+			line = line[:at]
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
 }

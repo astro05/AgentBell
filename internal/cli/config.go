@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 	"unicode"
 
@@ -28,6 +29,7 @@ const (
 // configCommand shows the settings and where they are kept.
 func configCommand() Command {
 	var asJSON bool
+	var project string
 	return Command{
 		Name:    "config",
 		Group:   GroupUpkeep,
@@ -37,6 +39,7 @@ func configCommand() Command {
        agentbell config get <key>
        agentbell config set <key> <value>
        agentbell config unset <key>
+       agentbell config get|set|unset project.sound [<value>] [--project <folder>]
 
   path    print where the config file is
   list    show every setting, its value, and whether it is the default or from the file
@@ -54,11 +57,18 @@ Keys:
                                  true or false: alert on this Event
   cooldownSeconds                0 to 60: Alerts of one Agent closer together merge into one
   agents.<agent-id>.muted        true or false: no Alerts for this Agent
+  project.sound                  the Sound of every Alert from one project and the
+                                 folders below it: chime, bell, or a .wav file
 
 Flags:
-  --json   with list: print one JSON document instead of text
+  --json               with list: print one JSON document instead of text
+  --project <folder>   with project.sound: the project's folder ("." is this one,
+                       and the default)
 `,
-		Flags: func(fs *flag.FlagSet) { fs.BoolVar(&asJSON, "json", false, "") },
+		Flags: func(fs *flag.FlagSet) {
+			fs.BoolVar(&asJSON, "json", false, "")
+			fs.StringVar(&project, "project", "", "")
+		},
 		Run: func(_ context.Context, env Env, args []string) error {
 			if len(args) == 0 {
 				return UsageError("config needs to know what to do: path, list, get, set or unset")
@@ -79,6 +89,12 @@ Flags:
 			case asJSON && sub != configList && sub != configGet:
 				// --json promises one JSON document on stdout (INV-02), and these print none.
 				return UsageError("--json goes with config list and config get")
+			}
+			if len(args) > 0 && args[0] == config.ProjectSoundKey {
+				return projectSound(env, sub, project, args[1:])
+			}
+			if project != "" {
+				return UsageError("--project goes with " + config.ProjectSoundKey + " only")
 			}
 			switch sub {
 			case configPath:
@@ -114,9 +130,10 @@ type settingsList struct {
 }
 
 type listedSetting struct {
-	Key    string `json:"key"`
-	Value  any    `json:"value"`
-	Source string `json:"source"`
+	Key     string `json:"key"`
+	Value   any    `json:"value"`
+	Source  string `json:"source"`
+	Project string `json:"project,omitempty"` // a Project Sound's folder (0.15.0)
 }
 
 type listedProblem struct {
@@ -148,7 +165,11 @@ func listSettings(env Env, asJSON bool) {
 		if s.Source == config.SourceFile {
 			from = st.Bold("config file")
 		}
-		table.Rows = append(table.Rows, []string{printable(s.Key), printable(fmt.Sprint(s.Value)), from})
+		key := s.Key
+		if s.Project != "" {
+			key += " · " + s.Project
+		}
+		table.Rows = append(table.Rows, []string{printable(key), printable(fmt.Sprint(s.Value)), from})
 	}
 	var b strings.Builder
 	_ = st.WriteTable(&b, table)
@@ -197,4 +218,31 @@ func configError(err error) error {
 		shown.Exit = exitUsage
 	}
 	return shown
+}
+
+// projectSound runs `config get|set|unset project.sound` for the folder of --project: made
+// absolute against the current folder, which is also the default (SPEC-001 D17).
+func projectSound(env Env, sub, folder string, rest []string) error {
+	if sub != configGet && sub != configSet && sub != configUnset {
+		return UsageError("--project goes with config get, set and unset")
+	}
+	if folder == "" {
+		folder = "."
+	}
+	abs, err := filepath.Abs(folder)
+	if err != nil {
+		return configError(&config.Error{Code: config.CodeValue, Message: fmt.Sprintf("%s: %s can't be made a full path", config.ProjectSoundKey, folder)})
+	}
+	switch sub {
+	case configSet:
+		return configError(config.SetProject(env.Dirs.ConfigFile, abs, rest[0]))
+	case configUnset:
+		return configError(config.UnsetProject(env.Dirs.ConfigFile, abs))
+	}
+	if ref, ok := env.Config.ProjectSound(abs); ok {
+		writeJSON(env.Stdout, string(ref))
+	} else {
+		writeJSON(env.Stdout, nil)
+	}
+	return nil
 }
