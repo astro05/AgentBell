@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"runtime"
 	"slices"
+	"strings"
 
 	"github.com/astro05/AgentBell/internal/alert/desktop"
 	"github.com/astro05/AgentBell/internal/alert/sound"
 	"github.com/astro05/AgentBell/internal/cli"
+	"github.com/astro05/AgentBell/internal/cli/ui"
 	"github.com/astro05/AgentBell/internal/platform"
 )
 
@@ -87,17 +89,22 @@ func (a *Alerter) runTest(ctx context.Context, env cli.Env, o testOptions) error
 	asJSON := o.asJSON
 	var players []Player
 	// The steps, in order (§3.2): the built-in Sounds, the files the user chose, the notification.
-	var steps []func() testStep
+	// Each has its label in the table, known before any step runs (D17).
+	type plannedStep struct {
+		label string
+		run   func() testStep
+	}
+	var steps []plannedStep
 	var files []string
 	if !o.noSound {
 		players = a.deps.Players(env)
 		for _, s := range sound.BuiltIns() {
-			steps = append(steps, func() testStep { return testSound(ctx, players, s, env.Dirs.Cache) })
+			steps = append(steps, plannedStep{soundLabel(s.Name), func() testStep { return testSound(ctx, players, s, env.Dirs.Cache, a.bell) }})
 		}
 		files = chosenFiles(env)
 	}
 	for _, path := range files {
-		steps = append(steps, func() testStep {
+		steps = append(steps, plannedStep{soundLabel(path), func() testStep {
 			s, err := sound.File(path)
 			if err != nil {
 				step := testStep{Step: "sound", Sound: path, Result: "failed", Code: sound.CodeSoundFile, reason: "the file can't be used"}
@@ -106,46 +113,60 @@ func (a *Alerter) runTest(ctx context.Context, env cli.Env, o testOptions) error
 				}
 				return step
 			}
-			return testSound(ctx, players, s, env.Dirs.Cache)
-		})
+			return testSound(ctx, players, s, env.Dirs.Cache, a.bell)
+		}})
 	}
 	if !o.noNotification {
-		steps = append(steps, func() testStep { return a.testNotification(ctx, env) })
+		steps = append(steps, plannedStep{notificationLabel, func() testStep { return a.testNotification(ctx, env) }})
 	}
 
+	st := env.Style()
+	var table *ui.Stream
+	if !asJSON {
+		labels := make([]string, len(steps))
+		for i, p := range steps {
+			labels[i] = p.label
+		}
+		table = st.StreamTable(env.Stdout, []string{"Step", "Result", "With"}, testWidths(labels, st.Width))
+	}
 	report := testReport{SchemaVersion: 1}
+	var failed []string // the lines under the table, one per failed step
 	// A failed write below means stdout was closed (`| head -1`): not an error (SPEC-001 EC-17).
-	for _, run := range steps {
-		step := run()
+	for _, p := range steps {
+		step := p.run()
 		if err := ctx.Err(); err != nil {
+			if table != nil {
+				_ = table.Close() // the box is closed before the interrupt is said
+			}
 			return err // Ctrl+C
 		}
 		report.Steps = append(report.Steps, step)
 		if step.Code != "" {
 			report.Failed++
+			failed = append(failed, failureLine(st, p.label, step))
 		}
-		// Text comes line by line, as each Sound ends: the user is listening along.
-		switch {
-		case asJSON:
-		case step.Step == stepNotification && step.Code == "":
-			fmt.Fprintf(env.Stdout, "Desktop notification  shown with %s\n", step.Method)
-		case step.Step == stepNotification:
-			fmt.Fprintf(env.Stdout, "Desktop notification  not shown: %s (%s)\n", step.reason, step.Code)
-		case step.Code == "":
-			fmt.Fprintf(env.Stdout, "Sound \"%s\"  played with %s\n", step.Sound, step.Method)
-		default:
-			fmt.Fprintf(env.Stdout, "Sound \"%s\"  not played: %s (%s)\n", step.Sound, step.reason, step.Code)
+		// Each row is written as its step ends: the user is listening along.
+		if table != nil {
+			with := step.Method
+			if with == "" || step.Code != "" {
+				with = "—"
+			}
+			_ = table.Row(p.label, resultCell(st, step), with)
 		}
 	}
 	if asJSON {
 		_ = json.NewEncoder(env.Stdout).Encode(report)
 	} else {
+		_ = table.Close()
+		for _, line := range failed {
+			_, _ = fmt.Fprint(env.Stdout, line)
+		}
 		// The sample was shown whatever the setting says (D10): an Alert shows none until it is on.
 		if !o.noNotification && !env.Config.DesktopNotification.Enabled {
-			fmt.Fprintln(env.Stdout, "Desktop notifications are off. Turn them on with: agentbell config set desktopNotification.enabled true")
+			_, _ = fmt.Fprintln(env.Stdout, st.Mark(ui.MarkInfo)+" Desktop notifications are off. Turn them on with: agentbell config set desktopNotification.enabled true")
 		}
 		if !o.noSound && len(players) == 0 && runtime.GOOS == "linux" {
-			fmt.Fprintln(env.Stdout, "Install one of: pw-play (PipeWire), paplay (PulseAudio), aplay (ALSA)")
+			_, _ = fmt.Fprintln(env.Stdout, st.Mark(ui.MarkInfo)+" Install one of: pw-play (PipeWire), paplay (PulseAudio), aplay (ALSA)")
 		}
 	}
 
@@ -160,6 +181,64 @@ func (a *Alerter) runTest(ctx context.Context, env cli.Env, o testOptions) error
 		Code:    codeTestFailed,
 		Exit:    exit,
 		Message: fmt.Sprintf("%d of %d test steps failed", report.Failed, len(report.Steps)),
+	}
+}
+
+// The labels of the steps in `test`'s table (§3.2).
+const notificationLabel = "Desktop notification"
+
+// soundLabel is a Sound step's label: Sound "chime", Sound "/x/a.wav".
+func soundLabel(name string) string { return `Sound "` + name + `"` }
+
+// The widths of `test`'s Result and With columns (D17): With holds the longest player or notifier
+// name, "powershell.exe" (WSL). What a row takes besides its three columns: a space each side of
+// each, and four bars.
+const (
+	testResultWidth = 12
+	testWithWidth   = 14
+	testFrame       = 3*2 + 4
+	testMinStep     = 12 // D16: a narrowed column keeps at least this much
+)
+
+// testWidths are the widths of `test`'s columns, fixed before the first step (D17): Step as wide
+// as its longest label, narrowed to fit a terminal of width columns (a longer path wraps in it).
+func testWidths(labels []string, width int) []int {
+	step := ui.Cells("Step")
+	for _, label := range labels {
+		step = max(step, ui.Cells(label))
+	}
+	if room := width - testResultWidth - testWithWidth - testFrame; width > 0 && step > room {
+		step = max(room, testMinStep)
+	}
+	return []int{step, testResultWidth, testWithWidth}
+}
+
+// failureLine is the line under the table of a failed step: "  ✗ <step>  <reason> (<code>)",
+// wrapped to the terminal with its further lines under the step (D16).
+func failureLine(st ui.Style, label string, step testStep) string {
+	const indent = "    " // "  ✗ "
+	text := fmt.Sprintf("%s  %s (%s)", label, step.reason, step.Code)
+	if st.Width > len(indent) {
+		text = strings.ReplaceAll(ui.Wrap(text, st.Width-len(indent)), "\n", "\n"+indent)
+	}
+	return "  " + st.Mark(ui.MarkProblem) + " " + text + "\n"
+}
+
+// resultCell is a step's result in the table: its mark and what happened.
+func resultCell(st ui.Style, step testStep) string {
+	switch {
+	case step.Code == "" && step.Step == stepNotification:
+		return st.Mark(ui.MarkOK) + " shown"
+	case step.Code == "":
+		return st.Mark(ui.MarkOK) + " played"
+	case step.Step == stepNotification:
+		return st.Mark(ui.MarkProblem) + " not shown"
+	case step.Result == "beep":
+		return st.Mark(ui.MarkProblem) + " beep only"
+	case step.Result == "bell":
+		return st.Mark(ui.MarkProblem) + " bell only"
+	default:
+		return st.Mark(ui.MarkProblem) + " not played"
 	}
 }
 
@@ -206,11 +285,11 @@ func (a *Alerter) testNotification(ctx context.Context, env cli.Env) testStep {
 
 // testSound plays s as an Alert would. With no usable player, the terminal bell stands in, and
 // the step still fails: the user asked to hear the Sound.
-func testSound(ctx context.Context, players []Player, s Sound, cacheDir string) testStep {
+func testSound(ctx context.Context, players []Player, s Sound, cacheDir string, bell func() bool) testStep {
 	step := testStep{Step: "sound", Sound: s.Name}
 	if len(players) == 0 {
 		step.Result, step.Code, step.reason = "failed", codeNoPlayer, "no usable player"
-		if ringBell() {
+		if bell() {
 			step.Result = "bell"
 		}
 		return step

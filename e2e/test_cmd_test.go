@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // playerSetup is an isolated environment for agentbell and what its fake players and notifiers wrote.
@@ -48,15 +49,63 @@ func notificationSteps() int {
 }
 
 // notificationOff is the hint that follows the steps while Desktop notifications are off.
-const notificationOff = "Desktop notifications are off. Turn them on with: agentbell config set desktopNotification.enabled true\n"
+const notificationOff = "ℹ Desktop notifications are off. Turn them on with: agentbell config set desktopNotification.enabled true\n"
 
-// notificationLines is what `agentbell test` prints, after its Sounds, about a sample
-// notification that was shown while Desktop notifications are off (the default).
-func (s playerSetup) notificationLines() string {
+// testTable is `agentbell test`'s table without colour (SPEC-Alert-001 D17), with rows of step,
+// result and with: the head Step, Result, With; Step as wide as its longest label, the others 12.
+func testTable(rows ...[3]string) string {
+	width := len("Step")
+	for _, r := range rows {
+		width = max(width, utf8.RuneCountInString(r[0]))
+	}
+	border := func(left, cross, right string) string {
+		return left + strings.Repeat("─", width+2) + cross + strings.Repeat("─", 14) + cross + strings.Repeat("─", 16) + right + "\n"
+	}
+	cell := func(text string, w int) string {
+		return " " + text + strings.Repeat(" ", w-utf8.RuneCountInString(text)) + " │"
+	}
+	out := border("╭", "┬", "╮") + "│" + cell("Step", width) + cell("Result", 12) + cell("With", 14) + "\n" + border("├", "┼", "┤")
+	for _, r := range rows {
+		out += "│" + cell(r[0], width) + cell(r[1], 12) + cell(r[2], 14) + "\n"
+	}
+	return out + border("╰", "┴", "╯")
+}
+
+// playedRow is the row of a Sound that played with the player.
+func (s playerSetup) playedRow(name string) [3]string {
+	return [3]string{`Sound "` + name + `"`, "✓ played", s.player}
+}
+
+// failedRow is the row of a Sound that wasn't played (result "✗ not played", or e.g. "✗ beep only").
+func failedRow(name, result string) [3]string {
+	return [3]string{`Sound "` + name + `"`, result, "—"}
+}
+
+// failure is the line under the table of a Sound step that failed.
+func failure(name, reason, code string) string {
+	return "  ✗ Sound \"" + name + "\"  " + reason + " (" + code + ")\n"
+}
+
+// notificationRows are the rows of the sample notification, shown, where there is that step.
+func (s playerSetup) notificationRows() [][3]string {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	return [][3]string{{"Desktop notification", "✓ shown", s.notifier}}
+}
+
+// offHint is the hint after the table while Desktop notifications are off (the default), where
+// there is a notification step.
+func offHint() string {
 	if runtime.GOOS == "windows" {
 		return ""
 	}
-	return "Desktop notification  shown with " + s.notifier + "\n" + notificationOff
+	return notificationOff
+}
+
+// soundsAndNotification is the table of these Sound rows, then the notification's.
+func (s playerSetup) soundsAndNotification(rows ...[3]string) string {
+	return testTable(append(rows, s.notificationRows()...)...)
 }
 
 // shown reads the "<notifier>\t<title>\t<body>" lines the fake notifiers wrote.
@@ -163,7 +212,7 @@ func TestTestCommand(t *testing.T) {
 
 		r, _ := hookWith(t, s.environ, nil, inFolder(t, "proj", testArgs()...))
 
-		want := `Sound "chime"  played with ` + s.player + "\n" + `Sound "bell"  played with ` + s.player + "\n" + s.notificationLines()
+		want := s.soundsAndNotification(s.playedRow("chime"), s.playedRow("bell")) + offHint()
 		if runtime.GOOS == "windows" && r.code != 0 {
 			// A machine without an audio device (GitHub's runner): Windows beeps instead (A3).
 			if r.code != 1 || strings.Count(r.stdout, "(E_SOUND_FAILED)") != 2 || !strings.Contains(r.stderr, "2 of 2 test steps failed (E_TEST_FAILED)") {
@@ -209,14 +258,24 @@ func TestTestCommand(t *testing.T) {
 				t.Fatalf("config set %s %s: exit %d, stderr %q", key, value, r.code, r.stderr)
 			}
 		}
-		// A step's line when its Sound plays: on a Windows machine without an audio device
-		// (GitHub's runner) the OS beeps instead, and the step counts as failed (A3).
+		// A step's row when its Sound plays: on a Windows machine without an audio device
+		// (GitHub's runner) the OS beeps instead, and the step counts as failed (A3), with a line
+		// under the table.
 		beeps := false
-		line := func(name string) string {
+		row := func(name string) [3]string {
 			if beeps {
-				return `Sound "` + name + `"  not played: Windows played its default beep instead (E_SOUND_FAILED)` + "\n"
+				return failedRow(name, "✗ beep only")
 			}
-			return `Sound "` + name + `"  played with ` + s.player + "\n"
+			return s.playedRow(name)
+		}
+		beeped := func(names ...string) string {
+			out := ""
+			for _, name := range names {
+				if beeps {
+					out += failure(name, "Windows played its default beep instead", "E_SOUND_FAILED")
+				}
+			}
+			return out
 		}
 		failed := func(n, of int) string {
 			return "agentbell: " + strconv.Itoa(n) + " of " + strconv.Itoa(of) + " test steps failed (E_TEST_FAILED)\n"
@@ -234,7 +293,7 @@ func TestTestCommand(t *testing.T) {
 		if beeps {
 			wantCode, wantErr = 1, failed(3, 3)
 		}
-		if want := line("chime") + line("bell") + line(own) + s.notificationLines(); r.code != wantCode || r.stdout != want || r.stderr != wantErr {
+		if want := s.soundsAndNotification(row("chime"), row("bell"), row(own)) + beeped("chime", "bell", own) + offHint(); r.code != wantCode || r.stdout != want || r.stderr != wantErr {
 			t.Fatalf("got exit %d, stdout %q, stderr %q; want exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr, wantCode, want, wantErr)
 		}
 		if runtime.GOOS != "windows" {
@@ -257,11 +316,13 @@ func TestTestCommand(t *testing.T) {
 		r = runIn(t, s.environ, agentbell, testArgs()...)
 
 		// In the order default, done, waiting, error, after the built-in Sounds.
-		want := line("chime") + line("bell") +
-			`Sound "` + mp3 + `"  not played: not a WAV file (E_SOUND_FILE)` + "\n" +
-			line(own) +
-			`Sound "` + gone + `"  not played: file not found (E_SOUND_FILE)` + "\n" +
-			s.notificationLines()
+		want := s.soundsAndNotification(row("chime"), row("bell"), failedRow(mp3, "✗ not played"), row(own), failedRow(gone, "✗ not played"))
+		if beeps {
+			want += beeped("chime", "bell") + failure(mp3, "not a WAV file", "E_SOUND_FILE") + beeped(own) + failure(gone, "file not found", "E_SOUND_FILE")
+		} else {
+			want += failure(mp3, "not a WAV file", "E_SOUND_FILE") + failure(gone, "file not found", "E_SOUND_FILE")
+		}
+		want += offHint()
 		steps := 5 + notificationSteps()
 		wantCode, wantErr = 3, failed(2, steps)
 		if beeps {
@@ -327,9 +388,9 @@ func TestTestCommand(t *testing.T) {
 		// Every player fails, and the notifier works: some steps failed.
 		failing := with(s.environ, map[string]string{"FAKE_PLAYER_FAILS": "all"})
 		r = runIn(t, failing, agentbell, "test")
-		noSounds := `Sound "chime"  not played: every player failed (E_SOUND_FAILED)` + "\n" +
-			`Sound "bell"  not played: every player failed (E_SOUND_FAILED)` + "\n"
-		wantOut := noSounds + s.notificationLines()
+		noSounds := [][3]string{failedRow("chime", "✗ not played"), failedRow("bell", "✗ not played")}
+		noSoundLines := failure("chime", "every player failed", "E_SOUND_FAILED") + failure("bell", "every player failed", "E_SOUND_FAILED")
+		wantOut := s.soundsAndNotification(noSounds...) + noSoundLines + offHint()
 		wantErr := "agentbell: 2 of 3 test steps failed (E_TEST_FAILED)\n"
 		if r.code != 3 || r.stdout != wantOut || r.stderr != wantErr {
 			t.Errorf("every player fails: exit %d, stdout %q, stderr %q; want exit 3, %q and %q", r.code, r.stdout, r.stderr, wantOut, wantErr)
@@ -347,7 +408,8 @@ func TestTestCommand(t *testing.T) {
 		// Everything fails.
 		nothing := with(failing, map[string]string{"FAKE_NOTIFIER_FAILS": "all"})
 		r = runIn(t, nothing, agentbell, "test")
-		wantOut = noSounds + "Desktop notification  not shown: every notifier failed (E_NOTIFIER)\n" + notificationOff
+		wantOut = testTable(append(noSounds, [3]string{"Desktop notification", "✗ not shown", "—"})...) + noSoundLines +
+			"  ✗ Desktop notification  every notifier failed (E_NOTIFIER)\n" + notificationOff
 		wantErr = "agentbell: 3 of 3 test steps failed (E_TEST_FAILED)\n"
 		if r.code != 1 || r.stdout != wantOut || r.stderr != wantErr {
 			t.Errorf("everything fails: exit %d, stdout %q, stderr %q; want exit 1, %q and %q", r.code, r.stdout, r.stderr, wantOut, wantErr)
@@ -364,8 +426,8 @@ func TestTestCommand(t *testing.T) {
 
 		// One Sound of two fails.
 		r = runIn(t, with(s.environ, map[string]string{"FAKE_PLAYER_FAILS": "bell"}), agentbell, "test")
-		wantOut = `Sound "chime"  played with ` + s.player + "\n" +
-			`Sound "bell"  not played: every player failed (E_SOUND_FAILED)` + "\n" + s.notificationLines()
+		wantOut = s.soundsAndNotification(s.playedRow("chime"), failedRow("bell", "✗ not played")) +
+			failure("bell", "every player failed", "E_SOUND_FAILED") + offHint()
 		wantErr = "agentbell: 1 of 3 test steps failed (E_TEST_FAILED)\n"
 		if r.code != 3 || r.stdout != wantOut || r.stderr != wantErr {
 			t.Errorf("the bell fails: exit %d, stdout %q, stderr %q; want exit 3, %q and %q", r.code, r.stdout, r.stderr, wantOut, wantErr)
@@ -390,25 +452,32 @@ func TestTestCommand(t *testing.T) {
 
 		// Without the notification, every step fails.
 		r = runIn(t, none.environ, agentbell, "test", "--no-notification")
-		wantOut = `Sound "chime"  not played: no usable player (E_NO_PLAYER)` + "\n" +
-			`Sound "bell"  not played: no usable player (E_NO_PLAYER)` + "\n"
+		// Where agentbell has a terminal (go test run from a shell), the bell rings and the step is
+		// "bell only"; in CI there is none, and it is "not played". The JSON above said which.
+		result := "✗ not played"
+		if doc.Steps[0].Result == "bell" {
+			result = "✗ bell only"
+		}
+		silent := [][3]string{failedRow("chime", result), failedRow("bell", result)}
+		silentLines := failure("chime", "no usable player", "E_NO_PLAYER") + failure("bell", "no usable player", "E_NO_PLAYER")
 		hint := ""
 		if runtime.GOOS == "linux" {
-			hint = "Install one of: pw-play (PipeWire), paplay (PulseAudio), aplay (ALSA)\n"
+			hint = "ℹ Install one of: pw-play (PipeWire), paplay (PulseAudio), aplay (ALSA)\n"
 		}
-		if wantErr := "agentbell: 2 of 2 test steps failed (E_TEST_FAILED)\n"; r.code != 1 || r.stdout != wantOut+hint || r.stderr != wantErr {
-			t.Errorf("no player, --no-notification: exit %d, stdout %q, stderr %q; want exit 1, %q and %q", r.code, r.stdout, r.stderr, wantOut+hint, wantErr)
+		wantOut = testTable(silent...) + silentLines + hint
+		if wantErr := "agentbell: 2 of 2 test steps failed (E_TEST_FAILED)\n"; r.code != 1 || r.stdout != wantOut || r.stderr != wantErr {
+			t.Errorf("no player, --no-notification: exit %d, stdout %q, stderr %q; want exit 1, %q and %q", r.code, r.stdout, r.stderr, wantOut, wantErr)
 		}
 
 		// The text ends with the hint about players.
 		r = runIn(t, none.environ, agentbell, "test")
-		if want := wantOut + none.notificationLines() + hint; r.code != 3 || r.stdout != want || r.stderr != wantErr {
+		if want := none.soundsAndNotification(silent...) + silentLines + notificationOff + hint; r.code != 3 || r.stdout != want || r.stderr != wantErr {
 			t.Errorf("no player: exit %d, stdout %q, stderr %q; want exit 3, %q and %q", r.code, r.stdout, r.stderr, want, wantErr)
 		}
 
 		// Only the notification.
 		r = runIn(t, none.environ, agentbell, "test", "--no-sound")
-		if want := none.notificationLines(); r.code != 0 || r.stdout != want || r.stderr != "" {
+		if want := none.soundsAndNotification() + notificationOff; r.code != 0 || r.stdout != want || r.stderr != "" {
 			t.Errorf("no player, --no-sound: exit %d, stdout %q, stderr %q; want exit 0, %q and no stderr", r.code, r.stdout, r.stderr, want)
 		}
 	})

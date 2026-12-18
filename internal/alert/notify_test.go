@@ -69,6 +69,9 @@ type machine struct {
 	now        func() time.Time       // the clock; nil: the real one
 	host       *alert.Host            // what the doctor section reads of the machine; nil: this one
 	getwd      func() (string, error) // the folder AgentBell runs in; nil: one that fails, so there is no Origin
+	color      bool                   // stdout is a terminal that shows colour
+	width      int                    // stdout is a terminal this wide; 0: not a terminal
+	stdout     *bytes.Buffer          // where stdout goes, for a test that watches it while it grows; nil: a buffer of its own
 }
 
 // ran is what one command did, as far as anyone outside can tell.
@@ -167,12 +170,22 @@ func (m machine) exec(t *testing.T, other func(*alert.Alerter) cli.Command, args
 			t.Fatal(err)
 		}
 	}
-	var stdout, stderr bytes.Buffer
+	var stderr bytes.Buffer
+	stdout := m.stdout
+	if stdout == nil {
+		stdout = &bytes.Buffer{}
+	}
 	got.exit = cli.Run(context.Background(), commands, args, cli.Env{
 		Stdin:  stdin,
-		Stdout: &stdout,
+		Stdout: stdout,
 		Stderr: &stderr,
 		Now:    m.now,
+		Console: func(w io.Writer) (int, bool) {
+			if w == stdout {
+				return m.width, m.color
+			}
+			return 0, false
+		},
 		Getenv: func(name string) string {
 			switch name {
 			case "XDG_STATE_HOME", "XDG_CACHE_HOME", "LOCALAPPDATA":
