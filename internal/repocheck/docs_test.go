@@ -90,7 +90,8 @@ func TestDocs(t *testing.T) {
 			ps1 = "https://raw.githubusercontent.com/astro05/AgentBell/main/install/install.ps1"
 		)
 		installSh, installPs1 := "curl -fsSL "+sh+" | sh", "irm "+ps1+" | iex"
-		uninstallSh, uninstallPs1 := "curl -fsSL "+sh+` \| sh -s -- --uninstall`, "$env:AGENTBELL_UNINSTALL=1; irm "+ps1+` \| iex`
+		// In code blocks, as Install's: GitHub gives each a copy button, and copies plain text.
+		uninstallSh, uninstallPs1 := "curl -fsSL "+sh+" | sh -s -- --uninstall", "$env:AGENTBELL_UNINSTALL=1; irm "+ps1+" | iex"
 		managers := []string{"brew ", "scoop ", "winget ", "npm ", "go install", "go env"}
 		present := func(section string) []string {
 			var found []string

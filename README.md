@@ -166,10 +166,17 @@ To go back to a version without the tray, run `agentbell uninstall --all` with t
 
 ## Uninstall
 
-| System | Command |
-|---|---|
-| macOS, Linux | `curl -fsSL https://raw.githubusercontent.com/astro05/AgentBell/main/install/install.sh \| sh -s -- --uninstall` |
-| Windows | `$env:AGENTBELL_UNINSTALL=1; irm https://raw.githubusercontent.com/astro05/AgentBell/main/install/install.ps1 \| iex` |
+**macOS and Linux**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/astro05/AgentBell/main/install/install.sh | sh -s -- --uninstall
+```
+
+**Windows**, in PowerShell as yourself, not as administrator:
+
+```powershell
+$env:AGENTBELL_UNINSTALL=1; irm https://raw.githubusercontent.com/astro05/AgentBell/main/install/install.ps1 | iex
+```
 
 It closes the tray and removes its sign-in entry, every hook AgentBell added, its settings and logs, the program, and its PATH entry.
 
@@ -204,6 +211,7 @@ Start with **`agentbell doctor`**: it checks your settings, sound players, notif
 - **No notifications on macOS:** they come from Script Editor. Allow them once in System Settings › Notifications › Script Editor.
 - **macOS says the program can't be opened:** a browser download is quarantined by Gatekeeper. Run `xattr -d com.apple.quarantine ./agentbell`, or use the install script.
 - **Windows SmartScreen warns about agentbell.exe:** a browser download gets this warning. Choose *More info → Run anyway*, run `Unblock-File .\agentbell.exe`, or use the install script.
+- **PowerShell says `$env:…` or `iex` "is not recognized":** the copied command carries hidden characters. Copy it with the copy button of its box above, or type it.
 - **PowerShell won't run a downloaded install.ps1:** run `powershell -ExecutionPolicy Bypass -File .\install.ps1`. The `irm … | iex` command is not affected.
 - **WSL:** alerts play and show on the Windows desktop.
 
