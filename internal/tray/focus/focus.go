@@ -63,6 +63,15 @@ type native interface {
 	// appWindow brings the top-level window of exe (by executable name), owned by one of pids,
 	// else its most recent one, to the front.
 	appWindow(exe string, pids []int) error
+	// terminalTab selects the tab that shows the console of one of pids in the Windows Terminal
+	// window that hosts it, and brings that window to the front (D21).
+	terminalTab(pids []int) error
+	// terminalWindow brings the Windows Terminal window that hosts the console of one of pids to
+	// the front (D21).
+	terminalWindow(pids []int) error
+	// editorWindow brings to the front the window of exe whose title names the project folder,
+	// else one of the folders above it, else the only window of exe (D21).
+	editorWindow(exe, folder string) error
 	// konsole makes the Konsole session the current one in its window.
 	konsole(service, session string) error
 }
@@ -113,7 +122,7 @@ func (sys System) GoTo(ctx context.Context, s alert.Session) Result {
 		}
 		err := m.try(ctx)
 		if err == nil {
-			return Result{Level: m.level, Method: m.name, Hint: hintOf(m.level, s)}
+			return Result{Level: m.level, Method: m.name, Hint: hintOf(m.level, terminalName(s))}
 		}
 		if !errors.Is(err, errNotHere) {
 			reason = err.Error()
@@ -122,12 +131,27 @@ func (sys System) GoTo(ctx context.Context, s alert.Session) Result {
 	return Result{Level: LevelNone, Hint: "can't bring forward", Reason: reason}
 }
 
+// terminalName is the Session's terminal; for a Session without one, the editor the Agent runs
+// in when the chain has one (an editor's own Agent panel, D21), else "".
+func terminalName(s alert.Session) string {
+	if s.Terminal != "" {
+		return s.Terminal
+	}
+	if _, ok := inChain(s, editors...); ok {
+		return "VS Code"
+	}
+	if _, ok := inChain(s, jetBrains...); ok {
+		return "JetBrains"
+	}
+	return ""
+}
+
 // hintOf is the line for the user when Go to reached less than the pane.
-func hintOf(l Level, s alert.Session) string {
+func hintOf(l Level, terminal string) string {
 	switch l {
 	case LevelWindow:
-		if s.Terminal == "VS Code" || s.Terminal == "JetBrains" {
-			return "opens the " + s.Terminal + " window, not the terminal tab"
+		if terminal == "VS Code" || terminal == "JetBrains" {
+			return "opens the " + terminal + " window, not the terminal tab"
 		}
 		return "brings the window forward, not the tab"
 	case LevelApp:
@@ -272,18 +296,28 @@ func (sys System) methods(s alert.Session) []method {
 		}
 	}
 
-	switch s.Terminal {
-	case "":
-		if sys.GOOS == "windows" {
-			add("console-window", LevelPane, func(context.Context) error { return sys.Native.consoleWindow(chain) })
+	// Windows Terminal's tab, then its window, found from the console of the chain: also for a
+	// console that Windows handed over to Windows Terminal, which sets no WT_SESSION (D21).
+	terminalRows := func() {
+		add("windows-terminal-tab", LevelPane, func(context.Context) error { return sys.Native.terminalTab(chain) })
+		add("windows-terminal-window", LevelWindow, func(context.Context) error { return sys.Native.terminalWindow(chain) })
+	}
+	editor := func() {
+		name := "code"
+		if p, ok := inChain(s, editors...); ok {
+			name = exeName(p.Exe)
 		}
-	case "Windows Terminal":
 		if sys.GOOS == "windows" {
-			add("windows-terminal", LevelApp, func(context.Context) error {
-				return sys.Native.appWindow("windowsterminal", chain)
+			// Not `code <folder>`, which opens a new window when the folder isn't one of its own.
+			add("editor-window", LevelWindow, func(context.Context) error {
+				if s.Folder == "" {
+					return errNotHere
+				}
+				return sys.Native.editorWindow(name, s.Folder)
 			})
+			add("editor-app", LevelApp, func(context.Context) error { return sys.Native.appWindow(name, chain) })
+			return
 		}
-	case "VS Code":
 		add("editor-cli", LevelWindow, func(ctx context.Context) error {
 			if s.Folder == "" {
 				return errNotHere
@@ -294,7 +328,8 @@ func (sys System) methods(s alert.Session) []method {
 			}
 			return sys.run(ctx, name, s.Folder)
 		})
-	case "JetBrains":
+	}
+	jetBrainsIDE := func() {
 		add("jetbrains-launcher", LevelWindow, func(ctx context.Context) error {
 			p, ok := inChain(s, jetBrains...)
 			if !ok || s.Folder == "" {
@@ -306,6 +341,32 @@ func (sys System) methods(s alert.Session) []method {
 			}
 			return sys.run(ctx, launcher, s.Folder)
 		})
+	}
+
+	switch s.Terminal {
+	case "":
+		if sys.GOOS == "windows" {
+			terminalRows()
+			add("console-window", LevelPane, func(context.Context) error { return sys.Native.consoleWindow(chain) })
+		}
+		// An Agent an editor started itself, with no terminal: its Agent panel (D21).
+		switch terminalName(s) {
+		case "VS Code":
+			editor()
+		case "JetBrains":
+			jetBrainsIDE()
+		}
+	case "Windows Terminal":
+		if sys.GOOS == "windows" {
+			terminalRows()
+			add("windows-terminal", LevelApp, func(context.Context) error {
+				return sys.Native.appWindow("windowsterminal", chain)
+			})
+		}
+	case "VS Code":
+		editor()
+	case "JetBrains":
+		jetBrainsIDE()
 	case "WezTerm":
 		if pane := id("WEZTERM_PANE"); pane != "" {
 			add("wezterm-cli", LevelPane, func(ctx context.Context) error {

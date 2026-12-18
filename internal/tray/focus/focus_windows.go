@@ -4,9 +4,13 @@ package focus
 
 import (
 	"errors"
+	"fmt"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -23,7 +27,16 @@ type winAPI interface {
 	restore(h windows.HWND)
 	setForeground(h windows.HWND) bool
 	exeOf(pid int) string // the process's executable name; "" when unknown
+	classOf(h windows.HWND) string
+	titleOf(h windows.HWND) string
+	// terminalOf is the Windows Terminal window that hosts the console of pid: the owner of its
+	// pseudo console window; 0 when there is none. With selectTab it also selects the tab that
+	// shows that console, and says whether it found it (D21).
+	terminalOf(pid int, selectTab bool) (win windows.HWND, selected bool)
 }
+
+// consoleClass is the class of a classic console window.
+const consoleClass = "ConsoleWindowClass"
 
 // nativeCalls are the calls of this OS. api nil: the real ones.
 type nativeCalls struct{ api winAPI }
@@ -53,13 +66,78 @@ func (n nativeCalls) consoleWindow(pids []int) error {
 			return front(api, h)
 		}
 	}
-	// The console's own window may be owned by a process of the chain (EnumWindows).
+	// The console's own window may be owned by a process of the chain (EnumWindows): a console
+	// window only, not the window of an editor the Agent runs in (D21).
 	for _, h := range api.topWindows() {
-		if slices.Contains(pids, api.pidOf(h)) {
+		if slices.Contains(pids, api.pidOf(h)) && api.classOf(h) == consoleClass {
 			return front(api, h)
 		}
 	}
 	return errors.New("no console window of the agent's processes")
+}
+
+func (n nativeCalls) terminalTab(pids []int) error {
+	api := n.win()
+	for _, pid := range pids {
+		win, selected := api.terminalOf(pid, true)
+		if win == 0 {
+			continue
+		}
+		if !selected {
+			return errors.New("its tab wasn't found in the Windows Terminal window")
+		}
+		return front(api, win)
+	}
+	return errNotHere
+}
+
+func (n nativeCalls) editorWindow(exe, folder string) error {
+	api := n.win()
+	var all []windows.HWND
+	for _, h := range api.topWindows() {
+		if exeName(api.exeOf(api.pidOf(h))) == exe && api.titleOf(h) != "" {
+			all = append(all, h)
+		}
+	}
+	// The title names the window's folder (VS Code's rootName): the project, or a folder above
+	// it that is open as the window's folder.
+	for dir := folder; ; {
+		name := filepath.Base(dir)
+		for _, h := range all {
+			if slices.Contains(titleParts(api.titleOf(h)), name) {
+				return front(api, h)
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	if len(all) == 1 {
+		return front(api, all[0])
+	}
+	return errors.New("no " + exe + " window shows the project")
+}
+
+// titleParts are the parts of an editor's window title: "● main.go - shop (Workspace) - Visual
+// Studio Code" is "main.go", "shop", "Visual Studio Code".
+func titleParts(title string) []string {
+	var out []string
+	for _, part := range strings.Split(strings.ReplaceAll(title, " — ", " - "), " - ") {
+		out = append(out, strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(part), "● "), " (Workspace)"))
+	}
+	return out
+}
+
+func (n nativeCalls) terminalWindow(pids []int) error {
+	api := n.win()
+	for _, pid := range pids {
+		if win, _ := api.terminalOf(pid, false); win != 0 {
+			return front(api, win)
+		}
+	}
+	return errNotHere
 }
 
 func (n nativeCalls) appWindow(exe string, pids []int) error {
@@ -100,11 +178,21 @@ var (
 	procAttachConsole            = kernel32DLL.NewProc("AttachConsole")
 	procFreeConsole              = kernel32DLL.NewProc("FreeConsole")
 	procGetConsoleWindow         = kernel32DLL.NewProc("GetConsoleWindow")
+	procGetConsoleTitleW         = kernel32DLL.NewProc("GetConsoleTitleW")
+	procSetConsoleTitleW         = kernel32DLL.NewProc("SetConsoleTitleW")
+	procGetWindow                = user32DLL.NewProc("GetWindow")
+	procGetClassNameW            = user32DLL.NewProc("GetClassNameW")
+	procGetWindowTextW           = user32DLL.NewProc("GetWindowTextW")
 )
+
+// consoles serialises the borrowing of an Agent's console: a process has one console at a time.
+var consoles sync.Mutex
 
 const swRestore = 9
 
 func (user32) consoleOf(pid int) windows.HWND {
+	consoles.Lock()
+	defer consoles.Unlock()
 	// The Tray has no console of its own; it borrows the agent's for a moment.
 	_, _, _ = procFreeConsole.Call()
 	if ok, _, _ := procAttachConsole.Call(uintptr(pid)); ok == 0 {
@@ -166,4 +254,72 @@ func (user32) exeOf(pid int) string {
 		return ""
 	}
 	return p.Exe
+}
+
+func (user32) titleOf(h windows.HWND) string {
+	buf := make([]uint16, 512)
+	n, _, _ := procGetWindowTextW.Call(uintptr(h), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	return windows.UTF16ToString(buf[:n])
+}
+
+func (user32) classOf(h windows.HWND) string {
+	buf := make([]uint16, 256)
+	n, _, _ := procGetClassNameW.Call(uintptr(h), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	return windows.UTF16ToString(buf[:n])
+}
+
+// The window class of Windows Terminal, and GetWindow's GW_OWNER.
+const (
+	terminalClass = "CASCADIA_HOSTING_WINDOW_CLASS"
+	gwOwner       = 4
+)
+
+func (u user32) terminalOf(pid int, selectTab bool) (windows.HWND, bool) {
+	consoles.Lock()
+	defer consoles.Unlock()
+	_, _, _ = procFreeConsole.Call()
+	if ok, _, _ := procAttachConsole.Call(uintptr(pid)); ok == 0 {
+		return 0, false
+	}
+	defer func() { _, _, _ = procFreeConsole.Call() }()
+	// Windows Terminal owns the pseudo console window of each of its panes.
+	pseudo, _, _ := procGetConsoleWindow.Call()
+	if pseudo == 0 {
+		return 0, false
+	}
+	owner, _, _ := procGetWindow.Call(pseudo, gwOwner)
+	win := windows.HWND(owner)
+	if win == 0 || u.classOf(win) != terminalClass {
+		return 0, false
+	}
+	if !selectTab {
+		return win, false
+	}
+	// The tab shows the title of its console: for a moment the console gets a title of its own,
+	// by which UI Automation finds the tab; then it gets its title back.
+	old, ok := consoleTitle()
+	if !ok {
+		return win, false
+	}
+	marker := fmt.Sprintf("AgentBell %x", time.Now().UnixNano()&0xffffffff)
+	defer setConsoleTitle(old)
+	return win, selectTabNamed(win, marker, func() { setConsoleTitle(marker) })
+}
+
+// consoleTitle is the title of the console this process is attached to.
+func consoleTitle() (string, bool) {
+	buf := make([]uint16, 1024)
+	n, _, _ := procGetConsoleTitleW.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if n == 0 {
+		return "", false
+	}
+	return windows.UTF16ToString(buf[:n]), true
+}
+
+func setConsoleTitle(title string) {
+	p, err := windows.UTF16PtrFromString(title)
+	if err != nil {
+		return
+	}
+	_, _, _ = procSetConsoleTitleW.Call(uintptr(unsafe.Pointer(p)))
 }

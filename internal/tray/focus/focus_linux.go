@@ -14,8 +14,11 @@ import (
 // nativeCalls are the calls of this OS: Konsole's D-Bus interface.
 type nativeCalls struct{}
 
-func (nativeCalls) consoleWindow([]int) error     { return errNotHere }
-func (nativeCalls) appWindow(string, []int) error { return errNotHere }
+func (nativeCalls) consoleWindow([]int) error         { return errNotHere }
+func (nativeCalls) appWindow(string, []int) error     { return errNotHere }
+func (nativeCalls) terminalTab([]int) error           { return errNotHere }
+func (nativeCalls) terminalWindow([]int) error        { return errNotHere }
+func (nativeCalls) editorWindow(string, string) error { return errNotHere }
 
 // konsole makes the session the current one of the first Konsole window that has it
 // (setCurrentSession takes the session's number, the end of KONSOLE_DBUS_SESSION).

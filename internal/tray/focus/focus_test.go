@@ -85,6 +85,15 @@ func (n fakeNative) consoleWindow(pids []int) error {
 func (n fakeNative) appWindow(exe string, pids []int) error {
 	return n.call("native:appWindow", exe, fmtInts(pids))
 }
+func (n fakeNative) terminalTab(pids []int) error {
+	return n.call("native:terminalTab", fmtInts(pids))
+}
+func (n fakeNative) terminalWindow(pids []int) error {
+	return n.call("native:terminalWindow", fmtInts(pids))
+}
+func (n fakeNative) editorWindow(exe, folder string) error {
+	return n.call("native:editorWindow", exe, folder)
+}
 func (n fakeNative) konsole(service, session string) error {
 	return n.call("native:konsole", service, session)
 }
@@ -121,10 +130,10 @@ func TestGoTo(t *testing.T) {
 			level  Level
 			method string
 		}{
-			{"console window", "windows", nil, session("", nil),
-				[][]string{{"native:consoleWindow", "4242,4241"}}, LevelPane, "console-window"},
+			{"console", "windows", nil, session("", nil),
+				[][]string{{"native:terminalTab", "4242,4241"}}, LevelPane, "windows-terminal-tab"},
 			{"Windows Terminal", "windows", nil, session("Windows Terminal", nil),
-				[][]string{{"native:appWindow", "windowsterminal", "4242,4241"}}, LevelApp, "windows-terminal"},
+				[][]string{{"native:terminalTab", "4242,4241"}}, LevelPane, "windows-terminal-tab"},
 			{"VS Code", "linux", nil, session("VS Code", nil, "/usr/share/cursor/cursor"),
 				[][]string{{"/fake/cursor", "/home/ada/shop"}}, LevelWindow, "editor-cli"},
 			{"JetBrains", "linux", nil, session("JetBrains", nil, "/opt/goland/bin/goland"),
@@ -160,6 +169,26 @@ func TestGoTo(t *testing.T) {
 				}
 			})
 		}
+
+		t.Run("on Windows: the tab, the window, then the console window or the app", func(t *testing.T) {
+			noWT := map[string]bool{"native:terminalTab": true, "native:terminalWindow": true}
+			f := &fakeMachine{fail: noWT}
+			if r := f.system("windows").GoTo(t.Context(), session("", nil)); r.Method != "console-window" || r.Level != LevelPane {
+				t.Fatalf("got %+v", r)
+			}
+			want := [][]string{{"native:terminalTab", "4242,4241"}, {"native:terminalWindow", "4242,4241"}, {"native:consoleWindow", "4242,4241"}}
+			if !slices.EqualFunc(f.calls, want, slices.Equal) {
+				t.Fatalf("calls %q, want %q", f.calls, want)
+			}
+			f = &fakeMachine{fail: noWT}
+			if r := f.system("windows").GoTo(t.Context(), session("Windows Terminal", nil)); r.Method != "windows-terminal" || r.Level != LevelApp {
+				t.Fatalf("got %+v", r)
+			}
+			f = &fakeMachine{fail: map[string]bool{"native:terminalTab": true}}
+			if r := f.system("windows").GoTo(t.Context(), session("Windows Terminal", nil)); r.Method != "windows-terminal-window" || r.Level != LevelWindow {
+				t.Fatalf("got %+v", r)
+			}
+		})
 
 		t.Run("the next method when one fails, none when all do", func(t *testing.T) {
 			s := session("GNOME Terminal", map[string]string{"WINDOWID": "0x04000007"})
