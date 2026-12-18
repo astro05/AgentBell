@@ -110,8 +110,9 @@ agentbell tray
 A bell in the taskbar (Windows), the menu bar (macOS) or the panel (Linux) that shows your agents at a glance. It is opt-in: nothing runs until you start it. `agentbell tray --autostart on` starts it when you sign in, and `agentbell tray --stop` closes it.
 
 - The icon counts the agents that are working and those waiting for you, and turns amber when one waits.
-- Its menu lists each agent with its project, its state (running, waiting or done) and how long it has been so. Pick one to bring it forward: **Go to**.
-- From the same menu: mute everything or one project for a while, give a project its own sound, turn the sound or desktop notifications on or off, and run `agentbell doctor`.
+- Its menu lists each agent with its project, its state (running, waiting or done, with a coloured dot) and how long it has been so, those waiting for you first. Pick one to bring it forward: **Go to**.
+- From the same menu: **Mute** everything for a while, mute one project or give it its own sound (**Projects**), and in **Settings** turn the sound or desktop notifications on or off, start the tray with your sign-in, or run `agentbell doctor`.
+- On Windows 11 the bell is put on the taskbar the first time it starts, rather than under the ^ arrow. If you hide it there (Settings › Personalization › Taskbar › Other system tray icons), it stays hidden.
 - Clicking a desktop notification goes to its agent too, on Windows, and on Linux while the tray runs.
 
 How far Go to gets depends on where the agent runs:

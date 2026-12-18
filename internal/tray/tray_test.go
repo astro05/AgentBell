@@ -91,6 +91,17 @@ func (h *fakeHost) click(t *testing.T, path ...string) {
 	clicked(it.ID)
 }
 
+// rows are the labels of the menu's top-level entries that contain part.
+func (h *fakeHost) rows(part string) []string {
+	var out []string
+	for _, it := range h.current().Menu {
+		if strings.Contains(it.Label, part) {
+			out = append(out, it.Label)
+		}
+	}
+	return out
+}
+
 func labels(items []host.Item) []string {
 	var out []string
 	for _, it := range items {
@@ -411,12 +422,62 @@ func TestTrayCard(t *testing.T) {
 				t.Errorf("after the poll, %s exists %v; want %v", key, got, want)
 			}
 		}
-		if it, _ := m.host.item("Done ("); it.Label != "Done (1)" {
-			t.Errorf("Done header %q; want Done (1)", it.Label)
+		if done := m.host.rows("— done"); len(done) != 1 {
+			t.Errorf("done rows %v; want the 10-min one only", done)
 		}
 		m.host.click(t, "Clear done")
 		if m.sessionExists(keyOf(1)) {
 			t.Error("Clear done left the 10-min done file")
+		}
+	})
+
+	t.Run("SPEC-Tray-001-AC-26 the menu is compact: a summary, the rows with their dots, then Mute, Projects, Settings and Quit", func(t *testing.T) {
+		m := newMachine(t)
+		m.foreground(t)
+		want := []string{"AgentBell · no agents running", "", "No agents", "", "Mute", "Settings", "", "Quit"}
+		if got := labels(m.host.current().Menu); !slices.Equal(got, want) {
+			t.Errorf("with no Session the menu is %q; want %q", got, want)
+		}
+		now := time.Now()
+		m.writeSession(t, keyOf(1), alert.EventDone, now.Add(-time.Minute), 0, 1)
+		m.writeSession(t, keyOf(2), alert.EventRunning, now.Add(-2*time.Minute), 0, 1)
+		m.writeSession(t, keyOf(3), alert.EventWaiting, now.Add(-3*time.Minute), 0, 1)
+		m.writeSession(t, keyOf(4), alert.EventError, now.Add(-30*time.Second), 0, 1)
+		m.waitFor(t, "four rows", func() bool { return len(m.host.rows("Claude Code")) == 4 })
+		menu := m.host.current().Menu
+		var states []string
+		for _, it := range menu {
+			if !strings.HasPrefix(it.Label, "Claude Code") && !strings.HasPrefix(it.Label, "✗ Claude Code") {
+				continue
+			}
+			if it.Image == nil {
+				t.Fatalf("row %q has no dot", it.Label)
+			}
+			c := it.Image(16).NRGBAAt(8, 8)
+			states = append(states, fmt.Sprintf("%02X%02X%02X", c.R, c.G, c.B))
+		}
+		if want := []string{"F5A623", "2F7BEA", "D93025", "2DA44E"}; !slices.Equal(states, want) {
+			t.Errorf("row dots %v; want waiting, running, error, done: %v", states, want)
+		}
+		if menu[0].Label != "AgentBell · 1 running · 1 waiting" {
+			t.Errorf("header %q", menu[0].Label)
+		}
+		for _, it := range menu {
+			for _, gone := range []string{"Running (", "Waiting (", "Done (", "Mute 30 min", "Sound", "Run doctor"} {
+				if strings.HasPrefix(it.Label, gone) {
+					t.Errorf("top-level entry %q; want it in a submenu or gone", it.Label)
+				}
+			}
+		}
+		if _, ok := m.host.item("Clear done"); !ok {
+			t.Error("no Clear done with Done rows")
+		}
+		for _, path := range [][]string{{"Mute", "30 minutes"}, {"Mute", "1 hour"}, {"Mute", "Until tomorrow"}, {"Mute", "Unmute"},
+			{"Settings", "Sound"}, {"Settings", "Default Sound", "chime"}, {"Settings", "Desktop notifications"},
+			{"Settings", "Start with login"}, {"Settings", "Run doctor"}} {
+			if _, ok := m.host.item(path...); !ok {
+				t.Errorf("no menu item %q", path)
+			}
 		}
 	})
 
@@ -498,8 +559,8 @@ func TestTrayCard(t *testing.T) {
 		defer restore()
 		m.writeSession(t, keyOf(1), alert.EventWaiting, time.Now(), 0, 1)
 		m.foreground(t)
-		m.host.click(t, "Mute 30 min")
-		m.host.click(t, "Mute until tomorrow")
+		m.host.click(t, "Mute", "30 minutes")
+		m.host.click(t, "Mute", "Until tomorrow")
 		m.host.click(t, "Projects", "api", "Mute 1 hour")
 		mu.Lock()
 		got := slices.Clone(calls)
@@ -525,7 +586,7 @@ func TestTrayCard(t *testing.T) {
 				t.Error("the icon isn't the muted variant")
 			}
 		}
-		m.host.click(t, "Unmute")
+		m.host.click(t, "Mute", "Unmute")
 		m.waitFor(t, "unmuted", func() bool { return !strings.Contains(m.host.current().Tooltip, "muted") })
 	})
 
@@ -541,9 +602,9 @@ func TestTrayCard(t *testing.T) {
 		}
 		m.writeSession(t, keyOf(1), alert.EventWaiting, time.Now(), 0, 1)
 		m.foreground(t)
-		m.host.click(t, "Sound")
-		m.host.click(t, "Default Sound", "chime")
-		m.host.click(t, "Desktop notifications")
+		m.host.click(t, "Settings", "Sound")
+		m.host.click(t, "Settings", "Default Sound", "chime")
+		m.host.click(t, "Settings", "Desktop notifications")
 		m.host.click(t, "Projects", "api", "Sound", "bell")
 		afterSet := readFile(t, m.configFile)
 		m.host.click(t, "Projects", "api", "Sound", "Default")
@@ -572,7 +633,7 @@ func TestTrayCard(t *testing.T) {
 		m := newMachine(t)
 		_ = os.WriteFile(m.configFile, []byte("{broken"), 0o600)
 		m.foreground(t)
-		m.host.click(t, "Desktop notifications")
+		m.host.click(t, "Settings", "Desktop notifications")
 		if got := readFile(t, m.configFile); got != "{broken" {
 			t.Errorf("the broken file changed: %q", got)
 		}

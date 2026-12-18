@@ -28,6 +28,7 @@ type View struct {
 	Muted                  bool   // a Mute of everything is in effect
 	Badge                  string // the Waiting count: "" for 0, "1".."9", "9+"
 	Tooltip                string
+	Summary                string // the tooltip without its Mute part: the menu's header
 	Running, Waiting, Done []Row
 
 	// More holds how many rows each group left out (at most 20 are shown): running, waiting, done.
@@ -39,6 +40,7 @@ type View struct {
 // Row is one Session in the Card.
 type Row struct {
 	Key   string // the Session key
+	State string // running, waiting, done or error: the colour of its dot (D14)
 	Text  string // "Claude Code · api · Windows Terminal — waiting 4m"
 	Old   bool   // Waiting for 5 min or more: marked "!" and listed first
 	Error bool   // Session state error: marked "✗"
@@ -84,6 +86,7 @@ func BuildView(sessions []alert.Session, m alert.Mute, now time.Time, goos strin
 	row := func(s alert.Session) Row {
 		return Row{
 			Key:   s.Key,
+			State: string(s.Event),
 			Text:  rowText(s, now),
 			Old:   s.Event == alert.EventWaiting && old(s),
 			Error: s.Event == alert.EventError,
@@ -125,6 +128,7 @@ func BuildView(sessions []alert.Session, m alert.Mute, now time.Time, goos strin
 	if len(running) > 0 || len(waiting) > 0 {
 		v.Tooltip = fmt.Sprintf("AgentBell · %d running · %d waiting", len(running), len(waiting))
 	}
+	v.Summary = v.Tooltip
 	if m.Muted("", now) {
 		v.Muted = true
 		v.MutedUntil = alert.ClockTime(m.Until, now)

@@ -25,13 +25,14 @@ What to see is in SPEC-Tray-001: G2 for the icon, G3 for the Card, *Go to method
 | Idle, no agent working: grey bell, tooltip `AgentBell · no agents running` | | | | |
 | A prompt sent in project 1: blue bell, badge 1, the tooltip counts 1 running, within 2 s | | | | |
 | A permission asked in project 2: amber bell, the tooltip counts 1 waiting, within 2 s | | | | |
-| The menu lists both under Running and Waiting, each with its agent, project and time in its state | | | | |
+| The menu lists both, waiting first, each with its state dot (Windows, macOS), agent, project and time in its state | | | | |
+| Windows 11: the bell shows on the taskbar, not under the ^ arrow, the first time the tray starts | | | | |
 | Go to on project 1 (first terminal or editor): the level reached, and the row's hint | | | | |
 | Go to on project 2 (second terminal or editor): the level reached, and the row's hint | | | | |
 | Clicking a waiting notification goes to its agent (Windows; Linux: both rows; macOS: not clickable, NG4) | | | | |
 | Projects › project 1 › Mute for 1 hour: no alert from project 1, project 2 still alerts; the tooltip says 1 project muted | | | | |
-| Mute everything for 1 hour, then Unmute: the tooltip says muted until …, then not | | | | |
-| Default Sound › another sound: `agentbell test` plays it | | | | |
+| Mute › 1 hour, then Mute › Unmute: the tooltip says muted until …, then not | | | | |
+| Settings › Default Sound › another sound: `agentbell test` plays it | | | | |
 | Idle a minute with 10 Sessions (§4.5): CPU under 1 % of one core, memory under 50 MiB (Task Manager, Activity Monitor, `top`) | | | | |
 | `agentbell tray --stop`: the icon goes, and no `agentbell` tray process is left | | | | |
 | Date | | | | |

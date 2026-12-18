@@ -83,6 +83,7 @@ const (
 	anyEvent               = ^uint64(0) // NSEventMaskAny
 	pollEvery              = 0.25       // seconds the loop waits for an event
 	iconPoints             = 18.0       // the status item's image, in points
+	dotPoints              = 14.0       // a Card row's state dot, in points
 	bitmapNonpremultiplied = 1 << 1     // NSBitmapFormatAlphaNonpremultiplied
 	runLoopMode            = "kCFRunLoopDefaultMode"
 )
@@ -187,7 +188,7 @@ func (h *macHost) apply() {
 	h.mu.Unlock()
 	button := h.item.Send(selButton)
 	if button != 0 {
-		if img := nsImage(look.Icon(32)); img != 0 {
+		if img := nsImage(look.Icon(32), iconPoints); img != 0 {
 			button.Send(selSetImage, img)
 			img.Send(selRelease)
 		}
@@ -216,6 +217,12 @@ func (h *macHost) fill(menu objc.ID, items []Item) {
 		if it.Checkable && it.Checked {
 			item.Send(selSetState, int64(1))
 		}
+		if it.Image != nil {
+			if img := nsImage(it.Image(32), dotPoints); img != 0 {
+				item.Send(selSetImage, img)
+				img.Send(selRelease)
+			}
+		}
 		if len(it.Children) > 0 {
 			sub := objc.ID(objc.GetClass("NSMenu")).Send(selNew)
 			sub.Send(selAutoEnable, false)
@@ -228,10 +235,10 @@ func (h *macHost) fill(menu objc.ID, items []Item) {
 	}
 }
 
-// nsImage is an NSImage of img, 18 points wide (the pixels serve Retina screens); 0 when it
+// nsImage is an NSImage of img, points wide (the pixels serve Retina screens); 0 when it
 // can't be made. Its one representation is an NSBitmapImageRep holding img's pixels as they are:
 // RGBA, 8 bits each, not premultiplied. The caller releases it.
-func nsImage(img *image.NRGBA) objc.ID {
+func nsImage(img *image.NRGBA, points float64) objc.ID {
 	if img == nil || img.Bounds().Empty() {
 		return 0
 	}
@@ -251,7 +258,7 @@ func nsImage(img *image.NRGBA) objc.ID {
 	for y := range h {
 		copy(pixels[y*w*4:(y+1)*w*4], img.Pix[y*img.Stride:])
 	}
-	out := objc.ID(objc.GetClass("NSImage")).Send(selAlloc).Send(selInitWithSize, nsSize{iconPoints, iconPoints})
+	out := objc.ID(objc.GetClass("NSImage")).Send(selAlloc).Send(selInitWithSize, nsSize{points, points})
 	if out != 0 {
 		out.Send(selAddRep, rep)
 		out.Send(selSetTemplate, false)

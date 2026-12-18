@@ -86,6 +86,30 @@ func TestIcons(t *testing.T) {
 	})
 }
 
+func TestDot(t *testing.T) {
+	t.Run("SPEC-Tray-001-AC-25 a row's state dot is a disc in its state's colour, in any size", func(t *testing.T) {
+		for state, want := range map[string][3]uint8{
+			"running": {0x2F, 0x7B, 0xEA}, "waiting": {0xF5, 0xA6, 0x23},
+			"done": {0x2D, 0xA4, 0x4E}, "error": {0xD9, 0x30, 0x25}, "other": {0x8A, 0x8A, 0x8A},
+		} {
+			for _, size := range []int{16, 20, 24, 32} {
+				img := icon.Dot(state, size)
+				if img.Bounds().Dx() != size || img.Bounds().Dy() != size {
+					t.Fatalf("%s %d: bounds %v", state, size, img.Bounds())
+				}
+				if c := img.NRGBAAt(size/2, size/2); c.R != want[0] || c.G != want[1] || c.B != want[2] || c.A != 0xFF {
+					t.Errorf("%s %d: centre %v; want %v opaque", state, size, c, want)
+				}
+				for _, p := range [][2]int{{0, 0}, {size - 1, 0}, {0, size - 1}, {size - 1, size - 1}, {size / 2, 0}, {0, size / 2}} {
+					if a := img.NRGBAAt(p[0], p[1]).A; a != 0 {
+						t.Errorf("%s %d: pixel %v has alpha %d; want a clear border", state, size, p, a)
+					}
+				}
+			}
+		}
+	})
+}
+
 // samePixels reports whether a and b have the same size and colours.
 func samePixels(a image.Image, b *image.NRGBA) bool {
 	if a.Bounds() != b.Bounds() {

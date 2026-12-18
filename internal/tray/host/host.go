@@ -21,6 +21,9 @@ type Item struct {
 	Checked   bool
 	Separator bool
 	Children  []Item // a submenu
+	// Image is drawn before the label, in the size the OS asks for, where the host can show
+	// one (Windows, macOS); nil for none. A Card row's state dot (SPEC-Tray-001 D14).
+	Image func(size int) *image.NRGBA
 }
 
 // Look is everything the host shows.

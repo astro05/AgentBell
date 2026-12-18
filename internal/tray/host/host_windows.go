@@ -48,6 +48,10 @@ var (
 	pDeleteObject            = gdi32.NewProc("DeleteObject")
 	pGetModuleHandle         = kernel32.NewProc("GetModuleHandleW")
 	pAllowSetForegroundWindw = user32.NewProc("AllowSetForegroundWindow")
+	pSetMenuInfo             = user32.NewProc("SetMenuInfo")
+	pSetMenuItemInfo         = user32.NewProc("SetMenuItemInfoW")
+	pGetMenuItemCount        = user32.NewProc("GetMenuItemCount")
+	pSetDpiAwarenessContext  = user32.NewProc("SetProcessDpiAwarenessContext")
 )
 
 // The messages, flags and metrics used here.
@@ -82,6 +86,11 @@ const (
 
 	smCxSmIcon = 49
 
+	mimStyle          = 0x00000010
+	mnsCheckOrBmp     = 0x04000000 // a check mark and an item's image share one column
+	miimBitmap        = 0x00000080
+	perMonitorAwareV2 = ^uintptr(3) // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 (-4)
+
 	asfwAny = ^uintptr(0) // ASFW_ANY
 )
 
@@ -101,6 +110,31 @@ type notifyIconData struct {
 	DwInfoFlags      uint32
 	GUIDItem         windows.GUID
 	HBalloonIcon     windows.Handle
+}
+
+type menuInfo struct {
+	CbSize          uint32
+	FMask           uint32
+	DwStyle         uint32
+	CyMax           uint32
+	HbrBack         windows.Handle
+	DwContextHelpID uint32
+	DwMenuData      uintptr
+}
+
+type menuItemInfo struct {
+	CbSize        uint32
+	FMask         uint32
+	FType         uint32
+	FState        uint32
+	WID           uint32
+	HSubMenu      windows.Handle
+	HbmpChecked   windows.Handle
+	HbmpUnchecked windows.Handle
+	DwItemData    uintptr
+	DwTypeData    *uint16
+	Cch           uint32
+	HbmpItem      windows.Handle
 }
 
 type wndClassEx struct {
@@ -183,6 +217,10 @@ func (h *winHost) Run(ctx context.Context, look Look, ev Events, ready func()) e
 	defer runtime.UnlockOSThread()
 	h.look, h.ev = look, ev
 	current = h
+	// Draw the icon and the menu for the screen's own scale, not a blurred 100% (D15).
+	if pSetDpiAwarenessContext.Find() == nil {
+		_, _, _ = pSetDpiAwarenessContext.Call(perMonitorAwareV2)
+	}
 
 	instance, _, _ := pGetModuleHandle.Call(0)
 	className, _ := windows.UTF16PtrFromString("AgentBellTray")
@@ -217,6 +255,7 @@ func (h *winHost) Run(ctx context.Context, look Look, ev Events, ready func()) e
 		return &Unavailable{Reason: "the notification area refused the icon"}
 	}
 	ready()
+	go promoteSoon(1)
 
 	stop := context.AfterFunc(ctx, func() { _, _, _ = pPostMessage.Call(hwnd, wmClose, 0, 0) })
 	defer stop()
@@ -307,7 +346,13 @@ func (h *winHost) popup() {
 	h.mu.Lock()
 	items := h.look.Menu
 	h.mu.Unlock()
-	menu := buildMenu(items)
+	var bitmaps []uintptr
+	menu := buildMenu(items, smallIcon(), &bitmaps)
+	defer func() {
+		for _, b := range bitmaps {
+			_, _, _ = pDeleteObject.Call(b)
+		}
+	}()
 	if menu == 0 {
 		return
 	}
@@ -325,12 +370,24 @@ func (h *winHost) popup() {
 	}
 }
 
-// buildMenu makes a popup menu of items; 0 when it can't.
-func buildMenu(items []Item) uintptr {
+// smallIcon is the size of a small icon on this screen, in pixels.
+func smallIcon() int {
+	if s, _, _ := pGetSystemMetrics.Call(smCxSmIcon); s > 0 {
+		return int(s)
+	}
+	return 16
+}
+
+// buildMenu makes a popup menu of items, their images size pixels square; 0 when it can't. The
+// images' bitmaps are added to bitmaps: the caller deletes them once the menu is gone.
+func buildMenu(items []Item, size int, bitmaps *[]uintptr) uintptr {
 	menu, _, _ := pCreatePopupMenu.Call()
 	if menu == 0 {
 		return 0
 	}
+	mi := menuInfo{FMask: mimStyle, DwStyle: mnsCheckOrBmp}
+	mi.CbSize = uint32(unsafe.Sizeof(mi))
+	_, _, _ = pSetMenuInfo.Call(menu, uintptr(unsafe.Pointer(&mi)))
 	for _, it := range items {
 		if it.Separator {
 			_, _, _ = pAppendMenu.Call(menu, mfSeparator, 0, 0)
@@ -346,7 +403,7 @@ func buildMenu(items []Item) uintptr {
 		}
 		id := uintptr(it.ID)
 		if len(it.Children) > 0 {
-			sub := buildMenu(it.Children)
+			sub := buildMenu(it.Children, size, bitmaps)
 			if sub == 0 {
 				continue
 			}
@@ -354,8 +411,43 @@ func buildMenu(items []Item) uintptr {
 			id = sub
 		}
 		_, _, _ = pAppendMenu.Call(menu, flags, id, uintptr(unsafe.Pointer(label)))
+		if it.Image != nil {
+			if bmp := menuBitmap(it.Image(size)); bmp != 0 {
+				*bitmaps = append(*bitmaps, bmp)
+				n, _, _ := pGetMenuItemCount.Call(menu)
+				mii := menuItemInfo{FMask: miimBitmap, HbmpItem: windows.Handle(bmp)}
+				mii.CbSize = uint32(unsafe.Sizeof(mii))
+				_, _, _ = pSetMenuItemInfo.Call(menu, n-1, 1, uintptr(unsafe.Pointer(&mii)))
+			}
+		}
 	}
 	return menu
+}
+
+// menuBitmap is img as a menu item's image: a 32-bit bitmap with premultiplied alpha, which
+// menus blend onto their background; 0 when it can't be made.
+func menuBitmap(img *image.NRGBA) uintptr {
+	if img == nil || img.Bounds().Empty() {
+		return 0
+	}
+	w, hgt := img.Bounds().Dx(), img.Bounds().Dy()
+	bi := bitmapInfoHeader{BiWidth: int32(w), BiHeight: -int32(hgt), BiPlanes: 1, BiBitCount: 32}
+	bi.BiSize = uint32(unsafe.Sizeof(bi))
+	var bits unsafe.Pointer
+	bmp, _, _ := pCreateDIBSection.Call(0, uintptr(unsafe.Pointer(&bi)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if bmp == 0 || bits == nil {
+		return 0
+	}
+	px := unsafe.Slice((*byte)(bits), w*hgt*4)
+	for y := range hgt {
+		for x := range w {
+			c := img.NRGBAAt(x, y)
+			i := (y*w + x) * 4
+			a := uint32(c.A)
+			px[i], px[i+1], px[i+2], px[i+3] = byte(uint32(c.B)*a/255), byte(uint32(c.G)*a/255), byte(uint32(c.R)*a/255), c.A
+		}
+	}
+	return bmp
 }
 
 // menuText doubles "&", which a Windows menu would take for an accelerator.

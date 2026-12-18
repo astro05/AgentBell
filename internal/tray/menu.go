@@ -4,6 +4,7 @@ package tray
 
 import (
 	"fmt"
+	"image"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,12 +13,19 @@ import (
 	"github.com/astro05/AgentBell/internal/alert"
 	"github.com/astro05/AgentBell/internal/config"
 	"github.com/astro05/AgentBell/internal/tray/host"
+	"github.com/astro05/AgentBell/internal/tray/icon"
 )
 
 // The labels of the menu (§3.1 "Menu").
 const (
+	labelNoAgents  = "No agents"
 	labelClearDone = "Clear done"
+	labelMute      = "Mute"
+	labelFor30     = "30 minutes"
+	labelFor1h     = "1 hour"
+	labelTomorrow  = "Until tomorrow"
 	labelProjects  = "Projects"
+	labelSettings  = "Settings"
 	labelMute30    = "Mute 30 min"
 	labelMute1h    = "Mute 1 hour"
 	labelMuteTmrw  = "Mute until tomorrow"
@@ -43,56 +51,62 @@ func (s *state) id(name string, action func()) int {
 	return n
 }
 
-// menu is the Card and the tray menu (D5), from the state as last polled. s.mu is held.
+// menu is the Card and the tray menu (D5, D14), from the state as last polled. s.mu is held.
 func (s *state) menu(at time.Time) []host.Item {
 	v := s.view
 	sep := host.Item{Separator: true}
-	items := []host.Item{{Label: "AgentBell", Disabled: true}}
+	items := []host.Item{{Label: v.Summary, Disabled: true}}
 	if v.Muted {
-		items = append(items, host.Item{Label: "🔕 muted until " + v.MutedUntil, Disabled: true})
+		items = append(items, host.Item{Label: "🔕 Muted until " + v.MutedUntil, Disabled: true})
 	}
 	if at.Before(s.errUntil) {
 		items = append(items, host.Item{Label: "✗ " + s.errText, Disabled: true})
 	}
 	items = append(items, sep)
 
+	// The rows, the most urgent first, each with its state dot; no group headers (D14).
 	groups := []struct {
-		name string
 		rows []Row
 		more int
-	}{{"Running", v.Running, v.More[0]}, {"Waiting", v.Waiting, v.More[1]}, {"Done", v.Done, v.More[2]}}
+	}{{v.Waiting, v.More[1]}, {v.Running, v.More[0]}, {v.Done, v.More[2]}}
+	empty := true
 	for _, g := range groups {
-		items = append(items, host.Item{Label: fmt.Sprintf("%s (%d)", g.name, len(g.rows)+g.more), Disabled: true})
 		for _, r := range g.rows {
+			empty = false
 			label := r.label()
 			if f := s.flashOf(r.Key, at); f != "" {
 				label = strings.TrimSuffix(label, " "+r.Hint) + " " + f
 			}
-			key := r.Key
-			items = append(items, host.Item{ID: s.id("row:"+key, func() { s.goTo(key) }), Label: label})
+			key, st := r.Key, r.State
+			items = append(items, host.Item{
+				ID: s.id("row:"+key, func() { s.goTo(key) }), Label: label,
+				Image: func(size int) *image.NRGBA { return icon.Dot(st, size) },
+			})
 		}
 		if g.more > 0 {
 			items = append(items, host.Item{Label: fmt.Sprintf("… and %d more", g.more), Disabled: true})
 		}
 	}
-	items = append(items, host.Item{ID: s.id("clear-done", s.clearDone), Label: labelClearDone, Disabled: len(v.Done) == 0}, sep)
+	if empty {
+		items = append(items, host.Item{Label: labelNoAgents, Disabled: true})
+	}
+	if len(v.Done) > 0 {
+		items = append(items, host.Item{ID: s.id("clear-done", s.clearDone), Label: labelClearDone})
+	}
+	items = append(items, sep)
 
+	items = append(items, host.Item{Label: labelMute, Children: []host.Item{
+		{ID: s.id("mute:30m", func() { s.muteFor("", "", alert.Mute30m) }), Label: labelFor30},
+		{ID: s.id("mute:1h", func() { s.muteFor("", "", alert.Mute1h) }), Label: labelFor1h},
+		{ID: s.id("mute:tomorrow", func() { s.muteFor("", "", alert.MuteTomorrow) }), Label: labelTomorrow},
+		sep,
+		{ID: s.id("unmute", func() { s.unmute("") }), Label: labelUnmute, Disabled: s.mute.Until.IsZero()},
+	}})
 	if projects := s.projectsMenu(at); len(projects) > 0 {
-		items = append(items, host.Item{Label: labelProjects, Children: projects}, sep)
+		items = append(items, host.Item{Label: labelProjects, Children: projects})
 	}
 
-	items = append(items,
-		host.Item{ID: s.id("mute:30m", func() { s.muteFor("", "", alert.Mute30m) }), Label: labelMute30},
-		host.Item{ID: s.id("mute:1h", func() { s.muteFor("", "", alert.Mute1h) }), Label: labelMute1h},
-		host.Item{ID: s.id("mute:tomorrow", func() { s.muteFor("", "", alert.MuteTomorrow) }), Label: labelMuteTmrw},
-		host.Item{ID: s.id("unmute", func() { s.unmute("") }), Label: labelUnmute, Disabled: s.mute.Until.IsZero()},
-		sep,
-	)
-
 	c := s.config
-	items = append(items, host.Item{ID: s.id("sound.enabled", func() {
-		s.setting("sound.enabled", fmt.Sprint(!s.configNow().Sound.Enabled))
-	}), Label: labelSound, Checkable: true, Checked: c.Sound.Enabled})
 	var sounds []host.Item
 	for _, ref := range s.soundChoices(false) {
 		sounds = append(sounds, host.Item{
@@ -100,16 +114,19 @@ func (s *state) menu(at time.Time) []host.Item {
 			Label: soundLabel(ref), Checkable: true, Checked: string(c.Sound.Default) == ref,
 		})
 	}
-	items = append(items,
-		host.Item{Label: labelSoundMenu, Children: sounds},
-		host.Item{ID: s.id("desktop", func() {
+	items = append(items, host.Item{Label: labelSettings, Children: []host.Item{
+		{ID: s.id("sound.enabled", func() {
+			s.setting("sound.enabled", fmt.Sprint(!s.configNow().Sound.Enabled))
+		}), Label: labelSound, Checkable: true, Checked: c.Sound.Enabled},
+		{Label: labelSoundMenu, Children: sounds},
+		{ID: s.id("desktop", func() {
 			s.setting("desktopNotification.enabled", fmt.Sprint(!s.configNow().DesktopNotification.Enabled))
 		}), Label: labelDesktop, Checkable: true, Checked: c.DesktopNotification.Enabled},
 		sep,
-		host.Item{ID: s.id("doctor", s.runDoctor), Label: labelDoctor},
-		host.Item{ID: s.id("login", s.toggleLogin), Label: labelLogin, Checkable: true, Checked: s.autostart},
-		host.Item{ID: s.id("quit", s.quit), Label: labelQuit},
-	)
+		{ID: s.id("login", s.toggleLogin), Label: labelLogin, Checkable: true, Checked: s.autostart},
+		{ID: s.id("doctor", s.runDoctor), Label: labelDoctor},
+	}})
+	items = append(items, sep, host.Item{ID: s.id("quit", s.quit), Label: labelQuit})
 	return items
 }
 

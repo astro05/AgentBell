@@ -96,6 +96,45 @@ func Image(state string, muted bool, size int, badge string) *image.NRGBA {
 	return img
 }
 
+// dotColours are the colours of a Card row's state dot (D14): the icon's blue and amber, green
+// for done, the badge's red for error.
+var dotColours = map[string]color.NRGBA{
+	"running": {0x2F, 0x7B, 0xEA, 0xFF},
+	"waiting": {0xF5, 0xA6, 0x23, 0xFF},
+	"done":    {0x2D, 0xA4, 0x4E, 0xFF},
+	"error":   {0xD9, 0x30, 0x25, 0xFF},
+}
+
+// Dot is a Card row's state dot (D14): a smoothed disc in the colour of state ("running",
+// "waiting", "done", "error"; anything else is grey), its diameter 5/8 of size, centred in a
+// clear square size pixels wide.
+func Dot(state string, size int) *image.NRGBA {
+	c, ok := dotColours[state]
+	if !ok {
+		c = colours["idle"]
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	const r = 0.3125 // 5/16: a diameter of 5/8
+	for py := range size {
+		for px := range size {
+			hits := 0
+			for sy := range samples {
+				for sx := range samples {
+					x := (float64(px) + (float64(sx)+0.5)/samples) / float64(size)
+					y := (float64(py) + (float64(sy)+0.5)/samples) / float64(size)
+					if math.Hypot(x-0.5, y-0.5) < r {
+						hits++
+					}
+				}
+			}
+			if hits > 0 {
+				img.SetNRGBA(px, py, color.NRGBA{c.R, c.G, c.B, uint8(math.Round(float64(c.A) * float64(hits) / samples / samples))})
+			}
+		}
+	}
+	return img
+}
+
 // The badge's colours: white digits on red.
 var (
 	badgeFill = color.NRGBA{0xD9, 0x30, 0x25, 0xFF}
