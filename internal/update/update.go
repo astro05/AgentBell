@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/astro05/AgentBell/internal/cli"
+	"github.com/astro05/AgentBell/internal/cli/ui"
 	"github.com/astro05/AgentBell/internal/platform"
 )
 
@@ -84,6 +85,7 @@ func Command(d Deps) cli.Command {
 	var o options
 	return cli.Command{
 		Name:    "update",
+		Group:   cli.GroupUpkeep,
 		Summary: "Update AgentBell to the latest release",
 		Usage: `Usage: agentbell update [--check] [--version vX.Y.Z] [--yes] [--json]
 
@@ -169,10 +171,10 @@ func (d Deps) run(ctx context.Context, env cli.Env, o options) error {
 	switch {
 	case order == 0 || (order < 0 && o.version == ""):
 		doc.Result = "up-to-date"
-		return finish(env, o, doc, fmt.Sprintf("agentbell %s is up to date.", current))
+		return finish(env, o, doc, ui.MarkOK, fmt.Sprintf("agentbell %s is up to date.", current))
 	case o.check:
 		doc.Result = "available"
-		return finish(env, o, doc, fmt.Sprintf("agentbell %s is available (you have %s). Run: agentbell update", doc.Latest, current))
+		return finish(env, o, doc, ui.MarkUpdate, fmt.Sprintf("agentbell %s is available (you have %s). Run: agentbell update", doc.Latest, current))
 	}
 
 	if !o.yes {
@@ -239,15 +241,15 @@ func (d Deps) run(ctx context.Context, env cli.Env, o options) error {
 		return err
 	}
 	doc.Result = "updated"
-	return finish(env, o, doc, fmt.Sprintf("Updated agentbell %s → %s.", current, doc.Latest))
+	return finish(env, o, doc, ui.MarkOK, fmt.Sprintf("Updated agentbell %s → %s.", current, doc.Latest))
 }
 
-// finish prints the outcome as one line of text or as the JSON document.
-func finish(env cli.Env, o options, doc report, line string) error {
+// finish prints the outcome as the JSON document, or as one line of text after its mark (D16).
+func finish(env cli.Env, o options, doc report, mark ui.Mark, line string) error {
 	if o.asJSON {
 		writeJSON(env.Stdout, doc)
 	} else {
-		fmt.Fprintln(env.Stdout, line) // a failed write means stdout was closed: not an error
+		fmt.Fprintln(env.Stdout, env.Style().Mark(mark), line) // a failed write means stdout was closed: not an error
 	}
 	return nil
 }

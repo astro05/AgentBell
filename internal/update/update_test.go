@@ -167,7 +167,7 @@ func TestConfirm(t *testing.T) {
 			t.Errorf("no terminal, no --yes: exit %d, stderr %q; want exit 2 with E_NEEDS_TERMINAL naming --yes", got.exit, got.stderr)
 		}
 		got := run(t, s, in, runOpts{answer: "n\n"})
-		if got.exit != 0 || !strings.Contains(got.stderr, "Update agentbell 1.2.3 → 1.3.0?") {
+		if got.exit != 0 || got.stderr != "? Update agentbell 1.2.3 → 1.3.0? [y/N] " {
 			t.Errorf("answer n: exit %d, stderr %q; want exit 0 after the question", got.exit, got.stderr)
 		}
 		if why := in.untouched(); why != "" {
@@ -179,11 +179,11 @@ func TestConfirm(t *testing.T) {
 		older.assets = map[string][]byte{asset(): older.assets[asset()]}
 		s = serve(t, older)
 		got = run(t, s, in, runOpts{current: "1.3.0", answer: "n\n"}, "--version", "v1.2.0")
-		if !strings.Contains(got.stderr, "Downgrade agentbell 1.3.0 → 1.2.0?") {
+		if got.stderr != "? Downgrade agentbell 1.3.0 → 1.2.0? [y/N] " {
 			t.Errorf("--version v1.2.0 on 1.3.0: stderr %q; want the downgrade question", got.stderr)
 		}
 		got = run(t, s, in, runOpts{current: "1.3.0"}, "--version", "v1.2.0", "--yes")
-		if b, _ := os.ReadFile(in.exe); got.exit != 0 || bytes.Equal(b, in.content) || !strings.Contains(got.stdout, "Updated agentbell 1.3.0 → 1.2.0.") {
+		if b, _ := os.ReadFile(in.exe); got.exit != 0 || bytes.Equal(b, in.content) || got.stdout != "✓ Updated agentbell 1.3.0 → 1.2.0.\n" {
 			t.Errorf("--version v1.2.0 --yes: exit %d, stdout %q, stderr %q; want 1.2.0 installed", got.exit, got.stdout, got.stderr)
 		}
 
@@ -241,7 +241,7 @@ func TestUpdate(t *testing.T) {
 		t.Setenv(fakeVar, "1.3.0")
 		in := newInstall(t)
 		got := run(t, serve(t, goodRelease(t, "v1.3.0")), in, runOpts{}, "--yes")
-		if got.exit != 0 || got.stdout != "Updated agentbell 1.2.3 → 1.3.0.\n" {
+		if got.exit != 0 || got.stdout != "✓ Updated agentbell 1.2.3 → 1.3.0.\n" {
 			t.Fatalf("exit %d, stdout %q, stderr %q", got.exit, got.stdout, got.stderr)
 		}
 		if b, _ := os.ReadFile(in.exe); !bytes.Equal(b, selfBinary(t)) {
@@ -250,6 +250,29 @@ func TestUpdate(t *testing.T) {
 		_, err := os.Stat(in.exe + ".old")
 		if (runtime.GOOS == "windows") != (err == nil) {
 			t.Errorf("after the update, .old: %v; want it on Windows only", err)
+		}
+	})
+}
+
+func TestUpdateLook(t *testing.T) {
+	t.Run("on a terminal with colour the marks are coloured, the words unchanged (D16)", func(t *testing.T) {
+		t.Setenv(fakeVar, "1.3.0")
+		s := serve(t, goodRelease(t, "v1.3.0"))
+		in := newInstall(t)
+		for _, c := range []struct {
+			name           string
+			o              runOpts
+			args           []string
+			stdout, stderr string
+		}{
+			{"up to date", runOpts{current: "1.3.0", colour: true}, nil, "\x1b[32m✓\x1b[0m agentbell 1.3.0 is up to date.\n", ""},
+			{"available", runOpts{colour: true}, []string{"--check"}, "\x1b[36m↑\x1b[0m agentbell 1.3.0 is available (you have 1.2.3). Run: agentbell update\n", ""},
+			{"asked", runOpts{colour: true, answer: "n\n"}, nil, "", "\x1b[36m?\x1b[0m Update agentbell 1.2.3 → 1.3.0? [y/N] "},
+			{"updated", runOpts{colour: true}, []string{"--yes"}, "\x1b[32m✓\x1b[0m Updated agentbell 1.2.3 → 1.3.0.\n", ""},
+		} {
+			if got := run(t, s, in, c.o, c.args...); got.exit != 0 || got.stdout != c.stdout || got.stderr != c.stderr {
+				t.Errorf("%s: exit %d, stdout %q, stderr %q; want exit 0, stdout %q, stderr %q", c.name, got.exit, got.stdout, got.stderr, c.stdout, c.stderr)
+			}
 		}
 	})
 }

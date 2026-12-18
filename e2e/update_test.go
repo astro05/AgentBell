@@ -153,7 +153,7 @@ func TestUpdate(t *testing.T) {
 		g := newFakeGitHub(t, "v1.2.3", nil)
 		exe := standalone(t, versioned(t, "1.2.3"))
 		r := runIn(t, with(isolatedEnv(t.TempDir()), map[string]string{"AGENTBELL_DOWNLOAD_BASE": g.URL + "/releases"}), exe, "update")
-		if r.code != 0 || r.stdout != "agentbell 1.2.3 is up to date.\n" || r.stderr != "" {
+		if r.code != 0 || r.stdout != "✓ agentbell 1.2.3 is up to date.\n" || r.stderr != "" {
 			t.Errorf("exit %d, stdout %q, stderr %q; want exit 0 and up to date", r.code, r.stdout, r.stderr)
 		}
 		if got := g.paths(); len(got) != 1 {
@@ -166,7 +166,7 @@ func TestUpdate(t *testing.T) {
 		exe := standalone(t, versioned(t, "1.2.3"))
 		environ := with(isolatedEnv(t.TempDir()), map[string]string{"AGENTBELL_DOWNLOAD_BASE": g.URL + "/releases"})
 		r := runIn(t, environ, exe, "update", "--check")
-		if r.code != 0 || r.stdout != "agentbell 1.3.0 is available (you have 1.2.3). Run: agentbell update\n" {
+		if r.code != 0 || r.stdout != "↑ agentbell 1.3.0 is available (you have 1.2.3). Run: agentbell update\n" {
 			t.Errorf("--check: exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
 		}
 		r = runIn(t, environ, exe, "update", "--check", "--json")
@@ -185,7 +185,7 @@ func TestUpdate(t *testing.T) {
 		exe := standalone(t, versioned(t, "1.2.3"))
 		environ := with(isolatedEnv(t.TempDir()), map[string]string{"AGENTBELL_DOWNLOAD_BASE": g.URL + "/releases"})
 		r := runIn(t, environ, exe, "update", "--yes")
-		if r.code != 0 || r.stdout != "Updated agentbell 1.2.3 → 1.3.0.\n" {
+		if r.code != 0 || r.stdout != "✓ Updated agentbell 1.2.3 → 1.3.0.\n" {
 			t.Fatalf("update --yes: exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
 		}
 		if _, err := os.Stat(exe + ".new"); err == nil {

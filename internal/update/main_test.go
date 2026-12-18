@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -256,6 +257,7 @@ type runOpts struct {
 	exe     string // "": the install's
 	home    string
 	vars    map[string]string
+	colour  bool // stdout and stderr are terminals with colour
 }
 
 // run runs `agentbell update <args>` for in against s.
@@ -298,6 +300,12 @@ func run(t *testing.T, s *server, in install, o runOpts, args ...string) ran {
 			return o.vars[name]
 		},
 		Build: cli.BuildInfo{Version: current},
+		Console: func(io.Writer) (int, bool) {
+			if o.colour {
+				return 100, true
+			}
+			return 0, false
+		},
 	})
 	return ran{exit: code, stdout: stdout.String(), stderr: stderr.String()}
 }
