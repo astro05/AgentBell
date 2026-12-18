@@ -7,6 +7,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"git.sr.ht/~jackmordaunt/go-toast/v2/wintoast"
@@ -18,6 +19,13 @@ import (
 const (
 	toastAppID = "astro05.AgentBell"
 	appIDsKey  = `Software\Classes\AppUserModelId`
+)
+
+// schemeKey is where the agentbell: URL scheme is registered for the user (D25); tests use a key
+// of their own. executable is this program's path, for the scheme's command.
+var (
+	schemeKey  = `Software\Classes\agentbell`
+	executable = os.Executable
 )
 
 // toast shows a Notification through the Windows Runtime, in this process. send is the call into
@@ -43,6 +51,7 @@ func (t toast) Show(ctx context.Context, n Notification) error {
 	if err := register(t.appID); err != nil {
 		return fmt.Errorf("register the app ID: %w", err)
 	}
+	n = clickable(n)
 	// Windows gives no way to stop the call, so it is left behind when ctx ends first. The
 	// process is about to exit then.
 	done := make(chan error, 1)
@@ -63,7 +72,7 @@ func toastDocument(n Notification) string {
 		_ = xml.EscapeText(&b, []byte(s)) // a strings.Builder doesn't fail
 		return "<text>" + b.String() + "</text>"
 	}
-	return strings.Replace(toastXML, "<text/><text/>", text(n.Title)+text(n.Body), 1)
+	return strings.Replace(toastXMLFor(n.Session), "<text/><text/>", text(n.Title)+text(n.Body), 1)
 }
 
 // register gives appID its name in the registry, once: a name that is already there is left as
@@ -89,9 +98,95 @@ func removeRegistration(appID string) error {
 	return err
 }
 
-// RemoveAppRegistration deletes the app ID that Desktop notifications registered for this user.
-// It is safe to call when there is none.
-func RemoveAppRegistration() error { return removeRegistration(toastAppID) }
+// RemoveAppRegistration deletes the app ID and the agentbell: URL scheme that Desktop
+// notifications registered for this user. It is safe to call when there are none.
+func RemoveAppRegistration() error { return removeAll(toastAppID) }
+
+func removeAll(appID string) error { return errors.Join(removeRegistration(appID), removeScheme()) }
+
+// clickable is n ready to be shown with its click action: the agentbell: URL scheme registered
+// for this program first. When it can't be, n is shown without one (§3.2: the Card is the way
+// back).
+func clickable(n Notification) Notification {
+	if n.Session == "" {
+		return n
+	}
+	if !isSessionKey(n.Session) || registerScheme() != nil {
+		n.Session = ""
+	}
+	return n
+}
+
+// schemeCommand is the command the scheme runs: this program's go command with the URL.
+func schemeCommand() (string, error) {
+	exe, err := executable()
+	if err != nil {
+		return "", err
+	}
+	return `"` + exe + `" go "%1"`, nil
+}
+
+// registerScheme registers the agentbell: URL scheme under HKCU with this program's command. A
+// scheme that already has it is left as it is; one with another command (the program moved) is
+// rewritten.
+func registerScheme() error {
+	command, err := schemeCommand()
+	if err != nil {
+		return err
+	}
+	commandKey := schemeKey + `\shell\open\command`
+	if key, err := registry.OpenKey(registry.CURRENT_USER, commandKey, registry.QUERY_VALUE); err == nil {
+		got, _, err := key.GetStringValue("")
+		_ = key.Close()
+		if err == nil && got == command {
+			return nil
+		}
+	}
+	root, _, err := registry.CreateKey(registry.CURRENT_USER, schemeKey, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(root.SetStringValue("", "URL:AgentBell"), root.SetStringValue("URL Protocol", ""), root.Close()); err != nil {
+		return err
+	}
+	key, _, err := registry.CreateKey(registry.CURRENT_USER, commandKey, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	return errors.Join(key.SetStringValue("", command), key.Close())
+}
+
+// removeScheme deletes the scheme's keys, the deepest first. None is not an error.
+func removeScheme() error {
+	for _, sub := range []string{`\shell\open\command`, `\shell\open`, `\shell`, ""} {
+		if err := registry.DeleteKey(registry.CURRENT_USER, schemeKey+sub); err != nil && !errors.Is(err, registry.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// SchemeState is the state of the agentbell: URL scheme, for doctor: "registered", "not
+// registered" (it is registered with the first clickable notification), or what is wrong.
+func SchemeState() string {
+	key, err := registry.OpenKey(registry.CURRENT_USER, schemeKey+`\shell\open\command`, registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return "not registered"
+	}
+	if err != nil {
+		return "can't be read: " + err.Error()
+	}
+	defer func() { _ = key.Close() }()
+	got, _, err := key.GetStringValue("")
+	want, wantErr := schemeCommand()
+	switch {
+	case err != nil:
+		return "not registered"
+	case wantErr == nil && !strings.EqualFold(got, want):
+		return "registered for another program: " + got
+	}
+	return "registered"
+}
 
 // AppIDState is the state of the toast app ID, for doctor: "registered", "not registered" (it is
 // registered with the first toast), or why it can't be told.

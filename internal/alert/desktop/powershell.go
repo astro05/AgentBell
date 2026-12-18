@@ -4,6 +4,7 @@ package desktop
 
 import (
 	"encoding/base64"
+	"strings"
 
 	"github.com/astro05/AgentBell/internal/platform"
 )
@@ -20,6 +21,22 @@ const toastGroup = "agentbell"
 // is AgentBell's part).
 const toastXML = `<toast><visual><binding template="ToastGeneric"><text/><text/></binding></visual><audio silent="true"/></toast>`
 
+// toastXMLFor is toastXML, clickable when session is a Session key: a click opens the agentbell:
+// URL of the Session, which Windows hands to the program registered for it (D25). The key is
+// 16 hex characters, nothing else: it is safe in the XML and in the script's quotes.
+func toastXMLFor(session string) string {
+	if !isSessionKey(session) {
+		return toastXML
+	}
+	return strings.Replace(toastXML, "<toast>", `<toast launch="`+LaunchURL(session)+`" activationType="protocol">`, 1)
+}
+
+// withoutSession is n, not clickable.
+func withoutSession(n Notification) Notification {
+	n.Session = ""
+	return n
+}
+
 // toastScript returns the Windows PowerShell script that shows n as a toast. The script is the
 // same for every Notification but for three values, which it holds as base64 and decodes itself:
 // no text of an Agent is ever part of the script's source (INV-06). Windows takes a tag of at
@@ -34,7 +51,7 @@ $tag = Text ` + b64(n.Key) + `
 [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
 [void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]
 $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
-$xml.LoadXml('` + toastXML + `')
+$xml.LoadXml('` + toastXMLFor(n.Session) + `')
 $texts = $xml.GetElementsByTagName('text')
 [void]$texts.Item(0).AppendChild($xml.CreateTextNode($title))
 [void]$texts.Item(1).AppendChild($xml.CreateTextNode($body))

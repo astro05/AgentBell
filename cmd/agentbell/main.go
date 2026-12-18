@@ -142,7 +142,7 @@ func isWSL(env cli.Env) bool {
 
 // host is what the Alert doctor section reads of this machine.
 func host(env cli.Env) alert.Host {
-	h := alert.Host{GOOS: runtime.GOOS, WSL: isWSL(env), AppID: desktop.AppIDState()}
+	h := alert.Host{GOOS: runtime.GOOS, WSL: isWSL(env), AppID: desktop.AppIDState(), Scheme: desktop.SchemeState()}
 	if h.WSL {
 		h.PowerShell = platform.HostPowerShell(exec.LookPath, os.Stat)
 	}

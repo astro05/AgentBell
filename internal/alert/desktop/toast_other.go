@@ -12,5 +12,11 @@ func toastNotifier() Notifier { return unsupported{name: "toast"} }
 // There is none on other OSes.
 func RemoveAppRegistration() error { return nil }
 
+// clickable is n without a click action: only Windows' toasts have one.
+func clickable(n Notification) Notification { return withoutSession(n) }
+
+// SchemeState is the state of the agentbell: URL scheme, for doctor: "" on OSes without one.
+func SchemeState() string { return "" }
+
 // AppIDState is the state of the toast app ID, for doctor: "" on OSes without one.
 func AppIDState() string { return "" }

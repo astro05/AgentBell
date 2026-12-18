@@ -24,6 +24,7 @@ type Host struct {
 	WSL        bool   // platform.IsWSL
 	PowerShell string // in WSL: the Windows host's powershell.exe (platform.HostPowerShell); "" when none is found
 	AppID      string // on Windows: the state of the toast app ID (desktop.AppIDState)
+	Scheme     string // on Windows: the state of the agentbell: URL scheme (desktop.SchemeState)
 }
 
 // The players and notifiers each kind of machine has, in the order they are tried (§3.1).
@@ -131,6 +132,7 @@ func (a *Alerter) DoctorSection(env cli.Env) doctor.Section {
 		switch {
 		case h.GOOS == "windows":
 			add(appIDItem(h.AppID))
+			add(schemeItem(h.Scheme))
 		case h.GOOS == "darwin":
 			add("Script Editor", "macOS asks once whether Script Editor may show notifications", doctor.StatusInfo, scriptEditor)
 		case h.WSL && h.PowerShell != "":
@@ -182,6 +184,19 @@ func appIDItem(state string) (label, value string, status doctor.ItemStatus, hin
 		return "Toast app ID", "unknown", doctor.StatusInfo, ""
 	}
 	return "Toast app ID", state, doctor.StatusWarn, ""
+}
+
+// schemeItem is the doctor's line of the agentbell: URL scheme, which makes toasts clickable.
+func schemeItem(state string) (label, value string, status doctor.ItemStatus, hint string) {
+	switch {
+	case state == "registered":
+		return "URL scheme", "agentbell: registered: a click on a notification goes to its agent", doctor.StatusInfo, ""
+	case state == "not registered":
+		return "URL scheme", "agentbell: not registered yet: Windows gets it with the first notification of an agent", doctor.StatusInfo, ""
+	case strings.TrimSpace(state) == "":
+		return "URL scheme", "unknown", doctor.StatusInfo, ""
+	}
+	return "URL scheme", "agentbell: " + state, doctor.StatusWarn, "the next notification of an agent registers it for this program"
 }
 
 // names lists the names of things.

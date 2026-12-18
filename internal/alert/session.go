@@ -82,16 +82,17 @@ func sessionKey(agent, session, place string) string {
 }
 
 // recordSession writes r's Session state (D19). It fails open and logs nothing: the Alert goes
-// ahead whatever happens here (INV-11). A Request without an Agent has no Session (EC-43).
-func (a *Alerter) recordSession(env cli.Env, r Request, o origin, now time.Time) {
+// ahead whatever happens here (INV-11). A Request without an Agent has no Session (EC-43). key is
+// the Session's key when its file is there, for a clickable notification; "" otherwise.
+func (a *Alerter) recordSession(env cli.Env, r Request, o origin, now time.Time) (key string) {
 	if r.Agent == "" || env.Dirs.State == "" {
-		return
+		return ""
 	}
 	dir := filepath.Join(env.Dirs.State, sessionsDir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return
+		return ""
 	}
-	key := sessionKey(r.Agent, r.Session, o.place)
+	key = sessionKey(r.Agent, r.Session, o.place)
 	s := Session{
 		Key: key, Agent: r.Agent, AgentName: a.displayName(r.Agent), Event: r.Event,
 		Since: now, Updated: now,
@@ -100,14 +101,17 @@ func (a *Alerter) recordSession(env cli.Env, r Request, o origin, now time.Time)
 	}
 	if old, ok := readSessionFile(filepath.Join(dir, key+".json")); ok {
 		if r.Event == EventRunning && old.Event != EventRunning && now.Sub(old.Updated) >= 0 && now.Sub(old.Updated) < lateRunning {
-			return // a before-tool hook that finished after the Event that followed it (D22)
+			return key // a before-tool hook that finished after the Event that followed it (D22)
 		}
 		if old.Event == r.Event {
 			s.Since = old.Since
 		}
 	}
-	_ = writeSessionFile(dir, s)
+	if writeSessionFile(dir, s) != nil {
+		return ""
+	}
 	clearOld(dir)
+	return key
 }
 
 // focusTarget reads the Focus target of this process (D21): its ancestors, the Agent process

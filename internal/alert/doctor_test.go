@@ -4,13 +4,17 @@ package alert_test
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/astro05/AgentBell/internal/alert"
 	"github.com/astro05/AgentBell/internal/cli"
 	"github.com/astro05/AgentBell/internal/doctor"
+	"github.com/astro05/AgentBell/internal/platform"
 )
 
 // checkDoctor runs `agentbell doctor --json` on m and returns the items of its Alert section.
@@ -173,6 +177,37 @@ func TestDoctorEventSounds(t *testing.T) {
 		items := machine{config: string(missing), players: []alert.Player{scriptedPlayer{name: "pw-play"}}}.checkDoctor(t)
 		if it, ok := find(items, "Event waiting"); !ok || it.Status != doctor.StatusWarn || !strings.HasPrefix(it.Hint, "bell plays instead; ") {
 			t.Errorf("waiting with a missing file: %+v; want a warning whose hint starts \"bell plays instead; \"", it)
+		}
+	})
+}
+
+func TestDoctorTrayItems(t *testing.T) {
+	t.Run("SPEC-Alert-001-AC-64 the doctor shows the Mute, whether Sessions can be written and the URL scheme", func(t *testing.T) {
+		state := t.TempDir()
+		dirs := platform.ResolveDirs(runtime.GOOS, func(name string) string {
+			switch name {
+			case "XDG_STATE_HOME", "XDG_CACHE_HOME", "LOCALAPPDATA":
+				return state
+			}
+			return ""
+		}, t.TempDir())
+		now := time.Date(2026, 12, 18, 13, 0, 0, 0, time.Local)
+		if err := alert.SetMute(dirs, "", "", time.Date(2026, 12, 18, 14, 30, 0, 0, time.Local)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dirs.State, "sessions"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		m := machine{state: state, now: func() time.Time { return now }, host: &alert.Host{GOOS: "windows", AppID: "registered", Scheme: "registered"}}
+		items := m.checkDoctor(t)
+		if it, ok := find(items, "Mute"); !ok || it.Value != "muted until 14:30" || it.Status != doctor.StatusInfo {
+			t.Errorf("Mute is %+v; want info muted until 14:30", it)
+		}
+		if it, ok := find(items, "Sessions"); !ok || it.Status != doctor.StatusWarn || !strings.Contains(it.Value, "can't be written") {
+			t.Errorf("Sessions is %+v; want a warn item: can't be written", it)
+		}
+		if it, ok := find(items, "URL scheme"); !ok || it.Status != doctor.StatusInfo || !strings.HasPrefix(it.Value, "agentbell: registered") {
+			t.Errorf("URL scheme is %+v; want info agentbell: registered", it)
 		}
 	})
 }

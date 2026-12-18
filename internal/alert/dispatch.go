@@ -69,7 +69,7 @@ func (a *Alerter) dispatch(env cli.Env, r Request) (Outcome, string) {
 	// The Session state is written first, whatever the settings then decide (D19): the Tray
 	// shows what the Agent does, not what was heard. running ends there (D18).
 	o := a.originOf(env, r.Folder)
-	a.recordSession(env, r, o, env.Now())
+	session := a.recordSession(env, r, o, env.Now())
 	if r.Event == EventRunning {
 		return OutcomeRecorded, ""
 	}
@@ -105,6 +105,9 @@ func (a *Alerter) dispatch(env cli.Env, r Request) (Outcome, string) {
 	if wantNotification {
 		// Only the foreground knows the Agent's folder and terminal (D13); neither is logged.
 		args = append(args, o.args()...)
+		if session != "" {
+			args = append(args, "--session", session) // a click goes to it (D25)
+		}
 	}
 	if wantSound {
 		if ref, ok := c.ProjectSound(o.folder); ok { // D24: the project's Sound comes first

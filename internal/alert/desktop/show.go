@@ -29,9 +29,18 @@ const outcomeFailed = "notification-failed"
 func Show(ctx context.Context, notifiers []Notifier, n Notification) Result {
 	var failures []error
 	for _, notifier := range notifiers {
-		err := notifier.Show(ctx, n)
+		name := notifier.Name()
+		var err error
+		if v, ok := notifier.(via); ok {
+			var by string
+			if by, err = v.showVia(ctx, n); err == nil {
+				name = by
+			}
+		} else {
+			err = notifier.Show(ctx, n)
+		}
 		if err == nil {
-			return Result{Outcome: "notification-shown:" + notifier.Name(), Notifier: notifier.Name()}
+			return Result{Outcome: "notification-shown:" + name, Notifier: name}
 		}
 		err = fmt.Errorf("%s: %w", notifier.Name(), err)
 		if ctx.Err() != nil {
@@ -43,6 +52,12 @@ func Show(ctx context.Context, notifiers []Notifier, n Notification) Result {
 		return Result{Outcome: outcomeFailed, Code: CodeNotifier, Err: errors.New("no usable notifier on this machine")}
 	}
 	return Result{Outcome: outcomeFailed, Code: CodeNotifier, Err: errors.Join(failures...)}
+}
+
+// via is a notifier that may hand a notification on to another program, and names the one that
+// showed it: the D-Bus notifier hands it to the running Tray (D25).
+type via interface {
+	showVia(ctx context.Context, n Notification) (string, error)
 }
 
 // unsupported stands in for a notifier that this OS doesn't have.

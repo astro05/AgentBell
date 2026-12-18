@@ -16,6 +16,26 @@ type Notification struct {
 	Key   string // the replacement key (SPEC-Alert-001 §3.1): one with the same key takes this one's place; "" for none
 	Title string
 	Body  string
+	// Session is the key of the Agent's Session: a click on the notification goes to it where
+	// the OS allows (D25: Windows by the agentbell: URL, Linux through the running Tray); "" for
+	// none.
+	Session string
+}
+
+// LaunchURL is the URL a click on a notification of the Session key opens (SPEC-Tray-001 EC-17).
+func LaunchURL(session string) string { return "agentbell:go?session=" + session }
+
+// isSessionKey reports whether s is a Session key: 16 lower-case hex characters.
+func isSessionKey(s string) bool {
+	if len(s) != 16 {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // Notifier shows a Desktop notification with one of the OS's own facilities.
@@ -53,7 +73,7 @@ func Select(goos string, wsl bool, stateDir string, getenv func(string) string,
 		// "powershell" that happens to be first on PATH.
 		if root := getenv("SystemRoot"); root != "" {
 			if path := root + `\System32\WindowsPowerShell\v1.0\powershell.exe`; exists(path) {
-				notifiers = append(notifiers, program{name: "PowerShell", argv: func(n Notification) []string {
+				notifiers = append(notifiers, program{name: "PowerShell", prepare: clickable, argv: func(n Notification) []string {
 					return append([]string{path}, powerShellArgs(n)...)
 				}})
 			}
@@ -66,7 +86,8 @@ func Select(goos string, wsl bool, stateDir string, getenv func(string) string,
 		if wsl {
 			// The toast of the Windows host's Windows PowerShell, under its own app ID (D8).
 			if path := platform.HostPowerShell(lookPath, stat); path != "" {
-				notifiers = append(notifiers, program{name: "powershell.exe", argv: func(n Notification) []string {
+				// Not clickable: the agentbell: URL would have to start a Linux program.
+				notifiers = append(notifiers, program{name: "powershell.exe", prepare: withoutSession, argv: func(n Notification) []string {
 					return append([]string{path}, powerShellArgs(n)...)
 				}})
 			}
@@ -87,15 +108,20 @@ func Select(goos string, wsl bool, stateDir string, getenv func(string) string,
 	return notifiers
 }
 
-// program is a notifier that is a program. argv gives its path and arguments for a Notification.
+// program is a notifier that is a program. argv gives its path and arguments for a Notification;
+// prepare, when there is one, readies the Notification first.
 type program struct {
-	name string
-	argv func(n Notification) []string
+	name    string
+	argv    func(n Notification) []string
+	prepare func(n Notification) Notification
 }
 
 func (p program) Name() string { return p.name }
 
 func (p program) Show(ctx context.Context, n Notification) error {
+	if p.prepare != nil {
+		n = p.prepare(n)
+	}
 	code, err := platform.RunBounded(ctx, p.argv(n), platform.RunOptions{})
 	if err != nil {
 		return err

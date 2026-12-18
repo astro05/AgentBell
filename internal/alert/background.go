@@ -26,7 +26,7 @@ func (a *Alerter) alertCommand() cli.Command {
 	var agent, event, message string
 	var o origin
 	var noSound bool
-	var projectSound string
+	var projectSound, session string
 	return cli.Command{
 		Name: cmdAlert,
 		Flags: func(fs *flag.FlagSet) {
@@ -38,6 +38,7 @@ func (a *Alerter) alertCommand() cli.Command {
 			fs.StringVar(&o.place, "place", "", "")
 			fs.BoolVar(&noSound, "no-sound", false, "")
 			fs.StringVar(&projectSound, "sound", "", "")
+			fs.StringVar(&session, "session", "", "")
 		},
 		Silent: true,
 		Hidden: true,
@@ -46,10 +47,10 @@ func (a *Alerter) alertCommand() cli.Command {
 			// is refused: no free text gets into the log this way. The Message and the project are
 			// free text, and go to the notification only; the terminal and the place are not.
 			e, ok := ParseEvent(event)
-			if !ok || (agent != "" && !validAgentID(agent)) || !o.valid() || !soundRefValid(projectSound) {
+			if !ok || (agent != "" && !validAgentID(agent)) || !o.valid() || !soundRefValid(projectSound) || (session != "" && !IsSessionKey(session)) {
 				return cli.UsageError("_alert is started by notify, with the Agent and Event of the Alert")
 			}
-			a.alert(ctx, env, Request{Agent: agent, Event: e, Message: message}, o, !noSound, projectSound)
+			a.alert(ctx, env, Request{Agent: agent, Event: e, Message: message}, o, !noSound, projectSound, session)
 			return nil
 		},
 	}
@@ -59,7 +60,8 @@ func (a *Alerter) alertCommand() cli.Command {
 // (withSound false), and the Desktop notification. The two run side by side, so a slow one
 // doesn't hold up the other, and each writes a log record of its own (cmd=alert).
 // projectSound is the Project Sound of the Alert's folder, which comes first (D24); "" for none.
-func (a *Alerter) alert(ctx context.Context, env cli.Env, r Request, o origin, withSound bool, projectSound string) {
+// session is the Session key a click on the notification goes to (D25); "" for none.
+func (a *Alerter) alert(ctx context.Context, env cli.Env, r Request, o origin, withSound bool, projectSound, session string) {
 	started := env.Now()
 	ctx, cancel := context.WithTimeout(ctx, a.deadline)
 	defer cancel()
@@ -97,7 +99,7 @@ func (a *Alerter) alert(ctx context.Context, env cli.Env, r Request, o origin, w
 	if env.Config.DesktopNotification.Enabled {
 		part(func() (string, string) {
 			title, body := desktop.Text(kindOf(r.Event), a.displayName(r.Agent), o.shown(), r.Message)
-			shown := desktop.Show(ctx, a.deps.Notifiers(env), Notification{Key: o.key(r.Agent), Title: title, Body: body})
+			shown := desktop.Show(ctx, a.deps.Notifiers(env), Notification{Key: o.key(r.Agent), Title: title, Body: body, Session: session})
 			return shown.Outcome, shown.Code // why it failed stays out of the log: a notifier's own words
 		})
 	}

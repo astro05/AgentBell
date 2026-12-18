@@ -216,6 +216,8 @@ func TestDispatchNotification(t *testing.T) {
 	alertArgs := func(more ...string) [][]string {
 		return [][]string{append([]string{"_alert", "--agent", "codex", "--event", "waiting"}, more...)}
 	}
+	// codex's Session with no place: a notification's click goes to it (D25).
+	const session = "8796694bee986fd9"
 	waiting := func(message string) alert.Request {
 		return alert.Request{Agent: "codex", Event: alert.EventWaiting, Message: message}
 	}
@@ -229,16 +231,16 @@ func TestDispatchNotification(t *testing.T) {
 				wantBells = 1
 			}
 			wantLog := []string{"level=error cmd=notify agent=codex event=waiting outcome=handed-off code=E_NO_PLAYER"}
-			if outcome != alert.OutcomeHandedOff || got.bells != wantBells || !slices.EqualFunc(got.started, alertArgs("--no-sound"), slices.Equal[[]string]) || !slices.Equal(got.log, wantLog) {
+			if outcome != alert.OutcomeHandedOff || got.bells != wantBells || !slices.EqualFunc(got.started, alertArgs("--session", session, "--no-sound"), slices.Equal[[]string]) || !slices.Equal(got.log, wantLog) {
 				t.Errorf("a terminal: %v: Dispatch returned %q, %d rings, started %q, log %q; want handed-off, %d rings, %q and %q",
-					bell, outcome, got.bells, got.started, got.log, wantBells, alertArgs("--no-sound"), wantLog)
+					bell, outcome, got.bells, got.started, got.log, wantBells, alertArgs("--session", session, "--no-sound"), wantLog)
 			}
 		}
 
 		// The Sound is off: no bell stands in for it, and _alert has nothing to leave out.
 		outcome, got := machine{config: `{"sound": {"enabled": false}, "desktopNotification": {"enabled": true}}`, noPlayer: true, bell: true}.dispatch(t, waiting(""))
-		if outcome != alert.OutcomeHandedOff || got.bells != 0 || !slices.EqualFunc(got.started, alertArgs(), slices.Equal[[]string]) {
-			t.Errorf("the Sound off: Dispatch returned %q, %d rings, started %q; want handed-off, no ring and %q", outcome, got.bells, got.started, alertArgs())
+		if want := alertArgs("--session", session); outcome != alert.OutcomeHandedOff || got.bells != 0 || !slices.EqualFunc(got.started, want, slices.Equal[[]string]) {
+			t.Errorf("the Sound off: Dispatch returned %q, %d rings, started %q; want handed-off, no ring and %q", outcome, got.bells, got.started, want)
 		}
 	})
 
@@ -252,7 +254,7 @@ func TestDispatchNotification(t *testing.T) {
 		}
 
 		_, got = machine{config: notificationsOn}.dispatch(t, waiting(long))
-		want := alertArgs("--message", "SECRET-PAYLOAD-123 "+strings.Repeat("x", 101)+"…")
+		want := alertArgs("--message", "SECRET-PAYLOAD-123 "+strings.Repeat("x", 101)+"…", "--session", session)
 		if !slices.EqualFunc(got.started, want, slices.Equal[[]string]) {
 			t.Errorf("notifications on: started %q; want %q", got.started, want)
 		}
@@ -262,11 +264,11 @@ func TestDispatchNotification(t *testing.T) {
 
 		// A Message of white space is none, and only waiting has one.
 		_, got = machine{config: notificationsOn}.dispatch(t, waiting(" \n\t "))
-		if !slices.EqualFunc(got.started, alertArgs(), slices.Equal[[]string]) {
-			t.Errorf("an empty Message: started %q; want %q", got.started, alertArgs())
+		if want := alertArgs("--session", session); !slices.EqualFunc(got.started, want, slices.Equal[[]string]) {
+			t.Errorf("an empty Message: started %q; want %q", got.started, want)
 		}
 		_, got = machine{config: notificationsOn}.dispatch(t, alert.Request{Agent: "codex", Event: alert.EventDone, Message: "for waiting only"})
-		if want := [][]string{{"_alert", "--agent", "codex", "--event", "done"}}; !slices.EqualFunc(got.started, want, slices.Equal[[]string]) {
+		if want := [][]string{{"_alert", "--agent", "codex", "--event", "done", "--session", session}}; !slices.EqualFunc(got.started, want, slices.Equal[[]string]) {
 			t.Errorf("a Message on done: started %q; want %q", got.started, want)
 		}
 	})

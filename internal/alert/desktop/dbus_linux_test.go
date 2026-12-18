@@ -221,3 +221,94 @@ func TestBus(t *testing.T) {
 		}
 	})
 }
+
+// fakeTray is the running Tray's ShowNotification (SPEC-Tray-001 D9): it answers as told and notes
+// what it got.
+type fakeTray struct {
+	mu     sync.Mutex
+	answer string // "true", "false" or "never"
+	calls  [][]string
+}
+
+func (f *fakeTray) ShowNotification(title, body, key, session string) (bool, *dbus.Error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, []string{title, body, key, session})
+	answer := f.answer
+	f.mu.Unlock()
+	if answer == "never" {
+		time.Sleep(5 * time.Second)
+	}
+	return answer == "true", nil
+}
+
+func TestBusThroughTray(t *testing.T) {
+	t.Run("SPEC-Alert-001-AC-62 the running Tray shows the notification and otherwise the service does", func(t *testing.T) {
+		address := privateBus(t)
+		conn, err := dbus.Connect(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		server := &notifications{}
+		if err := conn.Export(server, "/org/freedesktop/Notifications", "org.freedesktop.Notifications"); err != nil {
+			t.Fatal(err)
+		}
+		if reply, err := conn.RequestName("org.freedesktop.Notifications", dbus.NameFlagDoNotQueue); err != nil || reply != dbus.RequestNameReplyPrimaryOwner {
+			t.Fatalf("the fake notification service didn't get its name: %v, %v", reply, err)
+		}
+		trayConn, err := dbus.Connect(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer trayConn.Close()
+		tray := &fakeTray{answer: "true"}
+		if err := trayConn.ExportMethodTable(map[string]any{"ShowNotification": tray.ShowNotification},
+			"/io/github/astro05/AgentBell/Tray", "io.github.astro05.AgentBell.Tray1"); err != nil {
+			t.Fatal(err)
+		}
+		if reply, err := trayConn.RequestName("io.github.astro05.AgentBell.Tray", dbus.NameFlagDoNotQueue); err != nil || reply != dbus.RequestNameReplyPrimaryOwner {
+			t.Fatalf("the fake Tray didn't get its name: %v, %v", reply, err)
+		}
+
+		vars := map[string]string{"DBUS_SESSION_BUS_ADDRESS": address}
+		notifiers := desktop.Select("linux", false, t.TempDir(), func(name string) string { return vars[name] }, noPrograms, os.Stat)
+		n := desktop.Notification{Key: "a-11111111", Title: "A · alpha: needs your input", Body: "Allow <rm>?", Session: "0123456789abcdef"}
+		notifies := func() int {
+			server.mu.Lock()
+			defer server.mu.Unlock()
+			return len(server.calls)
+		}
+
+		if got := desktop.Show(t.Context(), notifiers, n); got.Outcome != "notification-shown:tray" || got.Notifier != "tray" {
+			t.Errorf("the Tray says true: %+v; want notification-shown:tray", got)
+		}
+		tray.mu.Lock()
+		calls := tray.calls
+		tray.mu.Unlock()
+		if want := []string{n.Title, "Allow &lt;rm&gt;?", n.Key, n.Session}; len(calls) != 1 || !reflect.DeepEqual(calls[0], want) {
+			t.Errorf("ShowNotification got %q; want %q", calls, want)
+		}
+		if notifies() != 0 {
+			t.Error("Notify was called although the Tray showed the notification")
+		}
+
+		for i, answer := range []string{"false", "never", "absent"} {
+			tray.mu.Lock()
+			tray.answer = answer
+			tray.mu.Unlock()
+			if answer == "absent" {
+				if _, err := trayConn.ReleaseName("io.github.astro05.AgentBell.Tray"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			start := time.Now()
+			got := desktop.Show(t.Context(), notifiers, n)
+			if got.Outcome != "notification-shown:D-Bus" || notifies() != i+1 {
+				t.Errorf("the Tray %s: %+v, %d Notify calls; want notification-shown:D-Bus by Notify", answer, got, notifies())
+			}
+			if took := time.Since(start); took > 3*time.Second {
+				t.Errorf("the Tray %s: it took %v; want the Tray given 2 s at most", answer, took)
+			}
+		}
+	})
+}

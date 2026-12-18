@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -20,6 +21,13 @@ const (
 
 	urgencyNormal = byte(1)
 	expireDefault = int32(-1) // as long as the desktop shows any notification
+
+	// The running Tray's own service (SPEC-Tray-001 D9): it shows a notification whose click is
+	// Go to.
+	trayService = "io.github.astro05.AgentBell.Tray"
+	trayPath    = "/io/github/astro05/AgentBell/Tray"
+	trayMethod  = "io.github.astro05.AgentBell.Tray1.ShowNotification"
+	trayWait    = 2 * time.Second
 )
 
 // busNotifier is the notifier that talks to the desktop's notification service over the D-Bus
@@ -32,13 +40,23 @@ type bus struct{ address, stateDir string }
 func (bus) Name() string { return "D-Bus" }
 
 func (b bus) Show(ctx context.Context, n Notification) error {
+	_, err := b.showVia(ctx, n)
+	return err
+}
+
+// showVia shows n, through the running Tray when there is one (D25: then a click is Go to), else
+// with the notification service itself; it names which: "tray" or "D-Bus".
+func (b bus) showVia(ctx context.Context, n Notification) (string, error) {
 	// A connection of its own, to the address Select found: the library's shared one would
 	// read the environment again.
 	conn, err := dbus.Connect(b.address, dbus.WithContext(ctx))
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer conn.Close() //nolint:errcheck // the call below has its answer by now
+	if viaTray(ctx, conn, n) {
+		return "tray", nil
+	}
 
 	// An id means something to the service that gave it, and to no other: after a new login or
 	// a restart, the same number may be another program's notification.
@@ -55,13 +73,31 @@ func (b bus) Show(ctx context.Context, n Notification) error {
 		expireDefault,
 	).Store(&id)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if service == "" {
 		service = owner(ctx, conn) // the call above started the service
 	}
 	b.remember(n.Key, id, service)
-	return nil
+	return b.Name(), nil
+}
+
+// viaTray asks the running Tray to show n, within 2 s and the time left; false when no Tray runs,
+// it says no, fails or doesn't answer: the notification service is asked then.
+func viaTray(ctx context.Context, conn *dbus.Conn, n Notification) bool {
+	var running bool
+	if err := conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.NameHasOwner", 0, trayService).Store(&running); err != nil || !running {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, trayWait)
+	defer cancel()
+	session := n.Session
+	if !isSessionKey(session) {
+		session = ""
+	}
+	var shown bool
+	err := conn.Object(trayService, trayPath).CallWithContext(ctx, trayMethod, 0, n.Title, Markup(n.Body), n.Key, session).Store(&shown)
+	return err == nil && shown
 }
 
 // owner returns the unique name on the bus of the notification service that is running now; ""

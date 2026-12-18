@@ -10,5 +10,16 @@ func NewToast(appID string, send func(appID, xml string) error) Notifier {
 	return newToast(appID, send)
 }
 
-// RemoveRegistration is RemoveAppRegistration for another app ID.
+// RemoveRegistration is RemoveAppRegistration for another app ID, without the URL scheme.
 func RemoveRegistration(appID string) error { return removeRegistration(appID) }
+
+// SetScheme registers the agentbell: URL scheme under key instead, with exe as the program, for
+// one test; the returned function puts the real ones back.
+func SetScheme(key string, exe func() (string, error)) func() {
+	k, e := schemeKey, executable
+	schemeKey, executable = key, exe
+	return func() { schemeKey, executable = k, e }
+}
+
+// RemoveAll is RemoveAppRegistration for another app ID and the scheme of SetScheme.
+func RemoveAll(appID string) error { return removeAll(appID) }
