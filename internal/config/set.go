@@ -56,11 +56,11 @@ func literal(key, value string) (hujson.Literal, error) {
 	case keySoundDefault, keySoundDone, keySoundWaiting, keySoundError:
 		ref := SoundRef(value)
 		if !ref.valid() {
-			return invalid("%s must be chime, bell, or the full path of a .wav file", key)
+			return invalid("%s must be %s, or the full path of a .wav file", key, soundChoices())
 		}
-		if ref != chime && ref != bell {
+		if !ref.BuiltIn() {
 			if info, err := os.Stat(value); err != nil || info.IsDir() {
-				return invalid("%s: there is no file %s; it must be chime, bell, or the full path of a .wav file", key, value)
+				return invalid("%s: there is no file %s; it must be %s, or the full path of a .wav file", key, value, soundChoices())
 			}
 		}
 		return hujson.String(value), nil

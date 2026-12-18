@@ -369,8 +369,8 @@ func TestConfigSetRefuses(t *testing.T) {
 		}{
 			{"nosuch", "1", "agentbell: unknown key \"nosuch\" (E_CONFIG_KEY)\nThe keys are: " + keys + "\n"},
 			{"cooldownSeconds", "61", "agentbell: cooldownSeconds must be a whole number from 0 to 60 (E_CONFIG_VALUE)\n"},
-			{"sound.default", "mp3.mp3", "agentbell: sound.default must be chime, bell, or the full path of a .wav file (E_CONFIG_VALUE)\n"},
-			{"sound.default", missing, "agentbell: sound.default: there is no file " + missing + "; it must be chime, bell, or the full path of a .wav file (E_CONFIG_VALUE)\n"},
+			{"sound.default", "mp3.mp3", "agentbell: sound.default must be chime, bell, ping, blip, trill, knock, wood, or the full path of a .wav file (E_CONFIG_VALUE)\n"},
+			{"sound.default", missing, "agentbell: sound.default: there is no file " + missing + "; it must be chime, bell, ping, blip, trill, knock, wood, or the full path of a .wav file (E_CONFIG_VALUE)\n"},
 			{"events.done", "maybe", "agentbell: events.done must be true or false (E_CONFIG_VALUE)\n"},
 			// A negative number is a value, not a flag.
 			{"cooldownSeconds", "-1", "agentbell: cooldownSeconds must be a whole number from 0 to 60 (E_CONFIG_VALUE)\n"},

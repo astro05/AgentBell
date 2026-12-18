@@ -21,7 +21,7 @@ import (
 
 func TestCached(t *testing.T) {
 	t.Run("SPEC-Alert-001-AC-20 a built-in Sound is written to the cache once, under its content hash", func(t *testing.T) {
-		embedded, err := os.ReadFile("chime.wav")
+		embedded, err := os.ReadFile(filepath.Join("testdata", "chime.wav"))
 		if err != nil {
 			t.Fatal(err)
 		}

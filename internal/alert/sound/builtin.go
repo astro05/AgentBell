@@ -3,44 +3,50 @@
 package sound
 
 import (
-	"bytes"
-	_ "embed" // the built-in Sounds
+	"sync"
+	"time"
 )
 
-//go:generate go run ../../../tools/gensounds -o .
-
-// The built-in Sounds, written by tools/gensounds (SPEC-Alert-001 §3.1).
-var (
-	//go:embed chime.wav
-	chimeWAV []byte
-	//go:embed bell.wav
-	bellWAV []byte
-)
-
-// The names of the built-in Sounds, as a SoundRef names them.
+// The names of the Event default Sounds, as a SoundRef names them.
 const (
 	Chime = "chime"
 	Bell  = "bell"
 )
 
+// builtIns makes every built-in Sound once, when the first is needed (synth.go).
+var builtIns = sync.OnceValue(func() []Sound {
+	out := make([]Sound, len(recipes))
+	for i, r := range recipes {
+		out[i] = Sound{
+			Name:     r.name,
+			WAV:      wavOf(render(r)),
+			Duration: time.Duration(r.samples) * time.Second / sampleRate,
+		}
+	}
+	return out
+})
+
 // BuiltIns returns the built-in Sounds, the default one first. Their Path is empty until Cached
 // gives them a file.
 func BuiltIns() []Sound {
-	return []Sound{embedded(Chime, chimeWAV), embedded(Bell, bellWAV)}
+	return append([]Sound(nil), builtIns()...)
+}
+
+// Names returns the names of the built-in Sounds, in order.
+func Names() []string {
+	out := make([]string, len(recipes))
+	for i, r := range recipes {
+		out[i] = r.name
+	}
+	return out
 }
 
 // BuiltIn returns the built-in Sound called name.
 func BuiltIn(name string) (Sound, bool) {
-	for _, s := range BuiltIns() {
+	for _, s := range builtIns() {
 		if s.Name == name {
 			return s, true
 		}
 	}
 	return Sound{}, false
-}
-
-func embedded(name string, wav []byte) Sound {
-	// The error can't happen: tools/gensounds' test checks that both files are WAVs.
-	d, _ := duration(bytes.NewReader(wav), int64(len(wav)))
-	return Sound{Name: name, WAV: wav, Duration: d}
 }

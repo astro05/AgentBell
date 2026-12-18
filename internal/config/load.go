@@ -209,7 +209,7 @@ func (l *loader) ref(v hujson.Value, key, fallback string) (SoundRef, bool) {
 	lit, _ := v.Value.(hujson.Literal)
 	ref := SoundRef(lit.String())
 	if lit.Kind() != '"' || !ref.valid() {
-		l.problem(key, CodeValue, `must be "chime", "bell" or the full path of a .wav file; `+fallback)
+		l.problem(key, CodeValue, "must be "+soundChoices()+" or the full path of a .wav file; "+fallback)
 		return "", false
 	}
 	l.config.fromFile[key] = true

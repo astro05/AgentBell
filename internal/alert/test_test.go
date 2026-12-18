@@ -15,6 +15,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/astro05/AgentBell/internal/alert"
+	"github.com/astro05/AgentBell/internal/alert/sound"
+	"github.com/astro05/AgentBell/internal/config"
 )
 
 // e2e/test_cmd_test.go runs the binary against fake programs on Linux and macOS. These are the
@@ -175,6 +177,37 @@ func TestTestNotification(t *testing.T) {
 		got = m.run(t, "test", "--no-sound", "--no-notification")
 		if got.exit != 2 || got.stdout != "" || !strings.Contains(got.stderr, "(E_USAGE)") || len(played) != 0 || len(shown) != 0 {
 			t.Errorf("both: exit %d, stdout %q, stderr %q, %d Sounds, %d notifications; want exit 2 with E_USAGE and nothing done", got.exit, got.stdout, got.stderr, len(played), len(shown))
+		}
+	})
+}
+
+func TestShortSounds(t *testing.T) {
+	t.Run("SPEC-Alert-001-AC-65 test plays chime, bell and a chosen short Sound; --sound plays one Sound only", func(t *testing.T) {
+		if got, want := config.BuiltInSounds(), sound.Names(); len(got) != len(want) || !slices.EqualFunc(got, want, func(r config.SoundRef, n string) bool { return string(r) == n }) {
+			t.Fatalf("config.BuiltInSounds() = %q, sound.Names() = %q; want the same names", got, want)
+		}
+		var played []string
+		m := machine{
+			players: []alert.Player{scriptedPlayer{"pw-play", nil, &played}},
+			config:  `{"sound": {"default": "ping", "error": "knock"}}`,
+		}
+		got := m.run(t, "test", "--no-notification")
+		if want := []string{"pw-play chime", "pw-play bell", "pw-play ping", "pw-play knock"}; got.exit != 0 || !slices.Equal(played, want) {
+			t.Errorf("test: exit %d, played %q; want exit 0 and %q\n%s%s", got.exit, played, want, got.stdout, got.stderr)
+		}
+
+		played = nil
+		got = m.run(t, "test", "--sound", "wood", "--no-notification", "--json")
+		if want := `{"schemaVersion":1,"steps":[{"step":"sound","sound":"wood","result":"played","method":"pw-play","code":""}],"failed":0}` + "\n"; got.exit != 0 || got.stdout != want || !slices.Equal(played, []string{"pw-play wood"}) {
+			t.Errorf("--sound wood: exit %d, stdout %q, played %q; want exit 0, %q and wood only", got.exit, got.stdout, played, want)
+		}
+
+		played = nil
+		for _, args := range [][]string{{"--sound", "song"}, {"--sound", "relative.wav"}, {"--sound", "ping", "--no-sound"}} {
+			got = m.run(t, append([]string{"test"}, args...)...)
+			if got.exit != 2 || !strings.Contains(got.stderr, "(E_USAGE)") || len(played) != 0 {
+				t.Errorf("test %q: exit %d, stderr %q, played %q; want exit 2 with E_USAGE and nothing played", args, got.exit, got.stderr, played)
+			}
 		}
 	})
 }

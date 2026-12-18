@@ -117,7 +117,7 @@ func (s *state) menu(at time.Time) []host.Item {
 	var sounds []host.Item
 	for _, ref := range s.soundChoices(false) {
 		sounds = append(sounds, host.Item{
-			ID:    s.id("sound.default:"+ref, func() { s.setting("sound.default", ref) }),
+			ID:    s.id("sound.default:"+ref, func() { s.setting("sound.default", ref); s.preview(ref) }),
 			Label: soundLabel(ref), Checkable: true, Checked: string(c.Sound.Default) == ref,
 		})
 	}
@@ -230,7 +230,7 @@ func (s *state) projectsMenu(at time.Time) []host.Item {
 			}}
 			for _, ref := range s.soundChoices(true) {
 				sounds = append(sounds, host.Item{
-					ID:    s.id("project:"+p.place+":sound:"+ref, func() { s.projectSound(p.folder, ref) }),
+					ID:    s.id("project:"+p.place+":sound:"+ref, func() { s.projectSound(p.folder, ref); s.preview(ref) }),
 					Label: soundLabel(ref), Checkable: true, Checked: has && string(current) == ref,
 				})
 			}
@@ -245,10 +245,13 @@ func (s *state) projectsMenu(at time.Time) []host.Item {
 	return items
 }
 
-// soundChoices are the Sounds a menu offers: chime, bell, and the user's own WAV files the
+// soundChoices are the Sounds a menu offers: the built-in ones, and the user's own WAV files the
 // config names.
 func (s *state) soundChoices(withProjects bool) []string {
-	out := []string{"chime", "bell"}
+	var out []string
+	for _, r := range config.BuiltInSounds() {
+		out = append(out, string(r))
+	}
 	add := func(ref string) {
 		if ref != "" && !slices.Contains(out, ref) {
 			out = append(out, ref)
@@ -271,10 +274,23 @@ func (s *state) soundChoices(withProjects bool) []string {
 
 // soundLabel is a Sound as the menu names it: a file by its name.
 func soundLabel(ref string) string {
-	if ref == "chime" || ref == "bell" {
+	if config.SoundRef(ref).BuiltIn() {
 		return ref
 	}
 	return filepath.Base(ref)
+}
+
+// preview plays ref once, the way `agentbell test --sound` plays it, so that a Sound picked in a
+// menu is heard (D20). It runs on its own: the menu doesn't wait for it, and what it reports is
+// not shown.
+func (s *state) preview(ref string) {
+	exe, err := s.t.deps.Exe()
+	if err != nil {
+		return
+	}
+	go func() {
+		_, _ = s.t.deps.Run(s.ctx, []string{exe, "test", "--sound", ref, "--no-notification", "--json"})
+	}()
 }
 
 // configNow reads the config file again: a click acts on what the file holds now.

@@ -35,6 +35,7 @@ What to see is in SPEC-Tray-001: G2 for the icon, G3 for the Card, *Go to method
 | Projects › project 1 › Mute for 1 hour: no alert from project 1, project 2 still alerts; the tooltip says 1 project muted | | | | |
 | Mute › 1 hour, then Mute › Unmute: the tooltip says muted until …, then not | | | | |
 | Settings › Default Sound › another sound: `agentbell test` plays it | | | | |
+| Settings › Default Sound lists chime, bell, ping, blip, trill, knock and wood; each plays once as it is picked, and becomes the one Alerts play | | | | |
 | Idle a minute with 10 Sessions (§4.5): CPU under 1 % of one core, memory under 50 MiB (Task Manager, Activity Monitor, `top`) | | | | |
 | `agentbell tray --stop`: the icon goes, and no `agentbell` tray process is left | | | | |
 | Date | | | | |

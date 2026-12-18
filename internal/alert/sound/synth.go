@@ -1,25 +1,19 @@
 // SPDX-License-Identifier: MIT
 
-// Command gensounds writes AgentBell's built-in Sounds, chime.wav and bell.wav (SPEC-Alert-001
-// §3.1 "Built-in Sounds"). The files are committed and embedded; `go generate ./...` rewrites them.
-//
-//	go run ./tools/gensounds -o <folder>
-//
-// The files must be the same bytes on every OS and CPU (SPEC-Alert-001 INV-07). So the arithmetic
-// here is only +, −, × and ÷, which IEEE 754 rounds the same everywhere, with every product
-// wrapped in float64(…) so the compiler can't fuse it with an addition (arm64 would). math.Sin and
-// math.Exp are avoided: their last bit differs between CPUs.
-package main
+package sound
 
 import (
 	"encoding/binary"
-	"flag"
-	"fmt"
-	"io"
 	"math"
-	"os"
-	"path/filepath"
 )
+
+// The built-in Sounds are made here, when first played, from the numbers below (SPEC-Alert-001
+// §3.1 "Built-in Sounds"); none is stored in the program.
+//
+// They must be the same bytes on every OS and CPU (SPEC-Alert-001 INV-07). So the arithmetic is
+// only +, −, × and ÷, which IEEE 754 rounds the same everywhere, with every product wrapped in
+// float64(…) so the compiler can't fuse it with an addition (arm64 would). math.Sin and math.Exp
+// are avoided: their last bit differs between CPUs.
 
 const (
 	sampleRate = 22050
@@ -39,19 +33,24 @@ type partial struct {
 	ratio, amplitude, decay float64
 }
 
-type sound struct {
+// A recipe is one built-in Sound: its notes, each made of the same partials.
+type recipe struct {
 	name     string
 	samples  int
 	notes    []note
 	partials []partial
 }
 
-// The built-in Sounds. These numbers are the contract of SPEC-Alert-001 §3.1; both are original.
-var sounds = []sound{
+// ms is a time in samples.
+func ms(n int) int { return sampleRate * n / 1000 }
+
+// recipes are the built-in Sounds, the Event default Sounds first, in the order of
+// config.BuiltInSounds. These numbers are the contract of SPEC-Alert-001 §3.1; all are original.
+var recipes = []recipe{
 	{
-		name:    "chime",
-		samples: sampleRate * 12 / 10, // 1.2 s
-		notes:   []note{{0, 880}, {sampleRate * 140 / 1000, 1318.5}},
+		name:    Chime,
+		samples: ms(1200),
+		notes:   []note{{0, 880}, {ms(140), 1318.5}},
 		partials: []partial{
 			{1, 1.0, 0.28},
 			{2, 0.25, 0.28},
@@ -59,8 +58,8 @@ var sounds = []sound{
 		},
 	},
 	{
-		name:    "bell",
-		samples: sampleRate * 18 / 10, // 1.8 s
+		name:    Bell,
+		samples: ms(1800),
 		notes:   []note{{0, 659.3}},
 		partials: []partial{
 			{1, 1.0, 1.0},
@@ -69,43 +68,52 @@ var sounds = []sound{
 			{8.93, 0.10, 0.18},
 		},
 	},
+	{ // one bright, quick note
+		name:     "ping",
+		samples:  ms(450),
+		notes:    []note{{0, 1760}},
+		partials: []partial{{1, 1.0, 0.10}, {2, 0.12, 0.06}},
+	},
+	{ // two short notes going up a fifth
+		name:     "blip",
+		samples:  ms(300),
+		notes:    []note{{0, 1046.5}, {ms(70), 1568}},
+		partials: []partial{{1, 1.0, 0.05}, {2, 0.15, 0.03}},
+	},
+	{ // three quick notes going up
+		name:     "trill",
+		samples:  ms(450),
+		notes:    []note{{0, 1318.5}, {ms(60), 1568}, {ms(120), 2093}},
+		partials: []partial{{1, 1.0, 0.07}, {3, 0.05, 0.04}},
+	},
+	{ // two low, dry taps
+		name:     "knock",
+		samples:  ms(300),
+		notes:    []note{{0, 330}, {ms(110), 330}},
+		partials: []partial{{1, 1.0, 0.035}, {2.3, 0.5, 0.02}, {4.1, 0.25, 0.012}},
+	},
+	{ // one warm, woody note
+		name:     "wood",
+		samples:  ms(600),
+		notes:    []note{{0, 587.3}},
+		partials: []partial{{1, 1.0, 0.18}, {4, 0.35, 0.04}, {10, 0.08, 0.015}},
+	},
 }
 
-func main() {
-	os.Exit(run(os.Args[1:], os.Stderr))
-}
-
-func run(args []string, stderr io.Writer) int {
-	fs := flag.NewFlagSet("gensounds", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	out := fs.String("o", "", "the folder to write chime.wav and bell.wav into")
-	if err := fs.Parse(args); err != nil || *out == "" || fs.NArg() > 0 {
-		fmt.Fprintln(stderr, "usage: gensounds -o <folder>")
-		return 2
-	}
-	for _, s := range sounds {
-		if err := os.WriteFile(filepath.Join(*out, s.name+".wav"), wav(render(s)), 0o644); err != nil {
-			fmt.Fprintf(stderr, "gensounds: %v\n", err)
-			return 1
-		}
-	}
-	return 0
-}
-
-// render synthesises s: the sum of its partials, faded in and out, scaled so the loudest sample
+// render synthesises r: the sum of its partials, faded in and out, scaled so the loudest sample
 // is exactly peak.
-func render(s sound) []int16 {
-	wave := make([]float64, s.samples)
-	end := float64(s.samples-1) / sampleRate // the time of the last sample
+func render(r recipe) []int16 {
+	wave := make([]float64, r.samples)
+	end := float64(r.samples-1) / sampleRate // the time of the last sample
 	loudest := 0.0
 	for i := range wave {
 		sum := 0.0
-		for _, n := range s.notes {
+		for _, n := range r.notes {
 			if i < n.start {
 				continue
 			}
 			t := float64(i-n.start) / sampleRate
-			for _, p := range s.partials {
+			for _, p := range r.partials {
 				cycles := float64(float64(p.ratio*n.fundamental) * t)
 				v := float64(float64(p.amplitude*expNeg(t/p.decay)) * sin2pi(cycles))
 				sum = float64(sum + v)
@@ -162,8 +170,8 @@ func expNeg(x float64) float64 {
 	return 1 / sum
 }
 
-// wav wraps samples in a RIFF WAVE file: PCM, 16-bit, mono, with the plain 44-byte header.
-func wav(samples []int16) []byte {
+// wavOf wraps samples in a RIFF WAVE file: PCM, 16-bit, mono, with the plain 44-byte header.
+func wavOf(samples []int16) []byte {
 	const bytesPerSample = 2
 	dataSize := uint32(bytesPerSample * len(samples))
 	le := binary.LittleEndian

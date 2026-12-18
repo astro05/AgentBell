@@ -7,6 +7,7 @@ package config
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -34,7 +35,8 @@ type SoundSettings struct {
 // AgentSettings are the settings of one Agent.
 type AgentSettings struct{ Muted bool }
 
-// SoundRef is "chime", "bell", or an absolute path to a file whose name ends in ".wav" (any case).
+// SoundRef is a built-in Sound's name (BuiltInSounds), or an absolute path to a file whose name
+// ends in ".wav" (any case).
 // Relative paths are invalid. Set checks that the file exists; whether it can be played is
 // Alert's to find out.
 type SoundRef string
@@ -45,8 +47,28 @@ const (
 	bell  SoundRef = "bell"
 )
 
+// builtInSounds are the names of the built-in Sounds, in the order menus and messages give them:
+// the Event default Sounds first, then the short ones (0.17.0). The sound package makes a Sound of
+// each; a test checks that the two lists agree.
+var builtInSounds = []SoundRef{chime, bell, "ping", "blip", "trill", "knock", "wood"}
+
+// BuiltInSounds returns the names of the built-in Sounds.
+func BuiltInSounds() []SoundRef { return slices.Clone(builtInSounds) }
+
+// BuiltIn says whether r names a built-in Sound.
+func (r SoundRef) BuiltIn() bool { return slices.Contains(builtInSounds, r) }
+
+// soundChoices is the built-in Sounds, for messages: "chime, bell, …, wood".
+func soundChoices() string {
+	names := make([]string, len(builtInSounds))
+	for i, r := range builtInSounds {
+		names[i] = string(r)
+	}
+	return strings.Join(names, ", ")
+}
+
 func (r SoundRef) valid() bool {
-	if r == chime || r == bell {
+	if r.BuiltIn() {
 		return true
 	}
 	return filepath.IsAbs(string(r)) && strings.EqualFold(filepath.Ext(string(r)), ".wav")

@@ -49,7 +49,8 @@ func configCommand() Command {
 
 Keys:
   sound.enabled                  true or false: Alerts make a Sound
-  sound.default                  the Sound: chime, bell, or the full path of a .wav file
+  sound.default                  the Sound: chime, bell, ping, blip, trill, knock, wood,
+                                 or the full path of a .wav file
   sound.done, sound.waiting, sound.error
                                  the Sound of one Event, when it differs
   desktopNotification.enabled    true or false: Alerts show a Desktop notification
@@ -60,7 +61,7 @@ Keys:
                                  Windows taskbar
   agents.<agent-id>.muted        true or false: no Alerts for this Agent
   project.sound                  the Sound of every Alert from one project and the
-                                 folders below it: chime, bell, or a .wav file
+                                 folders below it: a built-in Sound or a .wav file
 
 Flags:
   --json               with list: print one JSON document instead of text

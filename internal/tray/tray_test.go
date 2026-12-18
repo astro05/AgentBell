@@ -609,6 +609,41 @@ func TestTrayCard(t *testing.T) {
 		}
 	})
 
+	t.Run("SPEC-Tray-001-AC-33 Default Sound offers every built-in Sound, and a pick is set and played", func(t *testing.T) {
+		m := newMachine(t)
+		exe := filepath.Join(m.home, "bin", "agentbell")
+		played := make(chan []string, 4)
+		m.runFn = func(argv []string) ([]byte, error) {
+			if argv[1] == "test" {
+				played <- argv
+			}
+			return nil, errors.New("not here")
+		}
+		m.foreground(t)
+		m.waitFor(t, "the menu", func() bool { _, ok := m.host.item("Settings", "Default Sound"); return ok })
+		sounds, _ := m.host.item("Settings", "Default Sound")
+		var got []string
+		for _, it := range sounds.Children {
+			got = append(got, fmt.Sprintf("%s|%t", it.Label, it.Checked))
+		}
+		if want := []string{"chime|true", "bell|false", "ping|false", "blip|false", "trill|false", "knock|false", "wood|false"}; !slices.Equal(got, want) {
+			t.Fatalf("Default Sound %q; want %q", got, want)
+		}
+		m.host.click(t, "Settings", "Default Sound", "trill")
+		select {
+		case argv := <-played:
+			if want := []string{exe, "test", "--sound", "trill", "--no-notification", "--json"}; !slices.Equal(argv, want) {
+				t.Errorf("the pick ran %q; want %q", argv, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the pick played nothing")
+		}
+		if c, _ := config.Load(m.configFile); c.Sound.Default != "trill" {
+			t.Errorf("sound.default = %q; want trill", c.Sound.Default)
+		}
+		m.waitFor(t, "trill checked", func() bool { it, _ := m.host.item("Settings", "Default Sound", "trill"); return it.Checked })
+	})
+
 	t.Run("SPEC-Tray-001-AC-09 clicking a row is Go to, logged without the project", func(t *testing.T) {
 		m := newMachine(t)
 		now := time.Now()

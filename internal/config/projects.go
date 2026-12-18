@@ -113,7 +113,7 @@ func (l *loader) projects(v hujson.Value) {
 			}
 		}
 		if bad || p.Folder == "" || p.Sound == "" {
-			l.problem(key, CodeValue, `must have an absolute "folder" and a "sound": "chime", "bell" or the full path of a .wav file; ignored`)
+			l.problem(key, CodeValue, `must have an absolute "folder" and a "sound": `+soundChoices()+` or the full path of a .wav file; ignored`)
 			continue
 		}
 		// Of two entries for one folder, the last counts.

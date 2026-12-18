@@ -95,7 +95,7 @@ Afterwards:
 | Command | What it does |
 |---|---|
 | `agentbell setup` | Pick the agents to alert you about |
-| `agentbell test` | Hear the sounds |
+| `agentbell test` | Hear the sounds; `agentbell test --sound ping` plays one |
 | `agentbell status` | See what is set up |
 | `agentbell doctor` | Find out why something doesn't work |
 | `agentbell run -- <command>` | Alert when any other command exits |
@@ -111,7 +111,7 @@ A bell in the taskbar (Windows), the menu bar (macOS) or the panel (Linux) that 
 
 - The icon counts the agents that are working and those waiting for you, and turns amber when one waits. On Windows the bell takes the taskbar's own colour, with a green dot while an agent works and an amber one while one waits, and the taskbar shows **Agents** with three counts left of the ^ arrow: running (green), waiting (amber) and done (grey). Click them for the menu. They step aside when the app buttons need the room or a full-screen app is in front. Turn them off or on with **Settings › Counts on taskbar** (or `agentbell config set tray.taskbarCounts false`).
 - Its menu lists each agent with its project, its state (running, waiting or done, with a coloured dot) and how long it has been so, those waiting for you first. Pick one to bring it forward: **Go to**.
-- From the same menu: **Mute** everything for a while, mute one project or give it its own sound (**Projects**), and in **Settings** turn the sound or desktop notifications on or off, see which agents are connected and connect the others (**Agents**, which runs `agentbell setup` for them), update AgentBell (it opens a window running `agentbell update`), start the tray with your sign-in, or run `agentbell doctor`.
+- From the same menu: **Mute** everything for a while, mute one project or give it its own sound (**Projects**), and in **Settings** pick the sound (**Default Sound**: chime, bell, or one of the short ones, ping, blip, trill, knock and wood, each played as you pick it), turn the sound or desktop notifications on or off, see which agents are connected and connect the others (**Agents**, which runs `agentbell setup` for them), update AgentBell (it opens a window running `agentbell update`), start the tray with your sign-in, or run `agentbell doctor`.
 - On Windows 11 the bell is put on the taskbar the first time it shows, rather than under the ^ arrow. If you hide it there (Settings › Personalization › Taskbar › Other system tray icons), it stays hidden.
 - Clicking a desktop notification goes to its agent too, on Windows, and on Linux while the tray runs.
 

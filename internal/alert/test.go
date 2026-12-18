@@ -33,14 +33,16 @@ func (a *Alerter) testCommand() cli.Command {
 		Name:    "test",
 		Group:   cli.GroupAlerts,
 		Summary: "Play each Sound and show a Desktop notification, to check that alerts work here",
-		Usage: `Usage: agentbell test [--no-sound] [--no-notification] [--json]
+		Usage: `Usage: agentbell test [--no-sound | --sound <sound>] [--no-notification] [--json]
 
-Plays each Sound in turn and says how it was played, or why it wasn't: the
-built-in Sounds, then each Sound file the configuration names. Then shows a
-sample Desktop notification, also when Desktop notifications are off.
+Plays each Sound in turn and says how it was played, or why it wasn't: chime
+and bell, then each other Sound the configuration names. Then shows a sample
+Desktop notification, also when Desktop notifications are off.
 
 Flags:
   --no-sound          leave out the Sounds
+  --sound <sound>     play this Sound only: chime, bell, ping, blip, trill,
+                      knock, wood, or the full path of a .wav file
   --no-notification   leave out the Desktop notification
   --json              print one JSON document instead of text
 
@@ -49,6 +51,7 @@ Exit codes: 0 when every step worked, 3 when some failed, 1 when all failed.
 		Flags: func(fs *flag.FlagSet) {
 			fs.BoolVar(&o.noSound, "no-sound", false, "")
 			fs.BoolVar(&o.noNotification, "no-notification", false, "")
+			fs.StringVar(&o.only, "sound", "", "")
 			fs.BoolVar(&o.asJSON, "json", false, "")
 		},
 		Run: func(ctx context.Context, env cli.Env, args []string) error {
@@ -57,6 +60,10 @@ Exit codes: 0 when every step worked, 3 when some failed, 1 when all failed.
 				return cli.ExtraArgument(args[0])
 			case o.noSound && o.noNotification:
 				return cli.UsageError("--no-sound and --no-notification together leave nothing to test")
+			case o.only != "" && o.noSound:
+				return cli.UsageError("--sound and --no-sound can't go together")
+			case o.only != "" && !soundRefValid(o.only):
+				return cli.UsageError(fmt.Sprintf("--sound %s: give %s, or the full path of a .wav file", o.only, strings.Join(sound.Names(), ", ")))
 			}
 			return a.runTest(ctx, env, o)
 		},
@@ -66,6 +73,7 @@ Exit codes: 0 when every step worked, 3 when some failed, 1 when all failed.
 // testOptions are the flags of `test`.
 type testOptions struct {
 	noSound, noNotification, asJSON bool
+	only                            string // --sound: the one Sound to play (0.11.0)
 }
 
 // testReport is the `test --json` document; the field order is the contract (§3.2).
@@ -89,7 +97,8 @@ type testStep struct {
 func (a *Alerter) runTest(ctx context.Context, env cli.Env, o testOptions) error {
 	asJSON := o.asJSON
 	var players []Player
-	// The steps, in order (§3.2): the built-in Sounds, the files the user chose, the notification.
+	// The steps, in order (§3.2): the Event default Sounds, the other Sounds the user chose
+	// (built-in or a file), the notification.
 	// Each has its label in the table, known before any step runs (D17).
 	type plannedStep struct {
 		label string
@@ -99,12 +108,21 @@ func (a *Alerter) runTest(ctx context.Context, env cli.Env, o testOptions) error
 	var files []string
 	if !o.noSound {
 		players = a.deps.Players(env)
-		for _, s := range sound.BuiltIns() {
+		names := []string{sound.Chime, sound.Bell}
+		files = chosenFiles(env)
+		if o.only != "" {
+			names, files = nil, []string{o.only}
+		}
+		for _, name := range names {
+			s, _ := sound.BuiltIn(name)
 			steps = append(steps, plannedStep{soundLabel(s.Name), func() testStep { return testSound(ctx, players, s, env.Dirs.Cache, a.bell) }})
 		}
-		files = chosenFiles(env)
 	}
 	for _, path := range files {
+		if s, ok := sound.BuiltIn(path); ok { // a short built-in Sound (0.11.0)
+			steps = append(steps, plannedStep{soundLabel(s.Name), func() testStep { return testSound(ctx, players, s, env.Dirs.Cache, a.bell) }})
+			continue
+		}
 		steps = append(steps, plannedStep{soundLabel(path), func() testStep {
 			s, err := sound.File(path)
 			if err != nil {
@@ -243,8 +261,9 @@ func resultCell(st ui.Style, step testStep) string {
 	}
 }
 
-// chosenFiles returns the Sound files the configuration names (sound.default, then the Events'
-// own, in the order done, waiting, error), each once.
+// chosenFiles returns the Sounds the configuration names (sound.default, then the Events' own, in
+// the order done, waiting, error), each once, but for chime and bell, which test always plays: Sound
+// files and the short built-in Sounds.
 func chosenFiles(env cli.Env) []string {
 	// An Event without a Sound of its own names the default one again, which is listed once.
 	refs := []string{string(env.Config.Sound.Default)}
@@ -253,7 +272,7 @@ func chosenFiles(env cli.Env) []string {
 	}
 	var files []string
 	for _, ref := range refs {
-		if _, builtIn := sound.BuiltIn(ref); !builtIn && !slices.Contains(files, ref) {
+		if ref != sound.Chime && ref != sound.Bell && !slices.Contains(files, ref) {
 			files = append(files, ref)
 		}
 	}

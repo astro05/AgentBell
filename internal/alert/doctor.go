@@ -168,7 +168,7 @@ func soundStatus(ref, fallback string) (value string, status doctor.ItemStatus, 
 			reason = coded.Err.Error()
 		}
 		return ref + ": " + reason + " (" + sound.CodeSoundFile + ")", doctor.StatusWarn,
-			fallback + " plays instead; choose another file, or a built-in Sound: chime or bell"
+			fallback + " plays instead; choose another file, or a built-in Sound: " + strings.Join(sound.Names(), ", ")
 	}
 	return ref, doctor.StatusOK, ""
 }
