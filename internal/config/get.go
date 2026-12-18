@@ -5,6 +5,7 @@ package config
 import (
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // Where a Setting's value comes from.
@@ -20,19 +21,11 @@ type Setting struct {
 	Source string // SourceDefault or SourceFile
 }
 
-// Settings lists every key that has a value of its own, in the order of Keys. The Sound of one
-// Event is listed when it is set, and an Agent when the file names it.
+// Settings lists every key, in the order of Keys, with the Sound of each Event (REQ-Alert-002);
+// an Agent is listed when the file names it.
 func (c Config) Settings() []Setting {
-	keys := []string{keySoundEnabled, keySoundDefault}
-	for _, event := range []struct {
-		key string
-		ref *SoundRef
-	}{{keySoundDone, c.Sound.Done}, {keySoundWaiting, c.Sound.Waiting}, {keySoundError, c.Sound.Error}} {
-		if event.ref != nil {
-			keys = append(keys, event.key)
-		}
-	}
-	keys = append(keys, keyDesktopOn, keyEventDone, keyEventWaiting, keyEventError, keyCooldown)
+	keys := []string{keySoundEnabled, keySoundDefault, keySoundDone, keySoundWaiting, keySoundError,
+		keyDesktopOn, keyEventDone, keyEventWaiting, keyEventError, keyCooldown}
 	agents := make([]string, 0, len(c.Agents))
 	for id := range c.Agents {
 		agents = append(agents, agentKey(id))
@@ -51,26 +44,49 @@ func (c Config) Settings() []Setting {
 	return settings
 }
 
-// Get returns a key's effective value: bool, int, or string (SoundRef). The Sound of an Event
-// that has none of its own is the default Sound. An unknown key is an *Error with CodeKey.
-func Get(c Config, key string) (any, error) {
-	event := func(ref *SoundRef) string {
-		if ref == nil {
-			return string(c.Sound.Default)
-		}
-		return string(*ref)
+// EventDefaultSound is the Sound an Event plays when the user chose none, neither for it nor as
+// the default Sound (REQ-Alert-002): done chime, waiting bell, error chime. event is "done",
+// "waiting" or "error"; any other name gets chime. A method, so that alert, which reads the
+// settings from cli.Env and doesn't import config, can ask for it.
+func (Config) EventDefaultSound(event string) SoundRef {
+	if event == "waiting" {
+		return bell
 	}
+	return chime
+}
+
+// EventSound is the Sound an Event plays (SPEC-Alert-001 Sound resolution): its own if the file
+// sets it, else sound.default if the file sets it, else its Event default Sound. event is "done",
+// "waiting" or "error".
+func (c Config) EventSound(event string) SoundRef {
+	var own *SoundRef
+	switch event {
+	case "done":
+		own = c.Sound.Done
+	case "waiting":
+		own = c.Sound.Waiting
+	case "error":
+		own = c.Sound.Error
+	}
+	switch {
+	case own != nil:
+		return *own
+	case c.fromFile[keySoundDefault]:
+		return c.Sound.Default
+	}
+	return c.EventDefaultSound(event)
+}
+
+// Get returns a key's effective value: bool, int, or string (SoundRef). The Sound of an Event
+// follows EventSound. An unknown key is an *Error with CodeKey.
+func Get(c Config, key string) (any, error) {
 	switch key {
 	case keySoundEnabled:
 		return c.Sound.Enabled, nil
 	case keySoundDefault:
 		return string(c.Sound.Default), nil
-	case keySoundDone:
-		return event(c.Sound.Done), nil
-	case keySoundWaiting:
-		return event(c.Sound.Waiting), nil
-	case keySoundError:
-		return event(c.Sound.Error), nil
+	case keySoundDone, keySoundWaiting, keySoundError:
+		return string(c.EventSound(strings.TrimPrefix(key, keySound+"."))), nil
 	case keyDesktopOn:
 		return c.DesktopNotification.Enabled, nil
 	case keyEventDone:

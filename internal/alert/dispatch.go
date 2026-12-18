@@ -134,20 +134,18 @@ func eventOn(env cli.Env, e Event) bool {
 }
 
 // soundRef is the SoundRef in effect for e (SPEC-Alert-001 §3.1 Sound resolution): the one the
-// user gave e itself (sound.done, sound.waiting, sound.error), else sound.default.
-func soundRef(env cli.Env, e Event) string {
-	chosen := env.Config.Sound
-	own := chosen.Done
-	switch e {
-	case EventWaiting:
-		own = chosen.Waiting
-	case EventError:
-		own = chosen.Error
+// user gave e itself, else the default Sound the user chose, else e's Event default Sound. The
+// config package keeps the rule, so that `config get` shows the same.
+func soundRef(env cli.Env, e Event) string { return string(env.Config.EventSound(string(e))) }
+
+// resolveSound is the Sound to play for e and, for a file that can't be used, the error that
+// says why: e's Event default Sound plays instead (REQ-Alert-002).
+func resolveSound(env cli.Env, e Event) (sound.Sound, error) {
+	s, unusable := sound.Resolve(soundRef(env, e))
+	if unusable != nil {
+		s, _ = sound.BuiltIn(string(env.Config.EventDefaultSound(string(e))))
 	}
-	if own == nil {
-		return string(chosen.Default)
-	}
-	return string(*own)
+	return s, unusable
 }
 
 // logOutcome writes the record of a notify run (cmd: cmdNotify) or of a background alert

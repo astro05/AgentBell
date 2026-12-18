@@ -63,7 +63,7 @@ func (a *Alerter) DoctorSection(env cli.Env) doctor.Section {
 		} else {
 			add("Sound", "off", doctor.StatusInfo, "agentbell config set sound.enabled true")
 		}
-		value, status, hint := soundStatus(string(c.Sound.Default))
+		value, status, hint := soundStatus(string(c.Sound.Default), "each Event's default Sound")
 		add("Sound default", value, status, hint)
 		for _, e := range []Event{EventDone, EventWaiting, EventError} {
 			label := "Event " + string(e)
@@ -72,7 +72,7 @@ func (a *Alerter) DoctorSection(env cli.Env) doctor.Section {
 				continue
 			}
 			ref := soundRef(env, e)
-			value, status, hint := soundStatus(ref)
+			value, status, hint := soundStatus(ref, string(c.EventDefaultSound(string(e))))
 			add(label, "on, Sound "+value, status, hint)
 		}
 
@@ -143,9 +143,9 @@ func (a *Alerter) DoctorSection(env cli.Env) doctor.Section {
 }
 
 // soundStatus says whether the Sound that ref names can be played: a built-in one always can; a
-// file must exist and be a WAV file AgentBell plays. A file that can't is a warning: chime plays
-// in its place.
-func soundStatus(ref string) (value string, status doctor.ItemStatus, hint string) {
+// file must exist and be a WAV file AgentBell plays. A file that can't is a warning: fallback, the
+// Event default Sound, plays in its place (REQ-Alert-002).
+func soundStatus(ref, fallback string) (value string, status doctor.ItemStatus, hint string) {
 	if _, ok := sound.BuiltIn(ref); ok {
 		return ref + " (built-in)", doctor.StatusOK, ""
 	}
@@ -155,7 +155,7 @@ func soundStatus(ref string) (value string, status doctor.ItemStatus, hint strin
 			reason = coded.Err.Error()
 		}
 		return ref + ": " + reason + " (" + sound.CodeSoundFile + ")", doctor.StatusWarn,
-			"chime plays instead; choose another file, or a built-in Sound: chime or bell"
+			fallback + " plays instead; choose another file, or a built-in Sound: chime or bell"
 	}
 	return ref, doctor.StatusOK, ""
 }

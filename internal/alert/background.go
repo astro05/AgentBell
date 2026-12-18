@@ -81,9 +81,9 @@ func (a *Alerter) alert(ctx context.Context, env cli.Env, r Request, o origin, w
 
 	if withSound && env.Config.Sound.Enabled {
 		part(func() (string, string) {
-			// A file that can't be used is not the end of the Alert: chime plays instead, and
-			// the one record says so, unless playing has a failure of its own to report.
-			s, unusable := sound.Resolve(soundRef(env, r.Event))
+			// A file that can't be used is not the end of the Alert: the Event default Sound plays
+			// instead, and the one record says so, unless playing has a failure of its own to report.
+			s, unusable := resolveSound(env, r.Event)
 			played := sound.Play(ctx, a.deps.Players(env), s, env.Dirs.Cache)
 			if played.Code == "" && unusable != nil {
 				return played.Outcome, sound.CodeSoundFile

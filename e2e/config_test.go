@@ -74,6 +74,9 @@ func list(t *testing.T, environ []string) listing {
 // The settings of a machine with no config file (SPEC-001 §3.1, AC-13).
 const defaultSettings = `sound.enabled=true (default)
 sound.default="chime" (default)
+sound.done="chime" (default)
+sound.waiting="bell" (default)
+sound.error="chime" (default)
 desktopNotification.enabled=false (default)
 events.done=true (default)
 events.waiting=true (default)
@@ -135,6 +138,8 @@ func TestConfigList(t *testing.T) {
 		r := runIn(t, isolatedEnv(home), agentbell, "config", "list")
 		table := settingsTable(
 			[3]string{"sound.enabled", "true", "default"}, [3]string{"sound.default", "chime", "default"},
+			[3]string{"sound.done", "chime", "default"}, [3]string{"sound.waiting", "bell", "default"},
+			[3]string{"sound.error", "chime", "default"},
 			[3]string{"desktopNotification.enabled", "false", "default"}, [3]string{"events.done", "true", "default"},
 			[3]string{"events.waiting", "true", "default"}, [3]string{"events.error", "true", "default"},
 			[3]string{"cooldownSeconds", "3", "default"},
@@ -158,6 +163,9 @@ func TestConfigList(t *testing.T) {
 ├─────────────────────────────┼───────┼─────────────┤
 │ sound.enabled               │ true  │ default     │
 │ sound.default               │ bell  │ config file │
+│ sound.done                  │ bell  │ default     │
+│ sound.waiting               │ bell  │ default     │
+│ sound.error                 │ bell  │ default     │
 │ desktopNotification.enabled │ false │ default     │
 │ events.done                 │ true  │ default     │
 │ events.waiting              │ true  │ default     │
@@ -172,7 +180,8 @@ func TestConfigList(t *testing.T) {
 
 		// The rest of config prints what it printed before.
 		l := list(t, environ)
-		wantSettings := strings.Replace(defaultSettings, `sound.default="chime" (default)`, `sound.default="bell" (file)`, 1)
+		wantSettings := strings.NewReplacer(`sound.default="chime" (default)`, `sound.default="bell" (file)`,
+			`sound.done="chime" (default)`, `sound.done="bell" (default)`, `sound.error="chime" (default)`, `sound.error="bell" (default)`).Replace(defaultSettings)
 		if got := l.settings(); got != wantSettings || l.problems() != `"cooldownSeconds" E_CONFIG_VALUE` {
 			t.Errorf("config list --json: settings\n%s\nproblems %s; want\n%s\nand cooldownSeconds E_CONFIG_VALUE", got, l.problems(), wantSettings)
 		}
@@ -270,6 +279,9 @@ func TestConfigSet(t *testing.T) {
 		l := list(t, environ)
 		wantSettings := `sound.enabled=true (default)
 sound.default="bell" (file)
+sound.done="bell" (default)
+sound.waiting="bell" (default)
+sound.error="bell" (default)
 desktopNotification.enabled=false (default)
 events.done=true (file)
 events.waiting=true (file)
@@ -415,6 +427,26 @@ func TestConfigGetUnset(t *testing.T) {
 				if got := readFile(t, file); got != afterUnset {
 					t.Errorf("the second unset changed the file to %q", got)
 				}
+			}
+		}
+
+		// An Event without a Sound of its own plays the default Sound the file sets, else its Event
+		// default Sound: waiting's is bell (REQ-Alert-002).
+		for _, c := range []struct{ content, want string }{
+			{`{"sound": {"default": "bell"}}`, `"bell"`},
+			{`{"sound": {"default": "chime"}}`, `"chime"`},
+			{"", `"bell"`}, // no file
+		} {
+			content, want := c.content, c.want
+			if content == "" {
+				if err := os.Remove(file); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writeFile(t, file, content)
+			}
+			if r := runIn(t, environ, agentbell, "config", "get", "sound.waiting"); r.code != 0 || r.stdout != want+"\n" || r.stderr != "" {
+				t.Errorf("config get sound.waiting with the file %q: exit %d, stdout %q, stderr %q; want %s", content, r.code, r.stdout, r.stderr, want)
 			}
 		}
 

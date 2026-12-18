@@ -173,7 +173,7 @@ func soundConfig(t *testing.T, settings map[string]any) string {
 // The sound package's test checks which Sound a SoundRef names. This checks the other half: the
 // background process plays the Sound of its Event, and logs a file it couldn't use.
 func TestBackgroundAlertSound(t *testing.T) {
-	t.Run("SPEC-Alert-001-AC-18 _alert plays the Event's own Sound, else the default one, and chime for a file it can't use", func(t *testing.T) {
+	t.Run("SPEC-Alert-001-AC-18 _alert plays the Event's own Sound, else the default one chosen, else the Event default Sound, which also stands in for a file it can't use", func(t *testing.T) {
 		wav := wavFile(t, 300*time.Millisecond)
 		missing := filepath.Join(t.TempDir(), "missing.wav")
 		mp3 := filepath.Join(t.TempDir(), "song.wav")
@@ -188,7 +188,7 @@ func TestBackgroundAlertSound(t *testing.T) {
 
 		for _, tc := range []struct {
 			name   string
-			config map[string]any
+			config map[string]any // nil: no config file
 			event  string
 			fails  bool // the player fails
 			asked  []string
@@ -216,6 +216,31 @@ func TestBackgroundAlertSound(t *testing.T) {
 			{"a missing file, and chime doesn't play either", map[string]any{"error": missing}, "error", true,
 				[]string{"pw-play chime"},
 				[]string{"level=error cmd=alert agent=codex event=error outcome=sound-failed code=E_SOUND_FAILED"}},
+			// Nothing chosen: each Event plays its Event default Sound (REQ-Alert-002).
+			{"no Sound chosen: done", nil, "done", false,
+				[]string{"pw-play chime"},
+				[]string{"level=info cmd=alert agent=codex event=done outcome=sound-played:pw-play code="}},
+			{"no Sound chosen: waiting", nil, "waiting", false,
+				[]string{"pw-play bell"},
+				[]string{"level=info cmd=alert agent=codex event=waiting outcome=sound-played:pw-play code="}},
+			{"no Sound chosen: error", nil, "error", false,
+				[]string{"pw-play chime"},
+				[]string{"level=info cmd=alert agent=codex event=error outcome=sound-played:pw-play code="}},
+			{"a default Sound chosen: done plays it", map[string]any{"default": "chime"}, "done", false,
+				[]string{"pw-play chime"},
+				[]string{"level=info cmd=alert agent=codex event=done outcome=sound-played:pw-play code="}},
+			{"a default Sound chosen: waiting plays it", map[string]any{"default": "chime"}, "waiting", false,
+				[]string{"pw-play chime"},
+				[]string{"level=info cmd=alert agent=codex event=waiting outcome=sound-played:pw-play code="}},
+			{"a default Sound chosen: error plays it", map[string]any{"default": "chime"}, "error", false,
+				[]string{"pw-play chime"},
+				[]string{"level=info cmd=alert agent=codex event=error outcome=sound-played:pw-play code="}},
+			{"waiting's own file is missing: its Event default Sound", map[string]any{"waiting": missing}, "waiting", false,
+				[]string{"pw-play bell"},
+				[]string{"level=warn cmd=alert agent=codex event=waiting outcome=sound-played:pw-play code=E_SOUND_FILE"}},
+			{"the default Sound's file can't be used: waiting plays its Event default Sound", map[string]any{"default": mp3}, "waiting", false,
+				[]string{"pw-play bell"},
+				[]string{"level=warn cmd=alert agent=codex event=waiting outcome=sound-played:pw-play code=E_SOUND_FILE"}},
 			// Started by hand, or for a Desktop notification alone.
 			{"the Sound is off", map[string]any{"enabled": false, "done": wav}, "done", false, nil, nil},
 		} {
@@ -225,7 +250,11 @@ func TestBackgroundAlertSound(t *testing.T) {
 				player.err = failed
 			}
 
-			got := machine{players: []alert.Player{player}, config: soundConfig(t, tc.config)}.run(t, "_alert", "--agent", "codex", "--event", tc.event)
+			config := ""
+			if tc.config != nil {
+				config = soundConfig(t, tc.config)
+			}
+			got := machine{players: []alert.Player{player}, config: config}.run(t, "_alert", "--agent", "codex", "--event", tc.event)
 
 			got.silent(t, tc.name)
 			if !slices.Equal(asked, tc.asked) {

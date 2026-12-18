@@ -149,3 +149,30 @@ func TestDoctorSection(t *testing.T) {
 		}
 	})
 }
+
+func TestDoctorEventSounds(t *testing.T) {
+	t.Run("SPEC-Alert-001-AC-18 doctor shows the Sound each Event plays: its Event default Sound, else the user's", func(t *testing.T) {
+		for _, c := range []struct {
+			config string
+			want   map[string]string // label → value
+		}{
+			{"", map[string]string{"Event done": "on, Sound chime (built-in)", "Event waiting": "on, Sound bell (built-in)", "Event error": "on, Sound chime (built-in)"}},
+			{`{"sound": {"default": "chime"}}`, map[string]string{"Event done": "on, Sound chime (built-in)", "Event waiting": "on, Sound chime (built-in)", "Event error": "on, Sound chime (built-in)"}},
+			{`{"sound": {"default": "chime", "waiting": "bell"}}`, map[string]string{"Event done": "on, Sound chime (built-in)", "Event waiting": "on, Sound bell (built-in)"}},
+		} {
+			items := machine{config: c.config, players: []alert.Player{scriptedPlayer{name: "pw-play"}}}.checkDoctor(t)
+			for label, want := range c.want {
+				if it, ok := find(items, label); !ok || it.Value != want {
+					t.Errorf("config %q: %s is %+v; want the value %q", c.config, label, it, want)
+				}
+			}
+		}
+
+		// A file waiting can't play: its hint names the Sound that plays instead, its Event default.
+		missing, _ := json.Marshal(map[string]any{"sound": map[string]any{"waiting": filepath.Join(t.TempDir(), "gone.wav")}})
+		items := machine{config: string(missing), players: []alert.Player{scriptedPlayer{name: "pw-play"}}}.checkDoctor(t)
+		if it, ok := find(items, "Event waiting"); !ok || it.Status != doctor.StatusWarn || !strings.HasPrefix(it.Hint, "bell plays instead; ") {
+			t.Errorf("waiting with a missing file: %+v; want a warning whose hint starts \"bell plays instead; \"", it)
+		}
+	})
+}

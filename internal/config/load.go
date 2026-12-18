@@ -208,7 +208,7 @@ func (l *loader) ref(v hujson.Value, key, fallback string) (SoundRef, bool) {
 
 // eventRef reads the SoundRef of one Event; nil when the file's value can't be used.
 func (l *loader) eventRef(v hujson.Value, key string) *SoundRef {
-	ref, ok := l.ref(v, key, "using "+keySoundDefault)
+	ref, ok := l.ref(v, key, "using "+keySoundDefault+", else the Event's default Sound")
 	if !ok {
 		return nil
 	}
