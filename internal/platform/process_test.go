@@ -48,6 +48,17 @@ func TestMain(m *testing.M) {
 		// Closed here, not left to the exit: a test binary built with -race sleeps for 1 s
 		// before it exits, and the test times how long this stream stays open.
 		_ = os.Stdout.Close()
+	case "proc-outer": // starts "proc-inner" and lives on (SPEC-001 AC-62)
+		inner := exec.Command(os.Args[0])
+		inner.Env = append(os.Environ(), helperVar+"=proc-inner")
+		if err := inner.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		time.Sleep(30 * time.Second)
+	case "proc-inner": // writes its pid into its file, then lives on
+		_ = os.WriteFile(os.Getenv(fileVar), []byte(strconv.Itoa(os.Getpid())), 0o644)
+		time.Sleep(30 * time.Second)
 	case "detached": // outlives its parent: writes its file after 1 s
 		time.Sleep(time.Second)
 		_ = os.WriteFile(os.Getenv(fileVar), []byte("written"), 0o644)
