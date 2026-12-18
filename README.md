@@ -120,12 +120,15 @@ How far Go to gets depends on where the agent runs:
 | Where the agent runs | Go to brings forward |
 |---|---|
 | Windows Terminal, classic console (Windows), Terminal.app and iTerm2 (macOS), Konsole (Linux), WezTerm, kitty, tmux | the exact tab or pane |
+| VS Code's terminal, with the AgentBell helper (see below) | the exact terminal tab, in the right window |
 | VS Code, Cursor, Windsurf, JetBrains IDEs (their terminal, or their own agent panel) | the editor window of the project, not its terminal tab |
 | Other terminals on Linux with X11, sway or Hyprland | the terminal window |
 | Other terminals on macOS | the app; find the tab yourself |
 | GNOME on Wayland | nothing: the system doesn't let other programs bring a window forward |
 
 In Windows Terminal, Go to picks the agent's tab and, in a tab split into panes, the agent's pane. When that pane isn't the tab's active one, Go to makes each pane active in turn until it finds it, which takes about a quarter of a second; the tabs it passes through keep their active pane.
+
+VS Code has no way for another program to pick one of its terminal tabs, so AgentBell can add a small helper extension to it: tray › Settings › **VS Code terminal tabs** (shown when VS Code's `code` command is found). It installs the extension with `code --install-extension`; untick it to remove it. Open VS Code windows pick it up without a reload. On Go to, each window's helper looks for a terminal whose shell runs the agent; the one that has it shows that tab and tells AgentBell which window to bring forward. The helper only reads and writes small files in AgentBell's own folder (`vscode` next to `sessions`); it starts nothing and sends nothing anywhere.
 
 On macOS, the first Go to into Terminal.app or iTerm2 asks you to let AgentBell control it (System Settings › Privacy & Security › Automation); without that, Go to only brings the app forward. Notifications on macOS can't be clicked through to an agent. On Linux the panel needs StatusNotifierItem support: on GNOME, the AppIndicator extension.
 

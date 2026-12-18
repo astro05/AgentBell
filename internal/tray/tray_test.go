@@ -121,7 +121,9 @@ type machine struct {
 	started                 atomic.Int32
 	runFn                   func(argv []string) ([]byte, error) // the programs the Tray runs; nil: none found
 	updates                 atomic.Int32
-	goos                    string // the OS the Tray thinks it runs on; "": this one
+	goos                    string                       // the OS the Tray thinks it runs on; "": this one
+	terminal                string                       // the Sessions' terminal; "": Windows Terminal
+	lookPath                func(string) (string, error) // finds programs; nil: none found
 	ctx                     context.Context
 }
 
@@ -162,6 +164,8 @@ func (m *machine) getenv(name string) string {
 		return m.configFile
 	case "HOME", "USERPROFILE":
 		return m.home
+	case "VSCODE_EXTENSIONS":
+		return filepath.Join(m.home, "vscode-extensions")
 	}
 	return ""
 }
@@ -189,6 +193,12 @@ func (m *machine) newTray() *tray.Tray {
 			return m.runFn(argv)
 		},
 		Update: func(cli.Env, string) error { m.updates.Add(1); return nil },
+		LookPath: func(name string) (string, error) {
+			if m.lookPath == nil {
+				return "", errors.New("not found")
+			}
+			return m.lookPath(name)
+		},
 	})
 }
 
@@ -245,7 +255,7 @@ func (m *machine) writeSession(t *testing.T, key string, event alert.Event, upda
 	}
 	b, _ := json.Marshal(map[string]any{
 		"schemaVersion": version, "key": key, "agent": "claude-code", "agentName": "Claude Code", "event": event,
-		"since": ts, "updated": ts, "project": "api", "place": "3fa9c2e1", "terminal": "Windows Terminal",
+		"since": ts, "updated": ts, "project": "api", "place": "3fa9c2e1", "terminal": cmp.Or(m.terminal, "Windows Terminal"),
 		"folder": filepath.Join(m.home, "api"), "focus": focus,
 	})
 	dir := filepath.Join(m.dirs.State, "sessions")

@@ -42,6 +42,7 @@ const (
 	labelAllOK      = "All connected"
 	labelUpdate     = "Update AgentBell…"
 	labelCounts     = "Counts on taskbar"
+	labelVSCode     = "VS Code terminal tabs"
 	labelLogin      = "Start with login"
 	labelQuit       = "Quit"
 )
@@ -134,6 +135,9 @@ func (s *state) menu(at time.Time) []host.Item {
 		settings = append(settings, host.Item{ID: s.id("tray.taskbarCounts", func() {
 			s.setting("tray.taskbarCounts", fmt.Sprint(!s.configNow().Tray.TaskbarCounts))
 		}), Label: labelCounts, Checkable: true, Checked: c.Tray.TaskbarCounts})
+	}
+	if item, ok := s.vscodeItem(); ok {
+		settings = append(settings, item)
 	}
 	settings = append(settings,
 		sep,

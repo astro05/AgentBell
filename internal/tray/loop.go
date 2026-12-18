@@ -255,6 +255,7 @@ func (s *state) poll() bool {
 		list = append(list, session)
 	}
 	s.view = BuildView(list, s.mute, nowAt, s.t.deps.GOOS)
+	s.vscodeHints(&s.view, list)
 	sig := s.signature(nowAt)
 	changed := sig != s.shown
 	s.shown = sig

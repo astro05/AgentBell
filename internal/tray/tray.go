@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"runtime"
 	"strings"
 	"time"
@@ -59,6 +60,9 @@ type Deps struct {
 	// Run runs argv, at most 60 s, and gives its standard output: the status and setup that
 	// Settings › Agents runs (D17); nil: platform.RunBounded.
 	Run func(ctx context.Context, argv []string) ([]byte, error)
+	// LookPath finds a program: VS Code's command line, for Settings › VS Code terminal tabs
+	// (D22); nil: exec.LookPath.
+	LookPath func(string) (string, error)
 }
 
 // Tray holds the Tray's commands.
@@ -90,6 +94,9 @@ func New(d Deps) *Tray {
 	}
 	if t.deps.Run == nil {
 		t.deps.Run = runBounded
+	}
+	if t.deps.LookPath == nil {
+		t.deps.LookPath = exec.LookPath
 	}
 	return t
 }

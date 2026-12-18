@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/astro05/AgentBell/internal/alert"
 	"github.com/astro05/AgentBell/internal/platform"
+	"github.com/astro05/AgentBell/internal/tray/vscode"
 )
 
 // Level is how far Go to got.
@@ -53,7 +55,14 @@ type System struct {
 	LookPath func(string) (string, error)                             // finds a program
 	Run      func(ctx context.Context, argv []string) (string, error) // runs a program to its end and returns its stdout; non-zero exit is an error
 	Native   native                                                   // the OS's own calls (Windows windows, Konsole's D-Bus)
+	// VSCode asks AgentBell's helper extension in every VS Code window to show the terminal
+	// whose shell is one of pids, and says which window did (D22); nil when the helper isn't
+	// installed.
+	VSCode func(ctx context.Context, pids []int) (vscode.Answer, error)
 }
+
+// vscodeWait is how long the VS Code windows are given to answer: they take some 20 ms.
+const vscodeWait = time.Second
 
 // native is what a method can't do by running a program.
 type native interface {
@@ -94,6 +103,20 @@ func Default(getenv func(string) string) System {
 			return out.String(), err
 		},
 		Native: nativeCalls{},
+		VSCode: vscodeHelper(getenv),
+	}
+}
+
+// vscodeHelper asks the helper extension through AgentBell's state folder; nil when it isn't
+// installed.
+func vscodeHelper(getenv func(string) string) func(context.Context, []int) (vscode.Answer, error) {
+	home, _ := os.UserHomeDir()
+	state := platform.ResolveDirs(runtime.GOOS, getenv, home).State
+	if state == "" || !vscode.Installed(vscode.ExtensionsDir(getenv, home)) {
+		return nil
+	}
+	return func(ctx context.Context, pids []int) (vscode.Answer, error) {
+		return vscode.Ask(ctx, vscode.Dir(state), pids, vscodeWait)
 	}
 }
 
@@ -329,6 +352,40 @@ func (sys System) methods(s alert.Session) []method {
 			return sys.run(ctx, name, s.Folder)
 		})
 	}
+	// vscodeTerminal: the helper extension shows the terminal tab, then its window is brought
+	// forward by the folder the window names (D22).
+	vscodeTerminal := func() {
+		if sys.VSCode == nil {
+			return
+		}
+		add("vscode-terminal", LevelPane, func(ctx context.Context) error {
+			a, err := sys.VSCode(ctx, chain)
+			if errors.Is(err, vscode.ErrNoAnswer) {
+				return errNotHere
+			}
+			if err != nil {
+				return err
+			}
+			folder := a.Folder
+			if folder == "" {
+				folder = s.Folder
+			}
+			name := "code"
+			if p, ok := inChain(s, editors...); ok {
+				name = exeName(p.Exe)
+			}
+			if sys.GOOS == "windows" {
+				if err := sys.Native.editorWindow(name, folder); err == nil {
+					return nil
+				}
+				return sys.Native.appWindow(name, chain)
+			}
+			if folder == "" {
+				return errNotHere
+			}
+			return sys.run(ctx, name, folder) // the window that has the folder open comes forward
+		})
+	}
 	jetBrainsIDE := func() {
 		add("jetbrains-launcher", LevelWindow, func(ctx context.Context) error {
 			p, ok := inChain(s, jetBrains...)
@@ -364,6 +421,7 @@ func (sys System) methods(s alert.Session) []method {
 			})
 		}
 	case "VS Code":
+		vscodeTerminal()
 		editor()
 	case "JetBrains":
 		jetBrainsIDE()

@@ -93,18 +93,30 @@ func (n nativeCalls) terminalTab(pids []int) error {
 
 func (n nativeCalls) editorWindow(exe, folder string) error {
 	api := n.win()
-	var all []windows.HWND
+	// Whether a process is the editor, looked up once per process: the title is checked first,
+	// as looking up a process's program takes far longer.
+	editor := map[int]bool{}
+	isEditor := func(h windows.HWND) bool {
+		pid := api.pidOf(h)
+		is, ok := editor[pid]
+		if !ok {
+			is = exeName(api.exeOf(pid)) == exe
+			editor[pid] = is
+		}
+		return is
+	}
+	var titled []windows.HWND
 	for _, h := range api.topWindows() {
-		if exeName(api.exeOf(api.pidOf(h))) == exe && api.titleOf(h) != "" {
-			all = append(all, h)
+		if api.titleOf(h) != "" {
+			titled = append(titled, h)
 		}
 	}
 	// The title names the window's folder (VS Code's rootName): the project, or a folder above
 	// it that is open as the window's folder.
-	for dir := folder; ; {
+	for dir := folder; dir != ""; {
 		name := filepath.Base(dir)
-		for _, h := range all {
-			if slices.Contains(titleParts(api.titleOf(h)), name) {
+		for _, h := range titled {
+			if slices.Contains(titleParts(api.titleOf(h)), name) && isEditor(h) {
 				return front(api, h)
 			}
 		}
@@ -113,6 +125,12 @@ func (n nativeCalls) editorWindow(exe, folder string) error {
 			break
 		}
 		dir = parent
+	}
+	var all []windows.HWND
+	for _, h := range titled {
+		if isEditor(h) {
+			all = append(all, h)
+		}
 	}
 	if len(all) == 1 {
 		return front(api, all[0])
