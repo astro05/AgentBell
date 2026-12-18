@@ -191,19 +191,22 @@ type bitmapInfoHeader struct {
 // winHost is the notification area icon. There is one per process: the window procedure finds
 // it through current.
 type winHost struct {
-	mu      sync.Mutex
-	look    Look
-	ev      Events
-	hwnd    windows.HWND
-	icons   map[uint32]windows.Handle // the handle each icon shows, by uID: 1 the bell, 2.. the counts
-	counts  int                       // how many count icons are in the notification area
-	created uint32                    // the TaskbarCreated message: Explorer restarted, the icons must be added again
+	mu       sync.Mutex
+	look     Look
+	ev       Events
+	hwnd     windows.HWND
+	icons    map[uint32]windows.Handle // the handle each icon shows, by uID: 1 the bell
+	strip    strip                     // the counts on the taskbar (D16)
+	instance uintptr
+	created  uint32 // the TaskbarCreated message: Explorer restarted, the icon must be added again
 }
 
 var (
 	current   *winHost
-	wndProcCB = syscall.NewCallback(wndProc)
+	wndProcCB uintptr // wndProc, for both window classes
 )
+
+func init() { wndProcCB = syscall.NewCallback(wndProc) }
 
 func (h *winHost) Show(look Look) {
 	h.mu.Lock()
@@ -226,6 +229,7 @@ func (h *winHost) Run(ctx context.Context, look Look, ev Events, ready func()) e
 	}
 
 	instance, _, _ := pGetModuleHandle.Call(0)
+	h.instance = instance
 	className, _ := windows.UTF16PtrFromString("AgentBellTray")
 	wc := wndClassEx{LpfnWndProc: wndProcCB, HInstance: windows.Handle(instance), LpszClassName: className}
 	wc.CbSize = uint32(unsafe.Sizeof(wc))
@@ -258,7 +262,7 @@ func (h *winHost) Run(ctx context.Context, look Look, ev Events, ready func()) e
 		return &Unavailable{Reason: "the notification area refused the icon"}
 	}
 	ready()
-	go promoteSoon(1, 2, 3, 4)
+	go promoteSoon(1)
 
 	stop := context.AfterFunc(ctx, func() { _, _, _ = pPostMessage.Call(hwnd, wmClose, 0, 0) })
 	defer stop()
@@ -274,38 +278,22 @@ func (h *winHost) Run(ctx context.Context, look Look, ev Events, ready func()) e
 	return nil
 }
 
-// notify adds (add) or updates the icons with the current look: the bell (uID 1), then a count
-// icon per look.Counts (uIDs 2..), removing count icons the look no longer has. It reports
-// whether the bell was shown.
+// notify adds (add) or updates the bell (uID 1) with the current look, and shows its counts in
+// the taskbar strip (D16). It reports whether the bell was shown.
 func (h *winHost) notify(add bool) bool {
 	h.mu.Lock()
 	look := h.look
 	h.mu.Unlock()
-	size := smallIcon()
 	img := look.Icon
 	if look.Glyph != nil {
 		light := lightTaskbar()
 		img = func(size int) *image.NRGBA { return look.Glyph(size, light) }
 	}
-	ok := h.set(add, 1, img(size), look.Tooltip)
-	if !ok {
-		return false
-	}
-	// The notification area puts a new icon left of those it has, and then keeps each icon's
-	// place: the last count gets uID 2 and is added first, the first count the highest uID, so
-	// the counts read in their order, left to right, next to the bell.
-	n := len(look.Counts)
-	for i := n - 1; i >= 0; i-- {
-		c, uid := look.Counts[i], uint32(2+n-1-i)
-		if !h.set(add || i >= h.counts, uid, c.Icon(size), c.Tooltip) && !add {
-			h.set(true, uid, c.Icon(size), c.Tooltip) // Explorer lost it: add it again
-		}
-	}
-	for i := len(look.Counts); i < h.counts; i++ {
-		h.drop(uint32(2 + i))
-	}
-	h.counts = len(look.Counts)
-	return true
+	ok := h.set(add, 1, img(smallIcon()), look.Tooltip)
+	h.strip.counts = look.Counts
+	h.strip.ensure(h.instance)
+	h.strip.update()
+	return ok
 }
 
 // set adds (add) or updates the icon uid with img and tip.
@@ -348,10 +336,7 @@ func (h *winHost) drop(uid uint32) {
 }
 
 func (h *winHost) remove() {
-	for i := h.counts - 1; i >= 0; i-- {
-		h.drop(uint32(2 + i))
-	}
-	h.counts = 0
+	h.strip.destroy()
 	h.drop(1)
 }
 
@@ -371,6 +356,16 @@ func wndProc(hwnd, message, wParam, lParam uintptr) uintptr {
 	h := current
 	switch {
 	case h == nil:
+	case h.strip.hwnd != 0 && windows.HWND(hwnd) == h.strip.hwnd:
+		switch {
+		case message == wmTimer:
+			h.strip.update()
+			return 0
+		case message == wmMouseActivate:
+			return maNoActivate // a click on the strip leaves the window in front where it is
+		case h.strip.mouse(h, message):
+			return 0
+		}
 	case message == wmTrayIcon:
 		switch uint32(lParam) & 0xFFFF {
 		case wmLButtonUp, wmRButtonUp, wmContextMenu:
@@ -381,8 +376,7 @@ func wndProc(hwnd, message, wParam, lParam uintptr) uintptr {
 		h.notify(false)
 		return 0
 	case h.created != 0 && uint32(message) == h.created:
-		h.counts = 0
-		h.notify(true)
+		h.notify(true) // the strip, made for the old taskbar, is made again
 		return 0
 	case message == wmClose:
 		h.remove()

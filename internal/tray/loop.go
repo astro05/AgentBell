@@ -327,15 +327,11 @@ func (s *state) look() host.Look {
 		Tooltip: v.Tooltip,
 		Menu:    s.menu(s.env.Now()),
 	}
-	// The count icons beside the bell (D16): running, waiting, done, in that order.
-	for _, c := range []struct {
-		state string
-		n     int
-	}{{"running", len(v.Running) + v.More[0]}, {"waiting", len(v.Waiting) + v.More[1]}, {"done", len(v.Done) + v.More[2]}} {
-		look.Counts = append(look.Counts, host.Side{
-			Icon:    func(size int) *image.NRGBA { return icon.Count(c.state, c.n, min(max(size, 8), 256)) },
-			Tooltip: fmt.Sprintf("AgentBell · %d %s", c.n, c.state),
-		})
+	// The counts of the Windows taskbar strip (D16): running, waiting, done (errors with done).
+	look.Counts = []host.Count{
+		{State: "running", N: len(v.Running) + v.More[0]},
+		{State: "waiting", N: len(v.Waiting) + v.More[1]},
+		{State: "done", N: len(v.Done) + v.More[2]},
 	}
 	return look
 }

@@ -30,6 +30,10 @@ var palette = map[string]color.NRGBA{
 	"error":   {0xD9, 0x30, 0x25, 0xFF},
 }
 
+// Colour is state's colour (running, waiting, done, error, idle); grey for a state it doesn't
+// know. The Windows taskbar strip's counts take theirs from it (D16).
+func Colour(state string) color.NRGBA { return colour(state) }
+
 // colour is state's colour; grey for a state it doesn't know.
 func colour(state string) color.NRGBA {
 	if c, ok := palette[state]; ok {
@@ -79,33 +83,6 @@ func Glyph(state string, muted, light bool, size int) *image.NRGBA {
 	if dot {
 		paint(img, func(x, y float64) bool { return math.Hypot(x-0.77, y-0.77) < 0.22 }, colour(state))
 	}
-	return img
-}
-
-// Count is a count icon of the Windows taskbar (D16): n, at most 99, in a rounded square of
-// state's colour, size pixels square; faded when n is 0.
-func Count(state string, n, size int) *image.NRGBA {
-	bg := colour(state)
-	fg := onDark
-	if state == "waiting" {
-		fg = onLight // dark digits on amber read better than white
-	}
-	if n <= 0 {
-		bg.A = 0x5C
-		n = 0
-	}
-	n = min(n, 99)
-	label := string(rune('0' + n%10))
-	h := 0.58
-	if n > 9 {
-		label = string(rune('0'+n/10)) + label
-		h = 0.48
-	}
-	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-	paint(img, roundedSquare(0.04, 0.96, 0.26), bg)
-	// The strokes get thicker as the icon gets smaller, so a 16-pixel count stays readable.
-	w := 0.15 + 0.06*math.Max(0, (24-float64(size))/8)
-	paint(img, text(label, 0.5, 0.5, h, w), fg)
 	return img
 }
 

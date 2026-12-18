@@ -160,47 +160,4 @@ func TestTaskbar(t *testing.T) {
 		}
 	})
 
-	t.Run("SPEC-Tray-001-AC-27 a count icon shows its number on its state's colour, faded at 0", func(t *testing.T) {
-		ink := func(img *image.NRGBA, c [3]uint8) int {
-			n := 0
-			for y := range img.Bounds().Dy() {
-				for x := range img.Bounds().Dx() {
-					p := img.NRGBAAt(x, y)
-					if p.A == 0xFF && p.R == c[0] && p.G == c[1] && p.B == c[2] {
-						n++
-					}
-				}
-			}
-			return n
-		}
-		white, dark := [3]uint8{0xFF, 0xFF, 0xFF}, [3]uint8{0x1F, 0x1F, 0x1F}
-		for _, size := range []int{16, 20, 24, 32} {
-			for state, c := range map[string]struct{ bg, fg [3]uint8 }{
-				"running": {[3]uint8{0x2D, 0xA4, 0x4E}, white}, "waiting": {[3]uint8{0xF5, 0xA6, 0x23}, dark}, "done": {[3]uint8{0x8A, 0x8A, 0x8A}, white},
-			} {
-				one, two := icon.Count(state, 1, size), icon.Count(state, 8, size)
-				if one.Bounds().Dx() != size {
-					t.Fatalf("%s %d: bounds %v", state, size, one.Bounds())
-				}
-				if p := one.NRGBAAt(size/8, size/2); p.R != c.bg[0] || p.G != c.bg[1] || p.B != c.bg[2] || p.A != 0xFF {
-					t.Errorf("%s %d: background %v; want %v", state, size, p, c.bg)
-				}
-				if ink(one, c.fg) == 0 || ink(two, c.fg) <= ink(one, c.fg) {
-					t.Errorf("%s %d: digits 1 and 8 have %d and %d pixels of ink", state, size, ink(one, c.fg), ink(two, c.fg))
-				}
-				if bytes.Equal(icon.Count(state, 12, size).Pix, icon.Count(state, 13, size).Pix) {
-					t.Errorf("%s %d: 12 and 13 look the same", state, size)
-				}
-				if !bytes.Equal(icon.Count(state, 99, size).Pix, icon.Count(state, 250, size).Pix) {
-					t.Errorf("%s %d: 250 isn't shown as 99", state, size)
-				}
-				if p := icon.Count(state, 0, size).NRGBAAt(size/8, size/2); p.A == 0 || p.A >= 0x80 {
-					t.Errorf("%s %d: the 0 count's background alpha is %d; want faded", state, size, p.A)
-				}
-				if p := one.NRGBAAt(0, 0); p.A != 0 {
-					t.Errorf("%s %d: the corner isn't rounded (%v)", state, size, p)
-				}
-			}
-		}
-	})
 }

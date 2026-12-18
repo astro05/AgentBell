@@ -500,20 +500,9 @@ func TestTrayCard(t *testing.T) {
 		m.writeSession(t, keyOf(31), alert.EventDone, now, 0, 1)
 		m.writeSession(t, keyOf(32), alert.EventError, now, 0, 1)
 		m.foreground(t)
-		m.waitFor(t, "the counts", func() bool {
-			return len(m.host.current().Counts) == 3 && m.host.current().Counts[1].Tooltip == "AgentBell · 25 waiting"
-		})
+		want := []host.Count{{State: "running", N: 1}, {State: "waiting", N: 25}, {State: "done", N: 2}}
+		m.waitFor(t, "the counts", func() bool { return slices.Equal(m.host.current().Counts, want) })
 		look := m.host.current()
-		var tips []string
-		for _, c := range look.Counts {
-			tips = append(tips, c.Tooltip)
-			if img := c.Icon(16); img == nil || img.Bounds().Dx() != 16 {
-				t.Errorf("%q: no 16-pixel icon", c.Tooltip)
-			}
-		}
-		if want := []string{"AgentBell · 1 running", "AgentBell · 25 waiting", "AgentBell · 2 done"}; !slices.Equal(tips, want) {
-			t.Errorf("counts %q; want %q", tips, want)
-		}
 		if look.Glyph == nil {
 			t.Fatal("no Glyph")
 		}
