@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: MIT
+
+package icon_test
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"image"
+	"image/png"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/astro05/AgentBell/internal/tray/icon"
+)
+
+// name is the reference image of one icon, in testdata.
+func name(state string, muted bool, size int) string {
+	if muted {
+		return fmt.Sprintf("%s-muted-%d.png", state, size)
+	}
+	return fmt.Sprintf("%s-%d.png", state, size)
+}
+
+func TestIcons(t *testing.T) {
+	t.Run("SPEC-Tray-001-AC-23 the drawn icons are the reference images, and genicons writes them byte for byte", func(t *testing.T) {
+		n := 0
+		for _, state := range icon.States {
+			for _, muted := range []bool{false, true} {
+				for _, size := range icon.Sizes {
+					n++
+					file := filepath.Join("testdata", name(state, muted, size))
+					b, err := os.ReadFile(file)
+					if err != nil {
+						t.Fatal(err)
+					}
+					ref, err := png.Decode(bytes.NewReader(b))
+					if err != nil {
+						t.Fatalf("%s: %v", file, err)
+					}
+					drawn := icon.Draw(state, muted, size)
+					if !samePixels(ref, drawn) {
+						t.Errorf("%s differs from the drawn icon: run go generate ./internal/tray/icon", file)
+					}
+				}
+			}
+		}
+
+		if _, err := exec.LookPath("go"); err != nil {
+			t.Skip("no Go toolchain here to run genicons")
+		}
+		out := t.TempDir()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if b, err := exec.CommandContext(ctx, "go", "run", "../../../tools/genicons", "-o", out).CombinedOutput(); err != nil {
+			t.Fatalf("genicons: %v\n%s", err, b)
+		}
+		entries, _ := os.ReadDir(out)
+		if len(entries) != n {
+			t.Errorf("genicons wrote %d files; want %d", len(entries), n)
+		}
+		for _, e := range entries {
+			made, _ := os.ReadFile(filepath.Join(out, e.Name()))
+			ref, _ := os.ReadFile(filepath.Join("testdata", e.Name()))
+			if !bytes.Equal(made, ref) {
+				t.Errorf("%s differs from testdata: run go generate ./internal/tray/icon", e.Name())
+			}
+		}
+	})
+
+	t.Run("SPEC-Tray-001-AC-23 the badge is drawn on the image, in any size", func(t *testing.T) {
+		plain := icon.Image("waiting", false, 32, "")
+		badged := icon.Image("waiting", false, 32, "9+")
+		if bytes.Equal(plain.Pix, badged.Pix) {
+			t.Error("the badge 9+ changed nothing")
+		}
+		if c := badged.NRGBAAt(31, 31); c.R != 0xD9 || c.A != 0xFF {
+			t.Errorf("the bottom right pixel is %v; want the badge's red", c)
+		}
+		if img := icon.Image("running", false, 22, "3"); img.Bounds().Dx() != 22 || img.NRGBAAt(11, 11).A == 0 {
+			t.Error("a 22-pixel icon has no bell")
+		}
+	})
+}
+
+// samePixels reports whether a and b have the same size and colours.
+func samePixels(a image.Image, b *image.NRGBA) bool {
+	if a.Bounds() != b.Bounds() {
+		return false
+	}
+	for y := a.Bounds().Min.Y; y < a.Bounds().Max.Y; y++ {
+		for x := a.Bounds().Min.X; x < a.Bounds().Max.X; x++ {
+			r1, g1, b1, a1 := a.At(x, y).RGBA()
+			r2, g2, b2, a2 := b.At(x, y).RGBA()
+			if r1 != r2 || g1 != g2 || b1 != b2 || a1 != a2 {
+				return false
+			}
+		}
+	}
+	return true
+}
