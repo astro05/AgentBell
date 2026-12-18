@@ -147,3 +147,22 @@ func sameFile(a, b string) bool {
 	ib, errB := os.Stat(b)
 	return errA == nil && errB == nil && os.SameFile(ia, ib)
 }
+
+func TestDoctorPause(t *testing.T) {
+	t.Run("SPEC-001-AC-63 doctor --pause waits for Enter at a terminal only", func(t *testing.T) {
+		environ := isolatedEnv(t.TempDir())
+		if hasPty {
+			code, shown := answerAtTerminal(t, environ, agentbell, "Press Enter to close.", "\r", "doctor", "--pause")
+			if code != 0 || !strings.Contains(shown, "Press Enter to close.") || strings.Index(shown, "Press Enter") < strings.Index(shown, "AgentBell") {
+				t.Errorf("at a terminal: exit %d, shown %q", code, shown)
+			}
+		}
+		r := runIn(t, environ, agentbell, "doctor", "--pause")
+		if r.code != 0 || strings.Contains(r.stdout, "Press Enter") || !strings.Contains(r.stdout, "AgentBell") {
+			t.Errorf("stdin not a terminal: exit %d, %q, %q", r.code, r.stdout, r.stderr)
+		}
+		if r := runIn(t, environ, agentbell, "doctor", "--pause", "--json"); r.code != 2 || !strings.Contains(r.stderr, "(E_USAGE)") {
+			t.Errorf("--pause --json: exit %d, %q; want E_USAGE, exit 2", r.code, r.stderr)
+		}
+	})
+}
