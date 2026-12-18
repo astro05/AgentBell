@@ -3,9 +3,11 @@
 package alert_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -106,6 +108,54 @@ func TestMute(t *testing.T) {
 		}
 		if got := alert.ClockTime(alert.MuteEnd(alert.Mute30m, late.Add(-2*time.Hour)), late.Add(-2*time.Hour)); got != "22:00" {
 			t.Errorf("30m at 21:30 shows %q; want 22:00", got)
+		}
+	})
+
+	t.Run("SPEC-Alert-001-AC-60 the Project Sound comes first, and a file it can't use falls back to the Event default Sound", func(t *testing.T) {
+		w := t.TempDir()
+		api, web := filepath.Join(w, "api"), filepath.Join(w, "api", "web")
+		wav := wavFile(t, 100*time.Millisecond)
+		config, err := json.Marshal(map[string]any{
+			"sound":    map[string]any{"done": "chime"},
+			"projects": []map[string]string{{"folder": api, "sound": "bell"}, {"folder": web, "sound": wav}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := machine{config: string(config)}
+		soundOf := func(folder string) string {
+			_, got := m.dispatch(t, alert.Request{Agent: "a", Session: folder, Event: alert.EventDone, Folder: folder})
+			if len(got.started) != 1 {
+				t.Fatalf("%s: started %q", folder, got.started)
+			}
+			args := got.started[0]
+			if i := slices.Index(args, "--sound"); i >= 0 {
+				return args[i+1]
+			}
+			return ""
+		}
+		for folder, want := range map[string]string{filepath.Join(web, "src"): wav, api: "bell", filepath.Join(w, "apiary"): ""} {
+			if got := soundOf(folder); got != want {
+				t.Errorf("from %s: --sound %q; want %q", folder, got, want)
+			}
+		}
+
+		var asked []string
+		m.players = []alert.Player{scriptedPlayer{name: "pw-play", asked: &asked}}
+		got := m.run(t, "_alert", "--agent", "a", "--event", "done", "--sound", wav)
+		if want := []string{"pw-play " + wav}; !slices.Equal(asked, want) {
+			t.Errorf("_alert --sound <wav> played %q; want %q", asked, want)
+		}
+		if err := os.Remove(wav); err != nil {
+			t.Fatal(err)
+		}
+		asked = nil
+		got = m.run(t, "_alert", "--agent", "a", "--event", "done", "--sound", wav)
+		if want := []string{"pw-play chime"}; !slices.Equal(asked, want) {
+			t.Errorf("with the file gone, played %q; want %q", asked, want)
+		}
+		if want := []string{"level=warn cmd=alert agent=a event=done outcome=sound-played:pw-play code=E_SOUND_FILE"}; !slices.Equal(got.log, want) {
+			t.Errorf("log = %q; want %q", got.log, want)
 		}
 	})
 }

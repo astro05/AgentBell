@@ -6,7 +6,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/astro05/AgentBell/internal/alert/desktop"
@@ -104,6 +106,11 @@ func (a *Alerter) dispatch(env cli.Env, r Request) (Outcome, string) {
 		// Only the foreground knows the Agent's folder and terminal (D13); neither is logged.
 		args = append(args, o.args()...)
 	}
+	if wantSound {
+		if ref, ok := c.ProjectSound(o.folder); ok { // D24: the project's Sound comes first
+			args = append(args, "--sound", string(ref))
+		}
+	}
 	code := ""
 	if wantSound && len(a.deps.Players(env)) == 0 {
 		// Only the foreground has the Agent's terminal, so the bell rings here (D6). The
@@ -149,9 +156,14 @@ func eventOn(env cli.Env, e Event) bool {
 func soundRef(env cli.Env, e Event) string { return string(env.Config.EventSound(string(e))) }
 
 // resolveSound is the Sound to play for e and, for a file that can't be used, the error that
-// says why: e's Event default Sound plays instead (REQ-Alert-002).
-func resolveSound(env cli.Env, e Event) (sound.Sound, error) {
-	s, unusable := sound.Resolve(soundRef(env, e))
+// says why: e's Event default Sound plays instead (REQ-Alert-002). A Project Sound, when there is
+// one, comes before the rest (D24).
+func resolveSound(env cli.Env, e Event, projectSound string) (sound.Sound, error) {
+	ref := projectSound
+	if ref == "" {
+		ref = soundRef(env, e)
+	}
+	s, unusable := sound.Resolve(ref)
 	if unusable != nil {
 		s, _ = sound.BuiltIn(string(env.Config.EventDefaultSound(string(e))))
 	}
@@ -177,4 +189,16 @@ func logOutcome(env cli.Env, cmd string, r Request, outcome, code string, starte
 		Code:       code,
 		DurationMs: env.Now().Sub(started).Milliseconds(),
 	})
+}
+
+// soundRefValid reports whether ref, as _alert gets it with --sound, is "" (none), a built-in
+// Sound, or the full path of a .wav file: nothing else is played.
+func soundRefValid(ref string) bool {
+	if ref == "" {
+		return true
+	}
+	if _, ok := sound.BuiltIn(ref); ok {
+		return true
+	}
+	return filepath.IsAbs(ref) && strings.EqualFold(filepath.Ext(ref), ".wav")
 }

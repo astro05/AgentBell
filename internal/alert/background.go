@@ -26,6 +26,7 @@ func (a *Alerter) alertCommand() cli.Command {
 	var agent, event, message string
 	var o origin
 	var noSound bool
+	var projectSound string
 	return cli.Command{
 		Name: cmdAlert,
 		Flags: func(fs *flag.FlagSet) {
@@ -36,6 +37,7 @@ func (a *Alerter) alertCommand() cli.Command {
 			fs.StringVar(&o.terminal, "terminal", "", "")
 			fs.StringVar(&o.place, "place", "", "")
 			fs.BoolVar(&noSound, "no-sound", false, "")
+			fs.StringVar(&projectSound, "sound", "", "")
 		},
 		Silent: true,
 		Hidden: true,
@@ -44,10 +46,10 @@ func (a *Alerter) alertCommand() cli.Command {
 			// is refused: no free text gets into the log this way. The Message and the project are
 			// free text, and go to the notification only; the terminal and the place are not.
 			e, ok := ParseEvent(event)
-			if !ok || (agent != "" && !validAgentID(agent)) || !o.valid() {
+			if !ok || (agent != "" && !validAgentID(agent)) || !o.valid() || !soundRefValid(projectSound) {
 				return cli.UsageError("_alert is started by notify, with the Agent and Event of the Alert")
 			}
-			a.alert(ctx, env, Request{Agent: agent, Event: e, Message: message}, o, !noSound)
+			a.alert(ctx, env, Request{Agent: agent, Event: e, Message: message}, o, !noSound, projectSound)
 			return nil
 		},
 	}
@@ -56,7 +58,8 @@ func (a *Alerter) alertCommand() cli.Command {
 // alert gives the Alert for r: the Sound, unless the foreground's bell already stood in for it
 // (withSound false), and the Desktop notification. The two run side by side, so a slow one
 // doesn't hold up the other, and each writes a log record of its own (cmd=alert).
-func (a *Alerter) alert(ctx context.Context, env cli.Env, r Request, o origin, withSound bool) {
+// projectSound is the Project Sound of the Alert's folder, which comes first (D24); "" for none.
+func (a *Alerter) alert(ctx context.Context, env cli.Env, r Request, o origin, withSound bool, projectSound string) {
 	started := env.Now()
 	ctx, cancel := context.WithTimeout(ctx, a.deadline)
 	defer cancel()
@@ -83,7 +86,7 @@ func (a *Alerter) alert(ctx context.Context, env cli.Env, r Request, o origin, w
 		part(func() (string, string) {
 			// A file that can't be used is not the end of the Alert: the Event default Sound plays
 			// instead, and the one record says so, unless playing has a failure of its own to report.
-			s, unusable := resolveSound(env, r.Event)
+			s, unusable := resolveSound(env, r.Event, projectSound)
 			played := sound.Play(ctx, a.deps.Players(env), s, env.Dirs.Cache)
 			if played.Code == "" && unusable != nil {
 				return played.Outcome, sound.CodeSoundFile
