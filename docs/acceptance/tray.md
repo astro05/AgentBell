@@ -36,6 +36,7 @@ What to see is in SPEC-Tray-001: G2 for the icon, G3 for the Card, *Go to method
 | VS Code: Settings › VS Code terminal tabs ticked; two VS Code windows, an agent in the second terminal tab of the window that isn't in front: Go to (row and notification) brings that window forward with the agent's tab shown, and the row has no "(VS Code window)"; unticked: the extension is gone from VS Code's Extensions view and the hint is back | | | | |
 | VS Code: Claude Code in its panel, two sessions open as editor tabs in a window that isn't in front, the other session's tab active: Go to (row and notification) brings that window forward with the agent's session tab active; with Claude Code in the side bar, the side bar shows it; the row has no "(VS Code window)" | | | | |
 | Clicking a waiting notification goes to its agent (Windows; Linux: both rows; macOS: not clickable, NG4) | | | | |
+| Windows: a click with the tray running is taken by the tray (log: `cmd=tray … outcome=go:…`, no `cmd=go` line) and brings the agent forward within 1 s; with the tray stopped, the click starts `agentbell go -Embedding` (log: `cmd=go … outcome=go:…`) | | | | |
 | Projects › project 1 › Mute for 1 hour: no alert from project 1, project 2 still alerts; the tooltip says 1 project muted | | | | |
 | Mute › 1 hour, then Mute › Unmute: the tooltip says muted until …, then not | | | | |
 | Settings › Default Sound › another sound: `agentbell test` plays it | | | | |

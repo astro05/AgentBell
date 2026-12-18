@@ -48,3 +48,10 @@ func RunDoctor(env cli.Env, goos, exe string, start func([]string) error, lookPa
 func RunUpdate(env cli.Env, goos, exe string, start func([]string) error, lookPath func(string) (string, error)) error {
 	return runUpdate(env, goos, exe, doctorOS{start: start, lookPath: lookPath})
 }
+
+// SetClickWait sets how long go -Embedding waits for its click, for one test.
+func SetClickWait(d time.Duration) func() {
+	old := clickWait
+	clickWait = d
+	return func() { clickWait = old }
+}

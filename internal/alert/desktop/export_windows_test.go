@@ -23,3 +23,11 @@ func SetScheme(key string, exe func() (string, error)) func() {
 
 // RemoveAll is RemoveAppRegistration for another app ID and the scheme of SetScheme.
 func RemoveAll(appID string) error { return removeAll(appID) }
+
+// SetActivatorKey registers the activator's class under key instead, for one test ("": none can
+// be registered); the returned function puts the real one back.
+func SetActivatorKey(key string) func() {
+	k := classKey
+	classKey = key
+	return func() { classKey = k }
+}

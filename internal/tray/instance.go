@@ -36,6 +36,7 @@ const (
 	CodeAutostartWrite = "E_AUTOSTART_WRITE"
 	CodeNotFound       = "E_SESSION_NOT_FOUND"
 	CodeGoNone         = "E_GO_NONE"
+	CodeNoClick        = "E_NO_CLICK"
 )
 
 // instanceFile is tray.json.

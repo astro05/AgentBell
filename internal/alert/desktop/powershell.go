@@ -24,11 +24,15 @@ const toastXML = `<toast><visual><binding template="ToastGeneric"><text/><text/>
 // toastXMLFor is toastXML, clickable when session is a Session key: a click opens the agentbell:
 // URL of the Session, which Windows hands to the program registered for it (D25). The key is
 // 16 hex characters, nothing else: it is safe in the XML and in the script's quotes.
-func toastXMLFor(session string) string {
+func toastXMLFor(session string) string { return toastXMLWith(session, "protocol") }
+
+// toastXMLWith is toastXMLFor with the toast's activation type: "protocol", or "foreground",
+// which hands the same URL to the COM activator of D26 instead.
+func toastXMLWith(session, activation string) string {
 	if !isSessionKey(session) {
 		return toastXML
 	}
-	return strings.Replace(toastXML, "<toast>", `<toast launch="`+LaunchURL(session)+`" activationType="protocol">`, 1)
+	return strings.Replace(toastXML, "<toast>", `<toast launch="`+LaunchURL(session)+`" activationType="`+activation+`">`, 1)
 }
 
 // withoutSession is n, not clickable.

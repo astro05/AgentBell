@@ -28,6 +28,13 @@ var (
 	executable = os.Executable
 )
 
+// ActivatorCLSID is the COM class that takes the clicks on AgentBell's toasts (D26): the Tray
+// serves it while it runs (SPEC-Tray-001 D24), and Windows starts this program's go command for
+// it otherwise. classKey is where it is registered for the user; tests use a key of their own.
+const ActivatorCLSID = "{50BC79F7-A2ED-4168-BBD3-A9646E65A7A3}"
+
+var classKey = `Software\Classes\CLSID\` + ActivatorCLSID
+
 // toast shows a Notification through the Windows Runtime, in this process. send is the call into
 // Windows; a test puts its own in its place.
 type toast struct {
@@ -52,10 +59,16 @@ func (t toast) Show(ctx context.Context, n Notification) error {
 		return fmt.Errorf("register the app ID: %w", err)
 	}
 	n = clickable(n)
+	// A click goes straight to the Tray, or to a go command Windows starts, when the activator
+	// can be registered; otherwise it opens the agentbell: URL (D26).
+	activation := "protocol"
+	if n.Session != "" && registerActivator(t.appID) == nil {
+		activation = "foreground"
+	}
 	// Windows gives no way to stop the call, so it is left behind when ctx ends first. The
 	// process is about to exit then.
 	done := make(chan error, 1)
-	go func() { done <- t.send(t.appID, toastDocument(n)) }()
+	go func() { done <- t.send(t.appID, toastDocument(n, activation)) }()
 	select {
 	case err := <-done:
 		return err
@@ -66,13 +79,13 @@ func (t toast) Show(ctx context.Context, n Notification) error {
 
 // toastDocument returns n as the XML of a toast: toastXML with its two texts filled in. The
 // texts are escaped, so nothing in them is markup.
-func toastDocument(n Notification) string {
+func toastDocument(n Notification, activation string) string {
 	text := func(s string) string {
 		var b strings.Builder
 		_ = xml.EscapeText(&b, []byte(s)) // a strings.Builder doesn't fail
 		return "<text>" + b.String() + "</text>"
 	}
-	return strings.Replace(toastXMLFor(n.Session), "<text/><text/>", text(n.Title)+text(n.Body), 1)
+	return strings.Replace(toastXMLWith(n.Session, activation), "<text/><text/>", text(n.Title)+text(n.Body), 1)
 }
 
 // register gives appID its name in the registry, once: a name that is already there is left as
@@ -102,7 +115,50 @@ func removeRegistration(appID string) error {
 // notifications registered for this user. It is safe to call when there are none.
 func RemoveAppRegistration() error { return removeAll(toastAppID) }
 
-func removeAll(appID string) error { return errors.Join(removeRegistration(appID), removeScheme()) }
+func removeAll(appID string) error {
+	return errors.Join(removeRegistration(appID), removeScheme(), removeActivator())
+}
+
+// registerActivator makes ActivatorCLSID the activator of appID's toasts, and has Windows start
+// this program's go command for it when no process serves it (it adds -Embedding). Values that
+// are already right are left as they are.
+func registerActivator(appID string) error {
+	if classKey == "" {
+		return errors.New("no activator")
+	}
+	exe, err := executable()
+	if err != nil {
+		return err
+	}
+	set := func(path, name, value string) error {
+		key, _, err := registry.CreateKey(registry.CURRENT_USER, path, registry.QUERY_VALUE|registry.SET_VALUE)
+		if err != nil {
+			return err
+		}
+		if got, _, err := key.GetStringValue(name); err == nil && got == value {
+			return key.Close()
+		}
+		return errors.Join(key.SetStringValue(name, value), key.Close())
+	}
+	return errors.Join(
+		set(classKey+`\LocalServer32`, "", `"`+exe+`" go`),
+		set(appIDsKey+`\`+appID, "CustomActivator", ActivatorCLSID),
+	)
+}
+
+// removeActivator deletes the class's keys, the deepest first; the app ID's CustomActivator goes
+// with the app ID. None is not an error.
+func removeActivator() error {
+	if classKey == "" {
+		return nil
+	}
+	for _, sub := range []string{`\LocalServer32`, ""} {
+		if err := registry.DeleteKey(registry.CURRENT_USER, classKey+sub); err != nil && !errors.Is(err, registry.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
 
 // clickable is n ready to be shown with its click action: the agentbell: URL scheme registered
 // for this program first. When it can't be, n is shown without one (§3.2: the Card is the way

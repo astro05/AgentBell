@@ -126,6 +126,45 @@ type machine struct {
 	chain                   []string                     // the executables of the Sessions' chain
 	lookPath                func(string) (string, error) // finds programs; nil: none found
 	ctx                     context.Context
+	activator               fakeActivator
+}
+
+// fakeActivator stands in for Windows' notification activator: click hands launch arguments to
+// whoever serves it.
+type fakeActivator struct {
+	mu      sync.Mutex
+	handler func(string)
+	served  int   // how often Serve succeeded
+	err     error // what Serve fails with; nil: it succeeds
+}
+
+func (a *fakeActivator) serve(h func(string)) (func(), error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.err != nil {
+		return nil, a.err
+	}
+	if a.handler != nil {
+		return nil, errors.New("already served")
+	}
+	a.handler, a.served = h, a.served+1
+	return func() {
+		a.mu.Lock()
+		a.handler = nil
+		a.mu.Unlock()
+	}, nil
+}
+
+// click hands args to the activator's server; false when none serves it.
+func (a *fakeActivator) click(args string) bool {
+	a.mu.Lock()
+	h := a.handler
+	a.mu.Unlock()
+	if h == nil {
+		return false
+	}
+	h(args)
+	return true
 }
 
 func newMachine(t *testing.T) *machine {
@@ -200,6 +239,7 @@ func (m *machine) newTray() *tray.Tray {
 			}
 			return m.lookPath(name)
 		},
+		Activate: m.activator.serve,
 	})
 }
 
@@ -835,4 +875,109 @@ func readFile(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func TestNotificationActivator(t *testing.T) {
+	t.Run("SPEC-Tray-001-AC-41 the Tray takes a clicked notification straight from Windows and goes to its Session", func(t *testing.T) {
+		m := newMachine(t)
+		m.writeSession(t, keyOf(1), alert.EventWaiting, time.Now(), 0, 1)
+		var mu sync.Mutex
+		var asked []string
+		m.goTo = func(s alert.Session) tray.Result {
+			mu.Lock()
+			asked = append(asked, s.Key)
+			mu.Unlock()
+			return tray.Result{Level: tray.LevelPane, Method: "fake"}
+		}
+		ctx, cancel := context.WithCancel(m.ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			m.run(ctx, "tray", "--foreground")
+		}()
+		m.waitFor(t, "the Tray to serve the activator", func() bool {
+			m.activator.mu.Lock()
+			defer m.activator.mu.Unlock()
+			return m.activator.handler != nil
+		})
+		for _, args := range []string{"agentbell:go?session=" + keyOf(1), "agentbell:go?session=ZZZ", "", "https://example.com/"} {
+			if !m.activator.click(args) {
+				t.Fatalf("no one serves the activator for %q", args)
+			}
+		}
+		m.waitFor(t, "Go to", func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return len(asked) > 0
+		})
+		time.Sleep(50 * time.Millisecond) // the bad clicks have had their time
+		mu.Lock()
+		if want := []string{keyOf(1)}; !slices.Equal(asked, want) {
+			t.Errorf("Go to asked for %v; want %v", asked, want)
+		}
+		mu.Unlock()
+		if !strings.Contains(m.log(), "cmd=tray agent=claude-code event= outcome=go:pane code=") {
+			t.Errorf("the click isn't logged:\n%s", m.log())
+		}
+		cancel()
+		<-done
+		if m.activator.click("agentbell:go?session=" + keyOf(1)) {
+			t.Error("the stopped Tray still serves the activator")
+		}
+	})
+
+	t.Run("SPEC-Tray-001-AC-41 a Tray whose activator can't be served still runs", func(t *testing.T) {
+		m := newMachine(t)
+		m.activator.err = errors.New("no COM here")
+		m.foreground(t)
+		m.activator.mu.Lock()
+		defer m.activator.mu.Unlock()
+		if m.activator.served != 0 {
+			t.Errorf("served %d times", m.activator.served)
+		}
+	})
+
+	t.Run("SPEC-Tray-001-AC-42 go -Embedding, which Windows starts for a click no Tray takes, takes that click and goes to its Session", func(t *testing.T) {
+		m := newMachine(t)
+		m.writeSession(t, keyOf(2), alert.EventWaiting, time.Now(), 0, 1)
+		got := make(chan ran, 1)
+		go func() { got <- m.run(m.ctx, "go", "-Embedding") }()
+		m.waitFor(t, "go to serve the activator", func() bool {
+			return m.activator.click("agentbell:go?session=" + keyOf(2))
+		})
+		r := <-got
+		if r.exit != 0 || !strings.Contains(r.stdout, "brought to the front") {
+			t.Errorf("go -Embedding: %+v", r)
+		}
+		if !strings.Contains(m.log(), "cmd=go agent=claude-code event= outcome=go:pane code=") {
+			t.Errorf("the click isn't logged:\n%s", m.log())
+		}
+		if m.activator.click("agentbell:go?session=" + keyOf(2)) {
+			t.Error("go still serves the activator after its click")
+		}
+	})
+
+	t.Run("SPEC-Tray-001-AC-42 go -Embedding with no click, or no activator, is E_NO_CLICK", func(t *testing.T) {
+		m := newMachine(t)
+		t.Cleanup(tray.SetClickWait(50 * time.Millisecond))
+		if r := m.run(m.ctx, "go", "-Embedding"); r.exit != 1 || !strings.Contains(r.stderr, "(E_NO_CLICK)") {
+			t.Errorf("no click: %+v", r)
+		}
+		if m.activator.click("x") {
+			t.Error("go still serves the activator")
+		}
+		m.activator.err = errors.New("no COM here")
+		if r := m.run(m.ctx, "go", "-Embedding"); r.exit != 1 || !strings.Contains(r.stderr, "no COM here") {
+			t.Errorf("no activator: %+v", r)
+		}
+		if !strings.Contains(m.log(), "cmd=go agent= event= outcome=failed code=E_NO_CLICK") {
+			t.Errorf("not logged:\n%s", m.log())
+		}
+		// A key given with it is gone to as always.
+		m.activator.err = nil
+		m.writeSession(t, keyOf(3), alert.EventWaiting, time.Now(), 0, 1)
+		if r := m.run(m.ctx, "go", "-Embedding", keyOf(3)); r.exit != 0 {
+			t.Errorf("go -Embedding <key>: %+v", r)
+		}
+	})
 }

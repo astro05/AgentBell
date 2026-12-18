@@ -94,6 +94,7 @@ func (t *Tray) runForeground(ctx context.Context, env cli.Env) error {
 		}
 	})
 
+	activated := make(chan func(), 1) // stops the notification activator, once it is served
 	err = h.Run(ctx, s.look(), host.Events{Clicked: s.click, Opening: func() {
 		s.refreshAgents(false)
 		s.poll()
@@ -105,7 +106,21 @@ func (t *Tray) runForeground(ctx context.Context, env cli.Env) error {
 		if n, ok := h.(host.Notifier); ok {
 			_ = n.ServeNotifications(func(key string) { s.goTo(key) })
 		}
+		// A click on a Windows notification comes straight here (D24); where the activator
+		// can't be served, Windows starts go for it instead.
+		if stop, err := s.t.deps.Activate(func(args string) {
+			if key, ok := ParseTarget(args); ok {
+				s.goTo(key)
+			}
+		}); err == nil {
+			activated <- stop
+		}
 	})
+	select {
+	case stop := <-activated:
+		stop()
+	default:
+	}
 	var unavailable *host.Unavailable
 	if errors.As(err, &unavailable) {
 		logRecord(env, cmdTray, "", "failed", CodeUnavailable)

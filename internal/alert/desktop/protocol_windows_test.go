@@ -27,6 +27,7 @@ func schemeValue(sub, name string) (value string, ok bool) {
 
 func TestClickableToast(t *testing.T) {
 	t.Run("SPEC-Alert-001-AC-61 a toast with a Session opens agentbell:go, whose scheme runs this program's go", func(t *testing.T) {
+		t.Cleanup(desktop.SetActivatorKey("")) // no activator: the URL is the click's way (D26)
 		exe := `C:\Program Files\AgentBell\agentbell.exe`
 		t.Cleanup(desktop.SetScheme(testSchemeKey, func() (string, error) { return exe, nil }))
 		t.Cleanup(func() {
@@ -117,6 +118,75 @@ func TestClickableToast(t *testing.T) {
 		}
 		if err := desktop.RemoveAll(testAppID); err != nil {
 			t.Errorf("a second removal: %v; want nil", err)
+		}
+	})
+}
+
+// The activator's class under a key of the tests' own.
+const testClassKey = `Software\AgentBell-test\Classes\CLSID\` + desktop.ActivatorCLSID
+
+func value(path, name string) (string, bool) {
+	key, err := registry.OpenKey(registry.CURRENT_USER, path, registry.QUERY_VALUE)
+	if err != nil {
+		return "", false
+	}
+	defer key.Close()
+	v, _, err := key.GetStringValue(name)
+	return v, err == nil
+}
+
+func TestActivatedToast(t *testing.T) {
+	t.Run("SPEC-Alert-001-AC-66 a toast with a Session hands its click to AgentBell's activator, which runs this program's go when nothing serves it", func(t *testing.T) {
+		exe := `C:\Program Files\AgentBell\agentbell.exe`
+		t.Cleanup(desktop.SetScheme(testSchemeKey, func() (string, error) { return exe, nil }))
+		t.Cleanup(desktop.SetActivatorKey(testClassKey))
+		t.Cleanup(func() {
+			_ = desktop.RemoveAll(testAppID)
+			for _, k := range []string{`Software\AgentBell-test\Classes\CLSID`, `Software\AgentBell-test\Classes`, `Software\AgentBell-test`} {
+				_ = registry.DeleteKey(registry.CURRENT_USER, k)
+			}
+		})
+		var pushed []string
+		toast := desktop.NewToast(testAppID, func(_, xml string) error { pushed = append(pushed, xml); return nil })
+		n := desktop.Notification{Key: "claude-code-3fa9c2e1", Title: "Claude Code · shop: needs your input", Body: "Allow?", Session: "0123456789abcdef"}
+		if err := toast.Show(t.Context(), n); err != nil {
+			t.Fatal(err)
+		}
+		const want = `<toast launch="agentbell:go?session=0123456789abcdef" activationType="foreground"><visual>`
+		if len(pushed) != 1 || !strings.HasPrefix(pushed[0], want) {
+			t.Fatalf("the toast was %q; want it to start %s", pushed, want)
+		}
+		if got, _ := value(`Software\Classes\AppUserModelId\`+testAppID, "CustomActivator"); got != desktop.ActivatorCLSID {
+			t.Errorf("CustomActivator is %q", got)
+		}
+		if got, _ := value(testClassKey+`\LocalServer32`, ""); got != `"`+exe+`" go` {
+			t.Errorf("LocalServer32 is %q", got)
+		}
+		if got, _ := schemeValue(`\shell\open\command`, ""); got != `"`+exe+`" go "%1"` {
+			t.Errorf("the URL scheme, still registered for other ways in, is %q", got)
+		}
+		// Without a Session: nothing to click, and nothing registered for it.
+		n.Session = ""
+		if err := toast.Show(t.Context(), n); err != nil || !strings.HasPrefix(pushed[1], "<toast><visual>") {
+			t.Fatalf("the toast without a Session was %q (%v)", pushed[1], err)
+		}
+		// The program moved: the class's command follows with the next toast.
+		exe = `D:\Tools\agentbell.exe`
+		n.Session = "0123456789abcdef"
+		if err := toast.Show(t.Context(), n); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := value(testClassKey+`\LocalServer32`, ""); got != `"`+exe+`" go` {
+			t.Errorf("after the move LocalServer32 is %q", got)
+		}
+		if err := desktop.RemoveAll(testAppID); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := value(testClassKey+`\LocalServer32`, ""); ok {
+			t.Error("the class is still registered after the removal")
+		}
+		if err := desktop.RemoveAll(testAppID); err != nil {
+			t.Errorf("a second removal: %v", err)
 		}
 	})
 }

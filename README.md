@@ -113,7 +113,7 @@ A bell in the taskbar (Windows), the menu bar (macOS) or the panel (Linux) that 
 - Its menu lists each agent with its project, its state (running, waiting or done, with a coloured dot) and how long it has been so, those waiting for you first. Pick one to bring it forward: **Go to**.
 - From the same menu: **Mute** everything for a while, mute one project or give it its own sound (**Projects**), and in **Settings** pick the sound (**Default Sound**: chime, bell, or one of the short ones, ping, blip, trill, knock and wood, each played as you pick it), turn the sound or desktop notifications on or off, see which agents are connected and connect the others (**Agents**, which runs `agentbell setup` for them), update AgentBell (it opens a window running `agentbell update`), start the tray with your sign-in, or run `agentbell doctor`.
 - On Windows 11 the bell is put on the taskbar the first time it shows, rather than under the ^ arrow. If you hide it there (Settings › Personalization › Taskbar › Other system tray icons), it stays hidden.
-- Clicking a desktop notification goes to its agent too, on Windows, and on Linux while the tray runs.
+- Clicking a desktop notification goes to its agent too, on Windows, and on Linux while the tray runs. On Windows the click goes straight to the running tray; with no tray running, Windows starts `agentbell go` for it.
 
 How far Go to gets depends on where the agent runs:
 

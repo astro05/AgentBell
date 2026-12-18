@@ -22,6 +22,7 @@ import (
 	"github.com/astro05/AgentBell/internal/cli"
 	"github.com/astro05/AgentBell/internal/cli/ui"
 	"github.com/astro05/AgentBell/internal/platform"
+	"github.com/astro05/AgentBell/internal/tray/activator"
 	"github.com/astro05/AgentBell/internal/tray/focus"
 	"github.com/astro05/AgentBell/internal/tray/host"
 )
@@ -63,6 +64,9 @@ type Deps struct {
 	// LookPath finds a program: VS Code's command line, for Settings › VS Code terminal tabs
 	// (D22); nil: exec.LookPath.
 	LookPath func(string) (string, error)
+	// Activate takes the clicks on AgentBell's Windows notifications straight from Windows,
+	// handing each one's launch arguments to h until stop (D24); nil: activator.Serve.
+	Activate func(h func(args string)) (stop func(), err error)
 }
 
 // Tray holds the Tray's commands.
@@ -97,6 +101,9 @@ func New(d Deps) *Tray {
 	}
 	if t.deps.LookPath == nil {
 		t.deps.LookPath = exec.LookPath
+	}
+	if t.deps.Activate == nil {
+		t.deps.Activate = activator.Serve
 	}
 	return t
 }
@@ -284,7 +291,7 @@ func logRecord(env cli.Env, cmd, agent, outcome, code string) {
 }
 
 func (t *Tray) goCommand() cli.Command {
-	var asJSON bool
+	var asJSON, embedding bool
 	return cli.Command{
 		Name:    "go",
 		Group:   cli.GroupAgents,
@@ -298,8 +305,21 @@ Brings the terminal pane, window or app of an agent's session to the front.
 Flags:
   --json   print one JSON document instead of text
 `,
-		Flags: func(fs *flag.FlagSet) { fs.BoolVar(&asJSON, "json", false, "") },
+		Flags: func(fs *flag.FlagSet) {
+			fs.BoolVar(&asJSON, "json", false, "")
+			// Windows adds -Embedding when it starts go for a clicked notification while no Tray
+			// serves the activator (D24); go then takes that click itself.
+			fs.BoolVar(&embedding, "Embedding", false, "")
+		},
 		Run: func(ctx context.Context, env cli.Env, args []string) error {
+			if embedding && len(args) == 0 {
+				arg, err := t.takeClick(ctx)
+				if err != nil {
+					logRecord(env, cmdGo, "", "failed", CodeNoClick)
+					return &cli.Error{Code: CodeNoClick, Exit: 1, Message: err.Error()}
+				}
+				args = []string{arg}
+			}
 			switch {
 			case len(args) == 0:
 				return cli.UsageError("go needs the session to go to")
@@ -333,6 +353,35 @@ Flags:
 			}
 			return nil
 		},
+	}
+}
+
+// clickWait is how long go -Embedding waits for Windows to hand it the click it was started for.
+var clickWait = 10 * time.Second
+
+// takeClick serves the activator until Windows hands it a click, and gives that click's launch
+// arguments (D24).
+func (t *Tray) takeClick(ctx context.Context) (string, error) {
+	clicks := make(chan string, 1)
+	stop, err := t.deps.Activate(func(args string) {
+		select {
+		case clicks <- args:
+		default:
+		}
+	})
+	if err != nil {
+		return "", fmt.Errorf("can't take the notification's click: %w", err)
+	}
+	defer stop()
+	wait := time.NewTimer(clickWait)
+	defer wait.Stop()
+	select {
+	case args := <-clicks:
+		return args, nil
+	case <-wait.C:
+		return "", errors.New("no notification click came within " + clickWait.String())
+	case <-ctx.Done():
+		return "", ctx.Err()
 	}
 }
 
