@@ -121,14 +121,17 @@ func TestHelper(t *testing.T) {
 					if seen[r] {
 						continue
 					}
-					seen[r] = true
 					var req struct {
 						ID   string
 						PIDs []int
 						At   int64
 					}
-					b, _ := os.ReadFile(r)
-					if json.Unmarshal(b, &req) != nil || !slices.Contains(req.PIDs, 41) || time.Since(time.UnixMilli(req.At)) > time.Minute {
+					b, err := os.ReadFile(r)
+					if err != nil || json.Unmarshal(b, &req) != nil {
+						continue // being renamed into place: looked at again next time
+					}
+					seen[r] = true
+					if !slices.Contains(req.PIDs, 41) || time.Since(time.UnixMilli(req.At)) > time.Minute {
 						continue
 					}
 					_ = os.WriteFile(filepath.Join(dir, "done-"+req.ID+".json"), []byte(`{"terminal":"bash","window":"shop","folder":"/home/ada/shop"}`), 0o600)

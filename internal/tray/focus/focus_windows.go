@@ -79,12 +79,18 @@ func (n nativeCalls) consoleWindow(pids []int) error {
 func (n nativeCalls) terminalTab(pids []int) error {
 	api := n.win()
 	for _, pid := range pids {
-		win, selected := api.terminalOf(pid, true)
+		win, _ := api.terminalOf(pid, false)
 		if win == 0 {
 			continue
 		}
-		if !selected {
+		// The window comes forward first: Windows Terminal takes about 2 s to select a tab or a
+		// pane of a window in the background, and a few ms in the foreground.
+		early := front(api, win)
+		if _, selected := api.terminalOf(pid, true); !selected {
 			return errors.New("its tab wasn't found in the Windows Terminal window")
+		}
+		if early == nil {
+			return nil
 		}
 		return front(api, win)
 	}

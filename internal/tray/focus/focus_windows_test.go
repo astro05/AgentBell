@@ -24,6 +24,7 @@ type fakeUser32 struct {
 	terminal   map[int]windows.HWND // the Windows Terminal window hosting a pid's console
 	tab        map[int]bool         // its tab is found
 	selects    []int                // the pids whose tab was looked for
+	order      []string             // "front" and "select", in the order they happened
 }
 
 func (f *fakeUser32) consoleOf(pid int) windows.HWND { return f.console[pid] }
@@ -33,6 +34,7 @@ func (f *fakeUser32) isIconic(h windows.HWND) bool   { return f.iconic[h] }
 func (f *fakeUser32) restore(h windows.HWND)         { f.restored = append(f.restored, h); f.iconic[h] = false }
 func (f *fakeUser32) setForeground(h windows.HWND) bool {
 	f.foreground = append(f.foreground, h)
+	f.order = append(f.order, "front")
 	return true
 }
 func (f *fakeUser32) exeOf(pid int) string          { return f.exe[pid] }
@@ -41,6 +43,7 @@ func (f *fakeUser32) titleOf(h windows.HWND) string { return f.title[h] }
 func (f *fakeUser32) terminalOf(pid int, selectTab bool) (windows.HWND, bool) {
 	if selectTab && f.terminal[pid] != 0 {
 		f.selects = append(f.selects, pid)
+		f.order = append(f.order, "select")
 	}
 	return f.terminal[pid], selectTab && f.tab[pid]
 }
@@ -97,8 +100,15 @@ func TestGoToWindowsTerminal(t *testing.T) {
 				if r.Level != c.level || r.Method != c.method || r.Hint != c.hint {
 					t.Fatalf("got %+v; want %s by %s, hint %q", r, c.level, c.method, c.hint)
 				}
-				if !slices.Equal(api.selects, []int{4241}) || !slices.Equal(api.restored, []windows.HWND{wt}) || !slices.Equal(api.foreground, []windows.HWND{wt}) {
-					t.Fatalf("looked for the tab of %v, restored %v, foreground %v; want 4241, then the window restored and in front", api.selects, api.restored, api.foreground)
+				// The window comes forward before its tab is looked for (Windows Terminal selects a
+				// tab of a background window only after 2 s); the window method brings it forward
+				// again when the tab isn't found.
+				order := []string{"front", "select"}
+				if !c.tab {
+					order = append(order, "front")
+				}
+				if !slices.Equal(api.selects, []int{4241}) || !slices.Equal(api.restored, []windows.HWND{wt}) || !slices.Equal(api.order, order) || slices.ContainsFunc(api.foreground, func(h windows.HWND) bool { return h != wt }) {
+					t.Fatalf("looked for the tab of %v, restored %v, foreground %v, order %v; want 4241, the window restored and in front first, %v", api.selects, api.restored, api.foreground, api.order, order)
 				}
 			})
 		}

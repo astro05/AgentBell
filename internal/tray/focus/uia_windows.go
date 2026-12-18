@@ -28,6 +28,13 @@ var (
 		Data4: [8]byte{0xaa, 0x87, 0x54, 0x10, 0x3e, 0xef, 0x59, 0x4e}}
 	iidIUIAutomation = windows.GUID{Data1: 0x30cbe57d, Data2: 0xd9d0, Data3: 0x452a,
 		Data4: [8]byte{0xab, 0x13, 0x7a, 0xc5, 0xac, 0x48, 0x25, 0xee}}
+	// CUIAutomation8 (Windows 8 and later) offers IUIAutomation2, whose AutoSetFocus is turned
+	// off: with it on, UI Automation moves the keyboard focus to a tab before selecting it, which
+	// a window in the background answers only after 2 s.
+	clsidCUIAutomation8 = windows.GUID{Data1: 0xe22ad333, Data2: 0xb25f, Data3: 0x460c,
+		Data4: [8]byte{0x83, 0xd0, 0x05, 0x81, 0x10, 0x73, 0x95, 0xc9}}
+	iidIUIAutomation2 = windows.GUID{Data1: 0x34723aff, Data2: 0x0c9d, Data3: 0x49d0,
+		Data4: [8]byte{0x98, 0x96, 0x7a, 0xb5, 0x2d, 0xf8, 0xcd, 0x8a}}
 )
 
 const (
@@ -52,9 +59,12 @@ const (
 const (
 	slotRelease = 2
 
+	slotQueryInterface = 0
+
 	slotCompareElements         = 3  // IUIAutomation
 	slotElementFromHandle       = 6  // IUIAutomation
 	slotCreatePropertyCondition = 23 // IUIAutomation
+	slotPutAutoSetFocus         = 59 // IUIAutomation2
 
 	slotSetFocus          = 3  // IUIAutomationElement
 	slotFindFirst         = 5  // IUIAutomationElement
@@ -71,7 +81,7 @@ const (
 )
 
 // comObject is a COM interface pointer: its first word is its vtable.
-type comObject struct{ vtbl *[32]uintptr }
+type comObject struct{ vtbl *[64]uintptr }
 
 // call calls the method in slot with the object as its first argument, and returns its HRESULT.
 //
@@ -142,15 +152,33 @@ func within(d time.Duration, mark func(), ok func() bool) bool {
 	}
 }
 
+// newAutomation is UI Automation with AutoSetFocus off where Windows has it; nil when there is
+// none. The caller releases it.
+func newAutomation() *comObject {
+	for _, clsid := range []*windows.GUID{&clsidCUIAutomation8, &clsidCUIAutomation} {
+		var auto *comObject
+		hr, _, _ := procCoCreateInstance.Call(uintptr(unsafe.Pointer(clsid)), 0, clsctxInprocServer,
+			uintptr(unsafe.Pointer(&iidIUIAutomation)), uintptr(unsafe.Pointer(&auto)))
+		if int32(hr) < 0 || auto == nil {
+			continue
+		}
+		var auto2 *comObject
+		if auto.call(slotQueryInterface, uintptr(unsafe.Pointer(&iidIUIAutomation2)), uintptr(unsafe.Pointer(&auto2))) >= 0 && auto2 != nil {
+			auto2.call(slotPutAutoSetFocus, 0)
+			auto2.release()
+		}
+		return auto
+	}
+	return nil
+}
+
 func uiaSelect(win windows.HWND, name string, mark func()) bool {
 	if hr, _, _ := procCoInitializeEx.Call(0, coinitMultithreaded); int32(hr) < 0 {
 		return false
 	}
 	defer func() { _, _, _ = procCoUninitialize.Call() }()
-	var auto *comObject
-	hr, _, _ := procCoCreateInstance.Call(uintptr(unsafe.Pointer(&clsidCUIAutomation)), 0, clsctxInprocServer,
-		uintptr(unsafe.Pointer(&iidIUIAutomation)), uintptr(unsafe.Pointer(&auto)))
-	if int32(hr) < 0 || auto == nil {
+	auto := newAutomation()
+	if auto == nil {
 		return false
 	}
 	defer auto.release()
