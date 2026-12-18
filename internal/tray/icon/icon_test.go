@@ -26,7 +26,7 @@ func name(state string, muted bool, size int) string {
 }
 
 func TestIcons(t *testing.T) {
-	t.Run("SPEC-Tray-001-AC-23 the drawn icons are the reference images, and genicons writes them byte for byte", func(t *testing.T) {
+	t.Run("SPEC-Tray-001-AC-23 the drawn icons are the reference images, and genicons writes the same pixels", func(t *testing.T) {
 		n := 0
 		for _, state := range icon.States {
 			for _, muted := range []bool{false, true} {
@@ -62,10 +62,21 @@ func TestIcons(t *testing.T) {
 		if len(entries) != n {
 			t.Errorf("genicons wrote %d files; want %d", len(entries), n)
 		}
+		// Pixels, not bytes: Go's PNG encoder writes the same image to different bytes in
+		// different Go releases (1.26 and 1.27 do), and CI's Go needn't be the one that wrote
+		// testdata.
 		for _, e := range entries {
-			made, _ := os.ReadFile(filepath.Join(out, e.Name()))
-			ref, _ := os.ReadFile(filepath.Join("testdata", e.Name()))
-			if !bytes.Equal(made, ref) {
+			made, err := decode(filepath.Join(out, e.Name()))
+			if err != nil {
+				t.Errorf("genicons: %v", err)
+				continue
+			}
+			ref, err := decode(filepath.Join("testdata", e.Name()))
+			if err != nil {
+				t.Errorf("%s has no reference image: %v", e.Name(), err)
+				continue
+			}
+			if !samePixels(ref, made) {
 				t.Errorf("%s differs from testdata: run go generate ./internal/tray/icon", e.Name())
 			}
 		}
@@ -111,7 +122,16 @@ func TestDot(t *testing.T) {
 }
 
 // samePixels reports whether a and b have the same size and colours.
-func samePixels(a image.Image, b *image.NRGBA) bool {
+// decode reads the PNG file.
+func decode(file string) (image.Image, error) {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	return png.Decode(bytes.NewReader(b))
+}
+
+func samePixels(a, b image.Image) bool {
 	if a.Bounds() != b.Bounds() {
 		return false
 	}

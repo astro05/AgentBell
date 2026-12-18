@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -542,7 +543,10 @@ func TestConfigReadOnly(t *testing.T) {
 func runFrom(t *testing.T, environ []string, folder string, args ...string) result {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), agentbell, args...)
-	cmd.Dir, cmd.Env = folder, environ
+	// PWD as a shell sets it: the folder as given, which filepath.Abs keeps. Without it, the
+	// current folder is read with its links resolved (/private/var for /var on macOS), unlike
+	// the folders the test gives with --project.
+	cmd.Dir, cmd.Env = folder, append(slices.Clone(environ), "PWD="+folder)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	code := 0

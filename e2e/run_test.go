@@ -206,7 +206,9 @@ func TestRun(t *testing.T) {
 			}
 			return least, exitAfterEnd, code
 		}
-		m := newMachine(t, nil)
+		// The child is this test binary: built with -race, it sleeps 1 s after printing its end,
+		// before it exits (GORACE atexit_sleep_ms), and the Wrapper rightly waits for its exit.
+		m := withEnv(newMachine(t, nil), "GORACE=atexit_sleep_ms=0")
 		base, _, _ := delay(m)
 		for _, mode := range []string{"fail", "block"} {
 			mm := withEnv(m, "E2EFAKE_RUNNING="+mode)
