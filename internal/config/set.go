@@ -46,7 +46,7 @@ func literal(key, value string) (hujson.Literal, error) {
 		return nil, &Error{Code: CodeValue, Message: fmt.Sprintf(format, args...)}
 	}
 	switch key {
-	case keySoundEnabled, keyDesktopOn, keyEventDone, keyEventWaiting, keyEventError:
+	case keySoundEnabled, keyDesktopOn, keyEventDone, keyEventWaiting, keyEventError, keyTrayCounts:
 	case keyCooldown:
 		n, err := strconv.Atoi(value)
 		if err != nil || n < minCooldown || n > maxCooldown {

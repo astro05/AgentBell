@@ -289,7 +289,7 @@ func (s *state) signature(at time.Time) string {
 	if at.Before(s.errUntil) {
 		b.WriteString(s.errText)
 	}
-	fmt.Fprintf(&b, "|%v|%v|%t%v", s.config.Sound, s.config.DesktopNotification, s.agentsKnown, s.agents)
+	fmt.Fprintf(&b, "|%v|%v|%v|%t%v", s.config.Sound, s.config.DesktopNotification, s.config.Tray, s.agentsKnown, s.agents)
 	for _, p := range s.config.Projects {
 		fmt.Fprintf(&b, "%s=%s;", p.Folder, p.Sound)
 	}
@@ -327,7 +327,11 @@ func (s *state) look() host.Look {
 		Tooltip: v.Tooltip,
 		Menu:    s.menu(s.env.Now()),
 	}
-	// The counts of the Windows taskbar strip (D16): running, waiting, done (errors with done).
+	// The counts of the Windows taskbar strip (D16): running, waiting, done (errors with done);
+	// none while tray.taskbarCounts is off (D19).
+	if !s.config.Tray.TaskbarCounts {
+		return look
+	}
 	look.Counts = []host.Count{
 		{State: "running", N: len(v.Running) + v.More[0]},
 		{State: "waiting", N: len(v.Waiting) + v.More[1]},

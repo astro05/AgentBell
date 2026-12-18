@@ -87,6 +87,7 @@ events.done=true (default)
 events.waiting=true (default)
 events.error=true (default)
 cooldownSeconds=3 (default)
+tray.taskbarCounts=true (default)
 `
 
 // configIn returns an isolated environment whose config file is <home>/config.json, and that path.
@@ -147,7 +148,7 @@ func TestConfigList(t *testing.T) {
 			[3]string{"sound.error", "chime", "default"},
 			[3]string{"desktopNotification.enabled", "false", "default"}, [3]string{"events.done", "true", "default"},
 			[3]string{"events.waiting", "true", "default"}, [3]string{"events.error", "true", "default"},
-			[3]string{"cooldownSeconds", "3", "default"},
+			[3]string{"cooldownSeconds", "3", "default"}, [3]string{"tray.taskbarCounts", "true", "default"},
 		)
 		if r.code != 0 || r.stderr != "" || r.stdout != table {
 			t.Errorf("config list: exit %d, stderr %q, stdout:\n%s\nwant exit 0 and:\n%s", r.code, r.stderr, r.stdout, table)
@@ -176,6 +177,7 @@ func TestConfigList(t *testing.T) {
 │ events.waiting              │ true  │ default     │
 │ events.error                │ true  │ default     │
 │ cooldownSeconds             │ 3     │ default     │
+│ tray.taskbarCounts          │ true  │ default     │
 ╰─────────────────────────────┴───────┴─────────────╯
 ✗ cooldownSeconds  must be a whole number from 0 to 60; using 3 (E_CONFIG_VALUE)
 `
@@ -292,6 +294,7 @@ events.done=true (file)
 events.waiting=true (file)
 events.error=false (file)
 cooldownSeconds=5 (file)
+tray.taskbarCounts=true (default)
 agents.codex.muted=false (file)
 `
 		if got := l.settings(); got != wantSettings || len(l.Problems) != 0 {
@@ -359,7 +362,7 @@ func TestConfigSetRefuses(t *testing.T) {
 		writeFile(t, file, before)
 
 		keys := "sound.enabled, sound.default, sound.done, sound.waiting, sound.error, desktopNotification.enabled, " +
-			"events.done, events.waiting, events.error, cooldownSeconds, agents.<agent-id>.muted"
+			"events.done, events.waiting, events.error, cooldownSeconds, tray.taskbarCounts, agents.<agent-id>.muted"
 		missing := filepath.Join(home, "missing.wav")
 		for _, tc := range []struct {
 			key, value, want string

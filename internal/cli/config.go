@@ -56,6 +56,8 @@ Keys:
   events.done, events.waiting, events.error
                                  true or false: alert on this Event
   cooldownSeconds                0 to 60: Alerts of one Agent closer together merge into one
+  tray.taskbarCounts             true or false: the tray shows the Agents' counts on the
+                                 Windows taskbar
   agents.<agent-id>.muted        true or false: no Alerts for this Agent
   project.sound                  the Sound of every Alert from one project and the
                                  folders below it: chime, bell, or a .wav file

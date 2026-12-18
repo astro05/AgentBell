@@ -27,7 +27,7 @@ type Setting struct {
 // an Agent is listed when the file names it.
 func (c Config) Settings() []Setting {
 	keys := []string{keySoundEnabled, keySoundDefault, keySoundDone, keySoundWaiting, keySoundError,
-		keyDesktopOn, keyEventDone, keyEventWaiting, keyEventError, keyCooldown}
+		keyDesktopOn, keyEventDone, keyEventWaiting, keyEventError, keyCooldown, keyTrayCounts}
 	agents := make([]string, 0, len(c.Agents))
 	for id := range c.Agents {
 		agents = append(agents, agentKey(id))
@@ -102,6 +102,8 @@ func Get(c Config, key string) (any, error) {
 		return c.Events.Error, nil
 	case keyCooldown:
 		return c.CooldownSeconds, nil
+	case keyTrayCounts:
+		return c.Tray.TaskbarCounts, nil
 	}
 	if id, ok := agentOf(key); ok && isAgentID(id) {
 		return c.Agents[id].Muted, nil

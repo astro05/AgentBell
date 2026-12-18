@@ -4,6 +4,7 @@ package tray_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -120,6 +121,7 @@ type machine struct {
 	started                 atomic.Int32
 	runFn                   func(argv []string) ([]byte, error) // the programs the Tray runs; nil: none found
 	updates                 atomic.Int32
+	goos                    string // the OS the Tray thinks it runs on; "": this one
 	ctx                     context.Context
 }
 
@@ -179,7 +181,7 @@ func (m *machine) newTray() *tray.Tray {
 			return nil
 		},
 		Exe:  func() (string, error) { return filepath.Join(m.home, "bin", "agentbell"), nil },
-		GOOS: runtime.GOOS,
+		GOOS: cmp.Or(m.goos, runtime.GOOS),
 		Run: func(_ context.Context, argv []string) ([]byte, error) {
 			if m.runFn == nil {
 				return nil, errors.New("no such program")
@@ -573,6 +575,37 @@ func TestTrayCard(t *testing.T) {
 		m.host.click(t, "Settings", "Update AgentBell…")
 		if m.updates.Load() != 1 {
 			t.Error("Update AgentBell didn't start the update")
+		}
+	})
+
+	t.Run("SPEC-Tray-001-AC-32 Settings › Counts on taskbar turns the taskbar strip off and on, on Windows only", func(t *testing.T) {
+		m := newMachine(t)
+		m.goos = "windows"
+		m.writeSession(t, keyOf(1), alert.EventWaiting, time.Now(), 0, 1)
+		m.foreground(t)
+		m.waitFor(t, "the counts", func() bool { return len(m.host.current().Counts) == 3 })
+		if it, ok := m.host.item("Settings", "Counts on taskbar"); !ok || !it.Checkable || !it.Checked {
+			t.Fatalf("Settings › Counts on taskbar %+v, %v; want a checked item", it, ok)
+		}
+		m.host.click(t, "Settings", "Counts on taskbar")
+		m.waitFor(t, "the strip to go", func() bool {
+			it, _ := m.host.item("Settings", "Counts on taskbar")
+			return len(m.host.current().Counts) == 0 && !it.Checked
+		})
+		if c, _ := config.Load(m.configFile); c.Tray.TaskbarCounts {
+			t.Error("the config file still has tray.taskbarCounts true")
+		}
+		m.host.click(t, "Settings", "Counts on taskbar")
+		m.waitFor(t, "the strip to come back", func() bool { return len(m.host.current().Counts) == 3 })
+
+		for _, goos := range []string{"linux", "darwin"} {
+			m := newMachine(t)
+			m.goos = goos
+			m.foreground(t)
+			m.waitFor(t, "the menu", func() bool { _, ok := m.host.item("Settings", "Start with login"); return ok })
+			if _, ok := m.host.item("Settings", "Counts on taskbar"); ok {
+				t.Errorf("%s: Settings has Counts on taskbar; want it on Windows only", goos)
+			}
 		}
 	})
 

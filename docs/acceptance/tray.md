@@ -28,6 +28,7 @@ What to see is in SPEC-Tray-001: G2 for the icon, G3 for the Card, *Go to method
 | The menu lists both, waiting first, each with its state dot (Windows, macOS), agent, project and time in its state | | | | |
 | Windows 11: the bell shows on the taskbar, not under the ^ arrow, the first time the tray starts; white on a dark taskbar, dark on a light one, following a switch of Windows mode | | | | |
 | Windows: `Agents` and the running, waiting and done counts show left of the ^ arrow, at 100 %, 125 % and 150 %; a click opens the menu; they hide with a full-screen video and when many app buttons fill the taskbar, and come back after Explorer restarts | | | | |
+| Windows: Settings › Counts on taskbar unticked hides `Agents` and its counts at once, ticked shows them again; the choice holds after the tray restarts; Linux and macOS have no such item | | | | |
 | Go to on project 1 (first terminal or editor): the level reached, and the row's hint | | | | |
 | Go to on project 2 (second terminal or editor): the level reached, and the row's hint | | | | |
 | Clicking a waiting notification goes to its agent (Windows; Linux: both rows; macOS: not clickable, NG4) | | | | |

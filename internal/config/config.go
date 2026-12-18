@@ -16,9 +16,10 @@ type Config struct {
 	Sound               SoundSettings
 	DesktopNotification struct{ Enabled bool }
 	Events              struct{ Done, Waiting, Error bool }
-	CooldownSeconds     int                      // 0..60
-	Agents              map[string]AgentSettings // key: Agent ID
-	Projects            []ProjectSettings        // the Project Sounds, in file order, one per folder (0.15.0)
+	CooldownSeconds     int                          // 0..60
+	Agents              map[string]AgentSettings     // key: Agent ID
+	Projects            []ProjectSettings            // the Project Sounds, in file order, one per folder (0.15.0)
+	Tray                struct{ TaskbarCounts bool } // the Tray's counts on the Windows taskbar (0.16.0)
 
 	fromFile map[string]bool // the dotted keys whose value came from the file
 }
@@ -92,6 +93,9 @@ const (
 	keyWaiting      = "waiting"
 	keyError        = "error"
 	keyMuted        = "muted"
+	keyTray         = "tray"
+	keyTaskbar      = "taskbarCounts"
+	keyTrayCounts   = keyTray + "." + keyTaskbar
 	keySoundEnabled = keySound + "." + keyEnabled
 	keySoundDefault = keySound + "." + keyDefault
 	keySoundDone    = keySound + "." + keyDone
@@ -132,7 +136,7 @@ func isAgentID(id string) bool {
 func Keys() []string {
 	return []string{
 		keySoundEnabled, keySoundDefault, keySoundDone, keySoundWaiting, keySoundError,
-		keyDesktopOn, keyEventDone, keyEventWaiting, keyEventError, keyCooldown, keyAgentPattern,
+		keyDesktopOn, keyEventDone, keyEventWaiting, keyEventError, keyCooldown, keyTrayCounts, keyAgentPattern,
 	}
 }
 
@@ -141,6 +145,7 @@ func defaults() Config {
 	c := Config{Version: version, CooldownSeconds: 3}
 	c.Sound = SoundSettings{Enabled: true, Default: chime}
 	c.Events.Done, c.Events.Waiting, c.Events.Error = true, true, true
+	c.Tray.TaskbarCounts = true
 	return c
 }
 

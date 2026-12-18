@@ -120,6 +120,14 @@ func (l *loader) root(root *hujson.Object) {
 			l.members(m.Value, key, l.agent)
 		case keyProjects:
 			l.projects(m.Value)
+		case keyTray:
+			l.members(m.Value, key, func(name string, v hujson.Value) {
+				if name != keyTaskbar {
+					l.unknown(key + "." + name)
+					return
+				}
+				l.bool(v, keyTrayCounts, &c.Tray.TaskbarCounts)
+			})
 		default:
 			l.unknown(key)
 		}

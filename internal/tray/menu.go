@@ -41,6 +41,7 @@ const (
 	labelConnectAll = "Connect all"
 	labelAllOK      = "All connected"
 	labelUpdate     = "Update AgentBell…"
+	labelCounts     = "Counts on taskbar"
 	labelLogin      = "Start with login"
 	labelQuit       = "Quit"
 )
@@ -120,7 +121,7 @@ func (s *state) menu(at time.Time) []host.Item {
 			Label: soundLabel(ref), Checkable: true, Checked: string(c.Sound.Default) == ref,
 		})
 	}
-	items = append(items, host.Item{Label: labelSettings, Children: []host.Item{
+	settings := []host.Item{
 		{ID: s.id("sound.enabled", func() {
 			s.setting("sound.enabled", fmt.Sprint(!s.configNow().Sound.Enabled))
 		}), Label: labelSound, Checkable: true, Checked: c.Sound.Enabled},
@@ -128,13 +129,21 @@ func (s *state) menu(at time.Time) []host.Item {
 		{ID: s.id("desktop", func() {
 			s.setting("desktopNotification.enabled", fmt.Sprint(!s.configNow().DesktopNotification.Enabled))
 		}), Label: labelDesktop, Checkable: true, Checked: c.DesktopNotification.Enabled},
+	}
+	if s.t.deps.GOOS == "windows" { // the taskbar strip is Windows' only (D16, D19)
+		settings = append(settings, host.Item{ID: s.id("tray.taskbarCounts", func() {
+			s.setting("tray.taskbarCounts", fmt.Sprint(!s.configNow().Tray.TaskbarCounts))
+		}), Label: labelCounts, Checkable: true, Checked: c.Tray.TaskbarCounts})
+	}
+	settings = append(settings,
 		sep,
 		s.agentsMenu(),
-		{ID: s.id("update", s.runUpdate), Label: labelUpdate},
+		host.Item{ID: s.id("update", s.runUpdate), Label: labelUpdate},
 		sep,
-		{ID: s.id("login", s.toggleLogin), Label: labelLogin, Checkable: true, Checked: s.autostart},
-		{ID: s.id("doctor", s.runDoctor), Label: labelDoctor},
-	}})
+		host.Item{ID: s.id("login", s.toggleLogin), Label: labelLogin, Checkable: true, Checked: s.autostart},
+		host.Item{ID: s.id("doctor", s.runDoctor), Label: labelDoctor},
+	)
+	items = append(items, host.Item{Label: labelSettings, Children: settings})
 	items = append(items, sep, host.Item{ID: s.id("quit", s.quit), Label: labelQuit})
 	return items
 }
