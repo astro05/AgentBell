@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: MIT
+
+package focus
+
+import (
+	"context"
+	"errors"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/astro05/AgentBell/internal/alert"
+	"github.com/astro05/AgentBell/internal/platform"
+)
+
+// fakeMachine is a System whose programs and native calls record what they get. A program whose
+// name is in fail exits 1; with hang, every program runs until its deadline.
+type fakeMachine struct {
+	mu    sync.Mutex
+	calls [][]string
+	took  []time.Duration
+	fail  map[string]bool
+	hang  bool
+	env   map[string]string
+}
+
+func (f *fakeMachine) system(goos string) System {
+	return System{
+		GOOS:   goos,
+		Getenv: func(k string) string { return f.env[k] },
+		LookPath: func(name string) (string, error) {
+			if strings.HasPrefix(name, "/") {
+				return name, nil
+			}
+			return "/fake/" + name, nil
+		},
+		Run: func(ctx context.Context, argv []string) (string, error) {
+			start := time.Now()
+			f.record(argv)
+			defer func() {
+				f.mu.Lock()
+				f.took = append(f.took, time.Since(start))
+				f.mu.Unlock()
+			}()
+			if f.hang {
+				<-ctx.Done()
+				return "", ctx.Err()
+			}
+			if f.fail[path.Base(argv[0])] {
+				return "", errors.New(path.Base(argv[0]) + " exited with 1")
+			}
+			if path.Base(argv[0]) == "wmctrl" && slices.Equal(argv[1:], []string{"-lp"}) {
+				return "0x04000007  0 4242 host Terminal\n", nil
+			}
+			return "", nil
+		},
+		Native: fakeNative{f},
+	}
+}
+
+func (f *fakeMachine) record(argv []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, argv)
+}
+
+// fakeNative records the native calls as argv-like lists.
+type fakeNative struct{ f *fakeMachine }
+
+func (n fakeNative) call(argv ...string) error {
+	n.f.record(argv)
+	if n.f.fail[argv[0]] {
+		return errors.New(argv[0] + " failed")
+	}
+	return nil
+}
+
+func (n fakeNative) consoleWindow(pids []int) error {
+	return n.call("native:consoleWindow", fmtInts(pids))
+}
+func (n fakeNative) appWindow(exe string, pids []int) error {
+	return n.call("native:appWindow", exe, fmtInts(pids))
+}
+func (n fakeNative) konsole(service, session string) error {
+	return n.call("native:konsole", service, session)
+}
+
+func fmtInts(v []int) string {
+	var s []string
+	for _, i := range v {
+		s = append(s, strconv.Itoa(i))
+	}
+	return strings.Join(s, ",")
+}
+
+// session is a Session of terminal, whose Agent is pid 4242 under a shell 4241 and chain.
+func session(terminal string, ids map[string]string, chain ...string) alert.Session {
+	s := alert.Session{Terminal: terminal, Folder: "/home/ada/shop"}
+	s.Focus.Agent = platform.Proc{PID: 4242, Exe: "/usr/bin/node"}
+	s.Focus.Chain = []platform.Proc{{PID: 4241, Exe: "/bin/bash"}}
+	for i, exe := range chain {
+		s.Focus.Chain = append(s.Focus.Chain, platform.Proc{PID: 5000 + i, Exe: exe})
+	}
+	s.Focus.IDs = ids
+	return s
+}
+
+func TestGoTo(t *testing.T) {
+	t.Run("SPEC-Tray-001-AC-13 each method gets the Session's values as argv, falls through, and keeps its deadlines", func(t *testing.T) {
+		x11 := map[string]string{"DISPLAY": ":0"}
+		cases := []struct {
+			name   string
+			goos   string
+			env    map[string]string
+			s      alert.Session
+			calls  [][]string
+			level  Level
+			method string
+		}{
+			{"console window", "windows", nil, session("", nil),
+				[][]string{{"native:consoleWindow", "4242,4241"}}, LevelPane, "console-window"},
+			{"Windows Terminal", "windows", nil, session("Windows Terminal", nil),
+				[][]string{{"native:appWindow", "windowsterminal", "4242,4241"}}, LevelApp, "windows-terminal"},
+			{"VS Code", "linux", nil, session("VS Code", nil, "/usr/share/cursor/cursor"),
+				[][]string{{"/fake/cursor", "/home/ada/shop"}}, LevelWindow, "editor-cli"},
+			{"JetBrains", "linux", nil, session("JetBrains", nil, "/opt/goland/bin/goland"),
+				[][]string{{"/opt/goland/bin/goland", "/home/ada/shop"}}, LevelWindow, "jetbrains-launcher"},
+			{"WezTerm", "darwin", nil, session("WezTerm", map[string]string{"WEZTERM_PANE": "7"}),
+				[][]string{{"/fake/wezterm", "cli", "activate-pane", "--pane-id", "7"}, {"/fake/open", "-a", "WezTerm"}}, LevelPane, "wezterm-cli"},
+			{"kitty", "linux", nil, session("kitty", map[string]string{"KITTY_WINDOW_ID": "3"}),
+				[][]string{{"/fake/kitty", "@", "focus-window", "--match", "id:3"}}, LevelPane, "kitty-remote"},
+			{"tmux", "darwin", nil, session("tmux", map[string]string{"TMUX_PANE": "%5"}, "/usr/bin/tmux", "/Applications/iTerm.app/Contents/MacOS/iTerm2"),
+				[][]string{{"/fake/tmux", "select-window", "-t", "%5"}, {"/fake/tmux", "select-pane", "-t", "%5"}, {"/fake/open", "-a", "iTerm"}}, LevelPane, "tmux"},
+			{"Konsole", "linux", nil, session("Konsole", map[string]string{"KONSOLE_DBUS_SERVICE": ":1.42", "KONSOLE_DBUS_SESSION": "/Sessions/2"}),
+				[][]string{{"native:konsole", ":1.42", "/Sessions/2"}}, LevelPane, "konsole-dbus"},
+			{"X11 window id", "linux", x11, session("GNOME Terminal", map[string]string{"WINDOWID": "0x04000007"}),
+				[][]string{{"/fake/xdotool", "windowactivate", "0x04000007"}}, LevelWindow, "xdotool"},
+			{"X11 by pid", "linux", x11, session("GNOME Terminal", nil),
+				[][]string{{"/fake/wmctrl", "-lp"}, {"/fake/wmctrl", "-i", "-a", "0x04000007"}}, LevelWindow, "wmctrl-pid"},
+			{"sway", "linux", map[string]string{"SWAYSOCK": "/run/sway"}, session("foot", nil),
+				[][]string{{"/fake/swaymsg", "[pid=4242]", "focus"}}, LevelWindow, "swaymsg"},
+			{"Hyprland", "linux", map[string]string{"HYPRLAND_INSTANCE_SIGNATURE": "x"}, session("foot", nil),
+				[][]string{{"/fake/hyprctl", "dispatch", "focuswindow", "pid:4242"}}, LevelWindow, "hyprctl"},
+			{"macOS app", "darwin", nil, session("Ghostty", nil),
+				[][]string{{"/fake/open", "-a", "Ghostty"}}, LevelApp, "open-app"},
+		}
+		for _, c := range cases {
+			t.Run(c.name, func(t *testing.T) {
+				f := &fakeMachine{env: c.env}
+				r := f.system(c.goos).GoTo(t.Context(), c.s)
+				if r.Level != c.level || r.Method != c.method {
+					t.Fatalf("got %s by %q, want %s by %q", r.Level, r.Method, c.level, c.method)
+				}
+				if !slices.EqualFunc(f.calls, c.calls, slices.Equal) {
+					t.Fatalf("calls %q, want %q", f.calls, c.calls)
+				}
+			})
+		}
+
+		t.Run("the next method when one fails, none when all do", func(t *testing.T) {
+			s := session("GNOME Terminal", map[string]string{"WINDOWID": "0x04000007"})
+			f := &fakeMachine{env: x11, fail: map[string]bool{"xdotool": true}}
+			if r := f.system("linux").GoTo(t.Context(), s); r.Level != LevelWindow || r.Method != "wmctrl" {
+				t.Fatalf("got %+v", r)
+			}
+			f = &fakeMachine{env: x11, fail: map[string]bool{"xdotool": true, "wmctrl": true}}
+			r := f.system("linux").GoTo(t.Context(), s)
+			if r.Level != LevelNone || r.Method != "" || r.Reason == "" {
+				t.Fatalf("got %+v", r)
+			}
+		})
+
+		t.Run("programs that hang", func(t *testing.T) {
+			s := session("GNOME Terminal", map[string]string{"WINDOWID": "0x04000007"})
+			f := &fakeMachine{env: x11, hang: true}
+			start := time.Now()
+			r := f.system("linux").GoTo(t.Context(), s)
+			all := time.Since(start)
+			if r.Level != LevelNone {
+				t.Fatalf("got %+v", r)
+			}
+			if all > allWait+500*time.Millisecond {
+				t.Fatalf("GoTo took %v", all)
+			}
+			for _, d := range f.took {
+				if d > callWait+500*time.Millisecond {
+					t.Fatalf("a call took %v", d)
+				}
+			}
+		})
+	})
+
+	t.Run("SPEC-Tray-001-AC-16 Terminal.app and iTerm2 get the fixed script and the tty, then open -a", func(t *testing.T) {
+		for _, c := range []struct{ terminal, tty, script, method, app string }{
+			{"Terminal", "/dev/ttys003", terminalScript, "osascript-terminal", "Terminal"},
+			{"iTerm", "/dev/ttys004", iTermScript, "osascript-iterm", "iTerm"},
+		} {
+			s := session(c.terminal, nil)
+			s.Focus.TTY = c.tty
+			f := &fakeMachine{}
+			r := f.system("darwin").GoTo(t.Context(), s)
+			want := [][]string{{"/fake/osascript", "-e", c.script, c.tty}}
+			if r.Level != LevelPane || r.Method != c.method || !slices.EqualFunc(f.calls, want, slices.Equal) {
+				t.Fatalf("%s: got %+v, calls %q", c.terminal, r, f.calls)
+			}
+
+			// Automation refused: osascript exits 1, and the app comes forward.
+			f = &fakeMachine{fail: map[string]bool{"osascript": true}}
+			r = f.system("darwin").GoTo(t.Context(), s)
+			want = append(want, []string{"/fake/open", "-a", c.app})
+			if r.Level != LevelApp || r.Method != "open-app" || !slices.EqualFunc(f.calls, want, slices.Equal) {
+				t.Fatalf("%s refused: got %+v, calls %q", c.terminal, r, f.calls)
+			}
+		}
+	})
+}

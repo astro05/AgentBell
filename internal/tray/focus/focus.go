@@ -1,0 +1,446 @@
+// SPDX-License-Identifier: MIT
+
+// Package focus brings an Agent's pane, window or app to the front: the Go to methods of each OS
+// and terminal (SPEC-Tray-001 §3.1 "Go to methods"). Every program it starts runs with a deadline
+// and gets its values as argv elements (INV-04).
+package focus
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/astro05/AgentBell/internal/alert"
+	"github.com/astro05/AgentBell/internal/platform"
+)
+
+// Level is how far Go to got.
+type Level string
+
+// The levels of Go to.
+const (
+	LevelPane   Level = "pane"   // the exact pane or tab
+	LevelWindow Level = "window" // the right window of the terminal or editor
+	LevelApp    Level = "app"    // the terminal or editor app, its last used window
+	LevelNone   Level = "none"   // nothing came to the front
+)
+
+// Result is what Go to reached.
+type Result struct {
+	Level  Level
+	Method string // the method that succeeded, e.g. "wezterm-cli"; "" for none
+	Hint   string // one line for the user when Level is below pane
+	Reason string // why nothing came to the front (Level none); "" otherwise
+}
+
+// The deadlines of INV-04.
+const (
+	callWait = 2 * time.Second
+	allWait  = 5 * time.Second
+)
+
+// System is what Go to uses of the machine; tests give their own.
+type System struct {
+	GOOS     string
+	Getenv   func(string) string                                      // the Tray's own environment (X11, sway, Hyprland)
+	LookPath func(string) (string, error)                             // finds a program
+	Run      func(ctx context.Context, argv []string) (string, error) // runs a program to its end and returns its stdout; non-zero exit is an error
+	Native   native                                                   // the OS's own calls (Windows windows, Konsole's D-Bus)
+}
+
+// native is what a method can't do by running a program.
+type native interface {
+	// consoleWindow brings the classic console window of one of pids to the front: restored
+	// when minimised, then made the foreground window.
+	consoleWindow(pids []int) error
+	// appWindow brings the top-level window of exe (by executable name), owned by one of pids,
+	// else its most recent one, to the front.
+	appWindow(exe string, pids []int) error
+	// konsole makes the Konsole session the current one in its window.
+	konsole(service, session string) error
+}
+
+// errNotHere is a method that doesn't apply on this machine.
+var errNotHere = errors.New("not available here")
+
+// Default is the System of this machine.
+func Default(getenv func(string) string) System {
+	return System{
+		GOOS:     runtime.GOOS,
+		Getenv:   getenv,
+		LookPath: exec.LookPath,
+		Run: func(ctx context.Context, argv []string) (string, error) {
+			var out strings.Builder
+			code, err := platform.RunBounded(ctx, argv, platform.RunOptions{Stdout: &limited{w: &out, n: 1 << 20}})
+			if err == nil && code != 0 {
+				err = errors.New(filepath.Base(argv[0]) + " exited with " + strconv.Itoa(code))
+			}
+			return out.String(), err
+		},
+		Native: nativeCalls{},
+	}
+}
+
+// GoTo brings the Session's pane, window or app to the front (D7): its methods in order, the
+// first that succeeds giving the level. It never takes longer than 5 s.
+func GoTo(ctx context.Context, getenv func(string) string, s alert.Session) Result {
+	return Default(getenv).GoTo(ctx, s)
+}
+
+// method is one row of Go to methods for one Session.
+type method struct {
+	name  string
+	level Level
+	try   func(ctx context.Context) error
+}
+
+// GoTo runs s's methods (D7).
+func (sys System) GoTo(ctx context.Context, s alert.Session) Result {
+	ctx, cancel := context.WithTimeout(ctx, allWait)
+	defer cancel()
+	reason := "no method fits this terminal"
+	for _, m := range sys.methods(s) {
+		if ctx.Err() != nil {
+			reason = "it took too long"
+			break
+		}
+		err := m.try(ctx)
+		if err == nil {
+			return Result{Level: m.level, Method: m.name, Hint: hintOf(m.level, s)}
+		}
+		if !errors.Is(err, errNotHere) {
+			reason = err.Error()
+		}
+	}
+	return Result{Level: LevelNone, Hint: "can't bring forward", Reason: reason}
+}
+
+// hintOf is the line for the user when Go to reached less than the pane.
+func hintOf(l Level, s alert.Session) string {
+	switch l {
+	case LevelWindow:
+		if s.Terminal == "VS Code" || s.Terminal == "JetBrains" {
+			return "opens the " + s.Terminal + " window, not the terminal tab"
+		}
+		return "brings the window forward, not the tab"
+	case LevelApp:
+		return "brings the app forward; find the tab yourself"
+	}
+	return ""
+}
+
+// run runs argv with the deadline of one call.
+func (sys System) run(ctx context.Context, argv ...string) error {
+	_, err := sys.output(ctx, argv...)
+	return err
+}
+
+// output runs argv with the deadline of one call, and returns what it printed.
+func (sys System) output(ctx context.Context, argv ...string) (string, error) {
+	path, err := sys.LookPath(argv[0])
+	if err != nil {
+		return "", errNotHere
+	}
+	ctx, cancel := context.WithTimeout(ctx, callWait)
+	defer cancel()
+	return sys.Run(ctx, append([]string{path}, argv[1:]...))
+}
+
+// limited writes the first n bytes to w and drops the rest.
+type limited struct {
+	w io.Writer
+	n int
+}
+
+func (l *limited) Write(p []byte) (int, error) {
+	if l.n > 0 {
+		k := min(l.n, len(p))
+		l.n -= k
+		_, _ = l.w.Write(p[:k])
+	}
+	return len(p), nil
+}
+
+// pids are the process ids of the Session's chain, the Agent first.
+func pids(s alert.Session) []int {
+	var out []int
+	if s.Focus.Agent.PID > 0 {
+		out = append(out, s.Focus.Agent.PID)
+	}
+	for _, p := range s.Focus.Chain {
+		if !slices.Contains(out, p.PID) {
+			out = append(out, p.PID)
+		}
+	}
+	return out
+}
+
+// exeName is a process's executable name, lower-case, without a folder or ".exe".
+func exeName(exe string) string {
+	base := exe
+	if i := strings.LastIndexAny(base, `/\`); i >= 0 {
+		base = base[i+1:]
+	}
+	return strings.TrimSuffix(strings.ToLower(base), ".exe")
+}
+
+// inChain finds the first process of the chain whose executable name is one of names.
+func inChain(s alert.Session, names ...string) (platform.Proc, bool) {
+	for _, p := range s.Focus.Chain {
+		if slices.Contains(names, exeName(p.Exe)) {
+			return p, true
+		}
+	}
+	return platform.Proc{}, false
+}
+
+// editors are VS Code and its forks, by the executable name of their command.
+var editors = []string{"code", "cursor", "windsurf", "code-insiders"}
+
+// jetBrains are the launchers of the JetBrains IDEs.
+var jetBrains = []string{"idea", "idea64", "pycharm", "pycharm64", "goland", "goland64", "webstorm", "webstorm64",
+	"clion", "clion64", "rider", "rider64", "phpstorm", "phpstorm64", "rubymine", "rubymine64", "datagrip", "datagrip64", "studio", "studio64"}
+
+// macApps are the apps of the Terminal apps table, as `open -a` names them.
+var macApps = map[string]string{
+	"Terminal": "Terminal", "iTerm": "iTerm", "WezTerm": "WezTerm", "Ghostty": "Ghostty", "Warp": "Warp",
+	"kitty": "kitty", "Alacritty": "Alacritty", "VS Code": "Visual Studio Code", "tmux": "",
+}
+
+// The AppleScripts of Terminal.app and iTerm2: fixed, the tty comes as argv (INV-04).
+const (
+	terminalScript = `on run argv
+	set wanted to item 1 of argv
+	tell application "Terminal"
+		repeat with w in windows
+			repeat with t in tabs of w
+				if tty of t is wanted then
+					set selected of t to true
+					set index of w to 1
+					activate
+					return
+				end if
+			end repeat
+		end repeat
+	end tell
+	error "no tab has that tty"
+end run`
+	iTermScript = `on run argv
+	set wanted to item 1 of argv
+	tell application "iTerm"
+		repeat with w in windows
+			repeat with t in tabs of w
+				repeat with s in sessions of t
+					if tty of s is wanted then
+						select w
+						select t
+						select s
+						activate
+						return
+					end if
+				end repeat
+			end repeat
+		end repeat
+	end tell
+	error "no session has that tty"
+end run`
+)
+
+// methods lists the Go to methods for s, in order: those of its terminal, then those of any.
+func (sys System) methods(s alert.Session) []method {
+	var ms []method
+	add := func(name string, level Level, try func(ctx context.Context) error) {
+		ms = append(ms, method{name, level, try})
+	}
+	id := func(name string) string { return s.Focus.IDs[name] }
+	chain := pids(s)
+
+	// The front of the terminal app, after a method that picked its pane.
+	appFront := func(ctx context.Context, app, exe string) {
+		switch sys.GOOS {
+		case "darwin":
+			_ = sys.run(ctx, "open", "-a", app)
+		case "windows":
+			_ = sys.Native.appWindow(exe, chain)
+		}
+	}
+
+	switch s.Terminal {
+	case "":
+		if sys.GOOS == "windows" {
+			add("console-window", LevelPane, func(context.Context) error { return sys.Native.consoleWindow(chain) })
+		}
+	case "Windows Terminal":
+		if sys.GOOS == "windows" {
+			add("windows-terminal", LevelApp, func(context.Context) error {
+				return sys.Native.appWindow("windowsterminal", chain)
+			})
+		}
+	case "VS Code":
+		add("editor-cli", LevelWindow, func(ctx context.Context) error {
+			if s.Folder == "" {
+				return errNotHere
+			}
+			name := "code"
+			if p, ok := inChain(s, editors...); ok {
+				name = exeName(p.Exe)
+			}
+			return sys.run(ctx, name, s.Folder)
+		})
+	case "JetBrains":
+		add("jetbrains-launcher", LevelWindow, func(ctx context.Context) error {
+			p, ok := inChain(s, jetBrains...)
+			if !ok || s.Folder == "" {
+				return errNotHere
+			}
+			launcher := exeName(p.Exe)
+			if strings.ContainsAny(p.Exe, `/\`) {
+				launcher = p.Exe // the IDE's own launcher, by its path
+			}
+			return sys.run(ctx, launcher, s.Folder)
+		})
+	case "WezTerm":
+		if pane := id("WEZTERM_PANE"); pane != "" {
+			add("wezterm-cli", LevelPane, func(ctx context.Context) error {
+				if err := sys.run(ctx, "wezterm", "cli", "activate-pane", "--pane-id", pane); err != nil {
+					return err
+				}
+				appFront(ctx, "WezTerm", "wezterm-gui")
+				return nil
+			})
+		}
+	case "kitty":
+		if win := id("KITTY_WINDOW_ID"); win != "" {
+			add("kitty-remote", LevelPane, func(ctx context.Context) error {
+				if err := sys.run(ctx, "kitty", "@", "focus-window", "--match", "id:"+win); err != nil {
+					return err
+				}
+				appFront(ctx, "kitty", "kitty")
+				return nil
+			})
+		}
+	case "tmux":
+		if pane := id("TMUX_PANE"); pane != "" {
+			add("tmux", LevelPane, func(ctx context.Context) error {
+				if err := sys.run(ctx, "tmux", "select-window", "-t", pane); err != nil {
+					return err
+				}
+				if err := sys.run(ctx, "tmux", "select-pane", "-t", pane); err != nil {
+					return err
+				}
+				// The terminal tmux runs in: the chain above the tmux client.
+				if sys.GOOS == "darwin" {
+					for _, p := range s.Focus.Chain {
+						if app := terminalOf(p.Exe); app != "" {
+							_ = sys.run(ctx, "open", "-a", app)
+							break
+						}
+					}
+				}
+				return nil
+			})
+		}
+	case "Terminal", "iTerm":
+		if sys.GOOS == "darwin" && s.Focus.TTY != "" {
+			script, name := terminalScript, "osascript-terminal"
+			if s.Terminal == "iTerm" {
+				script, name = iTermScript, "osascript-iterm"
+			}
+			add(name, LevelPane, func(ctx context.Context) error {
+				return sys.run(ctx, "osascript", "-e", script, s.Focus.TTY)
+			})
+		}
+	case "Konsole":
+		if sys.GOOS == "linux" {
+			if service, session := id("KONSOLE_DBUS_SERVICE"), id("KONSOLE_DBUS_SESSION"); service != "" && session != "" {
+				add("konsole-dbus", LevelPane, func(context.Context) error { return sys.Native.konsole(service, session) })
+			}
+		}
+	}
+
+	// The rows for any terminal.
+	switch sys.GOOS {
+	case "darwin":
+		if app := macApps[s.Terminal]; app != "" {
+			add("open-app", LevelApp, func(ctx context.Context) error { return sys.run(ctx, "open", "-a", app) })
+		}
+	case "linux":
+		getenv := sys.Getenv
+		if getenv("DISPLAY") != "" && getenv("WAYLAND_DISPLAY") == "" {
+			if win := id("WINDOWID"); win != "" {
+				add("xdotool", LevelWindow, func(ctx context.Context) error { return sys.run(ctx, "xdotool", "windowactivate", win) })
+				add("wmctrl", LevelWindow, func(ctx context.Context) error { return sys.run(ctx, "wmctrl", "-i", "-a", win) })
+			}
+			add("wmctrl-pid", LevelWindow, func(ctx context.Context) error { return sys.wmctrlByPID(ctx, chain) })
+		}
+		if getenv("SWAYSOCK") != "" {
+			add("swaymsg", LevelWindow, func(ctx context.Context) error {
+				return firstOf(chain, func(pid int) error {
+					return sys.run(ctx, "swaymsg", "[pid="+strconv.Itoa(pid)+"]", "focus")
+				})
+			})
+		}
+		if getenv("HYPRLAND_INSTANCE_SIGNATURE") != "" {
+			add("hyprctl", LevelWindow, func(ctx context.Context) error {
+				return firstOf(chain, func(pid int) error {
+					return sys.run(ctx, "hyprctl", "dispatch", "focuswindow", "pid:"+strconv.Itoa(pid))
+				})
+			})
+		}
+	}
+	return ms
+}
+
+// firstOf tries each pid, nearest first, until one works.
+func firstOf(chain []int, try func(pid int) error) error {
+	err := errNotHere
+	for _, pid := range chain {
+		if err = try(pid); err == nil {
+			return nil
+		}
+	}
+	return err
+}
+
+// wmctrlByPID finds the window whose _NET_WM_PID is in the chain (wmctrl -lp) and raises it.
+func (sys System) wmctrlByPID(ctx context.Context, chain []int) error {
+	out, err := sys.output(ctx, "wmctrl", "-lp")
+	if err != nil {
+		return err
+	}
+	for _, pid := range chain {
+		for _, line := range strings.Split(out, "\n") {
+			f := strings.Fields(line)
+			if len(f) >= 3 && f[2] == strconv.Itoa(pid) {
+				return sys.run(ctx, "wmctrl", "-i", "-a", f[0])
+			}
+		}
+	}
+	return errors.New("no window of the agent's processes")
+}
+
+// terminalOf is the macOS app of a terminal's executable, for tmux's client; "" when not one.
+func terminalOf(exe string) string {
+	switch exeName(exe) {
+	case "terminal":
+		return "Terminal"
+	case "iterm2":
+		return "iTerm"
+	case "wezterm-gui", "wezterm":
+		return "WezTerm"
+	case "kitty":
+		return "kitty"
+	case "alacritty":
+		return "Alacritty"
+	case "ghostty":
+		return "Ghostty"
+	}
+	return ""
+}
