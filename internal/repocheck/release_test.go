@@ -148,6 +148,17 @@ func TestReleaseWorkflow(t *testing.T) {
 		}
 	})
 
+	t.Run("SPEC-Distribution-001-AC-46 GoReleaser builds the version of the pushed tag, not another tag on the same commit", func(t *testing.T) {
+		steps := release.Jobs["release"].Steps
+		i := slices.IndexFunc(steps, func(s step) bool { return strings.HasPrefix(s.Uses, "goreleaser/goreleaser-action@") })
+		if i < 0 {
+			t.Fatal("release.yml's release job has no goreleaser step")
+		}
+		if got := steps[i].Env["GORELEASER_CURRENT_TAG"]; got != "${{ github.ref_name }}" {
+			t.Errorf("the goreleaser step's GORELEASER_CURRENT_TAG is %q; want ${{ github.ref_name }}", got)
+		}
+	})
+
 	t.Run("SPEC-Distribution-001-AC-26 no secret, publishing in the environment release, and no package channel", func(t *testing.T) {
 		root := repoRoot(t)
 		workflows, err := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.yml"))

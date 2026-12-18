@@ -75,6 +75,10 @@ jobs:
         uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
       - name: goreleaser (builds into dist/, publishes nothing)
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        env:
+          # The version is the pushed tag: with two tags on one commit (v1.2.0 and v1.2.0-rc.1)
+          # GoReleaser would otherwise pick either (SPEC-Distribution-001 D22).
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
         with:
           distribution: goreleaser
           version: v2.20.5
@@ -97,5 +101,13 @@ jobs:
         run: |
           set -- --verify-tag --title "AgentBell $TAG"
           case "$TAG" in *-*) set -- "$@" --prerelease ;; esac
-          if [ -s dist/CHANGELOG.md ]; then set -- "$@" --notes-file dist/CHANGELOG.md; else set -- "$@" --generate-notes; fi
+          # The notes: a release's own header, for it and its release candidates (D20), then the
+          # changelog GoReleaser wrote.
+          header=".github/release-notes/${TAG%%-*}.md"
+          if [ -f "$header" ] || [ -s dist/CHANGELOG.md ]; then
+            { if [ -f "$header" ]; then cat "$header"; echo; fi; if [ -s dist/CHANGELOG.md ]; then cat dist/CHANGELOG.md; fi; } > "$RUNNER_TEMP/notes.md"
+            set -- "$@" --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            set -- "$@" --generate-notes
+          fi
           gh release create "$TAG" "$@" dist/*.tar.gz dist/*.zip dist/checksums.txt dist/checksums.txt.sigstore.json dist/*.sbom.json

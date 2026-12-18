@@ -58,9 +58,13 @@ func TestDocs(t *testing.T) {
 		if m := lacking(readme["Update"], "go back to a version without the tray", "agentbell uninstall --all", "with the newer version first"); len(m) > 0 {
 			t.Errorf("README.md Update lacks %q", m)
 		}
-		config := readFile(t, ".goreleaser.yaml")
-		if m := lacking(config, "header: |", "(eq .Major 1) (eq .Minor 2) (eq .Patch 0)", "`agentbell tray`", "opt-in", "`agentbell uninstall --all` with this version first"); len(m) > 0 {
-			t.Errorf(".goreleaser.yaml's release header lacks %q", m)
+		// The first release with the Tray that users get: v1.2.1 (v1.2.0 was published as
+		// 1.2.0-rc.1 and withdrawn to a pre-release). Its header goes above the changelog.
+		if m := lacking(readFile(t, ".github/release-notes/v1.2.1.md"), "`agentbell tray`", "opt-in", "`agentbell uninstall --all` with this version first"); len(m) > 0 {
+			t.Errorf(".github/release-notes/v1.2.1.md lacks %q", m)
+		}
+		if m := lacking(readFile(t, ".github/workflows/release.yml"), `header=".github/release-notes/${TAG%%-*}.md"`, `cat "$header"`, "cat dist/CHANGELOG.md", "--notes-file"); len(m) > 0 {
+			t.Errorf("release.yml doesn't put the release's header above the changelog: lacks %q", m)
 		}
 	})
 
