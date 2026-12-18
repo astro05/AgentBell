@@ -12,6 +12,7 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 // New returns the tray of this OS: the notification area.
@@ -56,15 +57,16 @@ var (
 
 // The messages, flags and metrics used here.
 const (
-	wmDestroy     = 0x0002
-	wmClose       = 0x0010
-	wmNull        = 0x0000
-	wmApp         = 0x8000
-	wmTrayIcon    = wmApp + 1 // the icon's callback message
-	wmShow        = wmApp + 2 // Show was called
-	wmLButtonUp   = 0x0202
-	wmRButtonUp   = 0x0205
-	wmContextMenu = 0x007B
+	wmDestroy       = 0x0002
+	wmClose         = 0x0010
+	wmNull          = 0x0000
+	wmApp           = 0x8000
+	wmTrayIcon      = wmApp + 1 // the icon's callback message
+	wmShow          = wmApp + 2 // Show was called
+	wmLButtonUp     = 0x0202
+	wmRButtonUp     = 0x0205
+	wmContextMenu   = 0x007B
+	wmSettingChange = 0x001A
 
 	nimAdd    = 0
 	nimModify = 1
@@ -193,8 +195,9 @@ type winHost struct {
 	look    Look
 	ev      Events
 	hwnd    windows.HWND
-	icon    windows.Handle
-	created uint32 // the TaskbarCreated message: Explorer restarted, the icon must be added again
+	icons   map[uint32]windows.Handle // the handle each icon shows, by uID: 1 the bell, 2.. the counts
+	counts  int                       // how many count icons are in the notification area
+	created uint32                    // the TaskbarCreated message: Explorer restarted, the icons must be added again
 }
 
 var (
@@ -245,7 +248,7 @@ func (h *winHost) Run(ctx context.Context, look Look, ev Events, ready func()) e
 	// At login Explorer may not have its notification area yet: try for 10 s.
 	var added bool
 	for range 20 {
-		if added = h.notify(nimAdd); added {
+		if added = h.notify(true); added {
 			break
 		}
 		time.Sleep(500 * time.Millisecond)
@@ -255,7 +258,7 @@ func (h *winHost) Run(ctx context.Context, look Look, ev Events, ready func()) e
 		return &Unavailable{Reason: "the notification area refused the icon"}
 	}
 	ready()
-	go promoteSoon(1)
+	go promoteSoon(1, 2, 3, 4)
 
 	stop := context.AfterFunc(ctx, func() { _, _, _ = pPostMessage.Call(hwnd, wmClose, 0, 0) })
 	defer stop()
@@ -271,20 +274,51 @@ func (h *winHost) Run(ctx context.Context, look Look, ev Events, ready func()) e
 	return nil
 }
 
-// notify adds (nimAdd) or updates (nimModify) the icon with the current look.
-func (h *winHost) notify(op uintptr) bool {
+// notify adds (add) or updates the icons with the current look: the bell (uID 1), then a count
+// icon per look.Counts (uIDs 2..), removing count icons the look no longer has. It reports
+// whether the bell was shown.
+func (h *winHost) notify(add bool) bool {
 	h.mu.Lock()
 	look := h.look
 	h.mu.Unlock()
-	size := 16
-	if s, _, _ := pGetSystemMetrics.Call(smCxSmIcon); s > 0 {
-		size = int(s)
+	size := smallIcon()
+	img := look.Icon
+	if look.Glyph != nil {
+		light := lightTaskbar()
+		img = func(size int) *image.NRGBA { return look.Glyph(size, light) }
 	}
-	icon := hicon(look.Icon(size))
-	nid := notifyIconData{HWnd: h.hwnd, UID: 1, UFlags: nifMessage | nifIcon | nifTip | nifShowTip, UCallbackMessage: wmTrayIcon, HIcon: icon}
+	ok := h.set(add, 1, img(size), look.Tooltip)
+	if !ok {
+		return false
+	}
+	// The notification area puts a new icon left of those it has, and then keeps each icon's
+	// place: the last count gets uID 2 and is added first, the first count the highest uID, so
+	// the counts read in their order, left to right, next to the bell.
+	n := len(look.Counts)
+	for i := n - 1; i >= 0; i-- {
+		c, uid := look.Counts[i], uint32(2+n-1-i)
+		if !h.set(add || i >= h.counts, uid, c.Icon(size), c.Tooltip) && !add {
+			h.set(true, uid, c.Icon(size), c.Tooltip) // Explorer lost it: add it again
+		}
+	}
+	for i := len(look.Counts); i < h.counts; i++ {
+		h.drop(uint32(2 + i))
+	}
+	h.counts = len(look.Counts)
+	return true
+}
+
+// set adds (add) or updates the icon uid with img and tip.
+func (h *winHost) set(add bool, uid uint32, img *image.NRGBA, tip string) bool {
+	op := uintptr(nimModify)
+	if add {
+		op = nimAdd
+	}
+	icon := hicon(img)
+	nid := notifyIconData{HWnd: h.hwnd, UID: uid, UFlags: nifMessage | nifIcon | nifTip | nifShowTip, UCallbackMessage: wmTrayIcon, HIcon: icon}
 	nid.CbSize = uint32(unsafe.Sizeof(nid))
-	tip, _ := windows.UTF16FromString(look.Tooltip)
-	copy(nid.SzTip[:len(nid.SzTip)-1], tip)
+	t, _ := windows.UTF16FromString(tip)
+	copy(nid.SzTip[:len(nid.SzTip)-1], t)
 	r, _, _ := pShellNotifyIcon.Call(op, uintptr(unsafe.Pointer(&nid)))
 	if r == 0 {
 		if icon != 0 {
@@ -292,21 +326,45 @@ func (h *winHost) notify(op uintptr) bool {
 		}
 		return false
 	}
-	if h.icon != 0 {
-		_, _, _ = pDestroyIcon.Call(uintptr(h.icon))
+	if h.icons == nil {
+		h.icons = map[uint32]windows.Handle{}
 	}
-	h.icon = icon
+	if old := h.icons[uid]; old != 0 {
+		_, _, _ = pDestroyIcon.Call(uintptr(old))
+	}
+	h.icons[uid] = icon
 	return true
 }
 
-func (h *winHost) remove() {
-	nid := notifyIconData{HWnd: h.hwnd, UID: 1}
+// drop removes the icon uid.
+func (h *winHost) drop(uid uint32) {
+	nid := notifyIconData{HWnd: h.hwnd, UID: uid}
 	nid.CbSize = uint32(unsafe.Sizeof(nid))
 	_, _, _ = pShellNotifyIcon.Call(nimDelete, uintptr(unsafe.Pointer(&nid)))
-	if h.icon != 0 {
-		_, _, _ = pDestroyIcon.Call(uintptr(h.icon))
-		h.icon = 0
+	if old := h.icons[uid]; old != 0 {
+		_, _, _ = pDestroyIcon.Call(uintptr(old))
+		delete(h.icons, uid)
 	}
+}
+
+func (h *winHost) remove() {
+	for i := h.counts - 1; i >= 0; i-- {
+		h.drop(uint32(2 + i))
+	}
+	h.counts = 0
+	h.drop(1)
+}
+
+// lightTaskbar reports whether the taskbar is light (Settings › Personalization › Colors:
+// Windows mode Light): the bell is drawn dark on it.
+func lightTaskbar() bool {
+	k, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, registry.QUERY_VALUE)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = k.Close() }()
+	v, _, err := k.GetIntegerValue("SystemUsesLightTheme")
+	return err == nil && v == 1
 }
 
 func wndProc(hwnd, message, wParam, lParam uintptr) uintptr {
@@ -319,11 +377,12 @@ func wndProc(hwnd, message, wParam, lParam uintptr) uintptr {
 			h.popup()
 		}
 		return 0
-	case message == wmShow:
-		h.notify(nimModify)
+	case message == wmShow, message == wmSettingChange: // a new look, or the theme may have changed
+		h.notify(false)
 		return 0
 	case h.created != 0 && uint32(message) == h.created:
-		h.notify(nimAdd)
+		h.counts = 0
+		h.notify(true)
 		return 0
 	case message == wmClose:
 		h.remove()

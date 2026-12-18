@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -61,9 +62,9 @@ func samePath(stored, exe string) bool {
 	return false
 }
 
-// promoteSoon runs promote for this program's icon for up to 10 s: Explorer writes the icon's
-// key a moment after the icon is added.
-func promoteSoon(uid uint32) {
+// promoteSoon runs promote for each of this program's icons (by uID) for up to 10 s: Explorer
+// writes an icon's key a moment after the icon is added.
+func promoteSoon(uids ...uint32) {
 	exe, err := os.Executable()
 	if err != nil {
 		return
@@ -72,7 +73,10 @@ func promoteSoon(uid uint32) {
 		exe = real
 	}
 	for range 10 {
-		if promote(registry.CURRENT_USER, iconSettings, exe, uid) {
+		uids = slices.DeleteFunc(uids, func(uid uint32) bool {
+			return promote(registry.CURRENT_USER, iconSettings, exe, uid)
+		})
+		if len(uids) == 0 {
 			return
 		}
 		time.Sleep(time.Second)

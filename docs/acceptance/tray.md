@@ -23,10 +23,10 @@ What to see is in SPEC-Tray-001: G2 for the icon, G3 for the Card, *Go to method
 |---|---|---|---|---|
 | A second `agentbell tray` says the tray is already running | | | | |
 | Idle, no agent working: grey bell, tooltip `AgentBell · no agents running` | | | | |
-| A prompt sent in project 1: blue bell, badge 1, the tooltip counts 1 running, within 2 s | | | | |
+| A prompt sent in project 1: green bell (Windows: green dot, running tile 1), badge 1, the tooltip counts 1 running, within 2 s | | | | |
 | A permission asked in project 2: amber bell, the tooltip counts 1 waiting, within 2 s | | | | |
 | The menu lists both, waiting first, each with its state dot (Windows, macOS), agent, project and time in its state | | | | |
-| Windows 11: the bell shows on the taskbar, not under the ^ arrow, the first time the tray starts | | | | |
+| Windows 11: the bell and the running, waiting and done tiles show on the taskbar, not under the ^ arrow, the first time the tray starts, the tiles in that order left to right; the bell is white on a dark taskbar and dark on a light one, and follows a switch of Windows mode | | | | |
 | Go to on project 1 (first terminal or editor): the level reached, and the row's hint | | | | |
 | Go to on project 2 (second terminal or editor): the level reached, and the row's hint | | | | |
 | Clicking a waiting notification goes to its agent (Windows; Linux: both rows; macOS: not clickable, NG4) | | | | |

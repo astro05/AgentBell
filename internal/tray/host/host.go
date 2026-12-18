@@ -28,10 +28,22 @@ type Item struct {
 
 // Look is everything the host shows.
 type Look struct {
-	Icon    func(size int) *image.NRGBA // the icon, badge drawn, in a size the OS asks for
-	Title   string                      // macOS: the text next to the icon (the waiting count)
+	Icon func(size int) *image.NRGBA // the icon, badge drawn, in a size the OS asks for
+	// Glyph is the icon as the Windows taskbar shows it, in colours that suit it (light: a light
+	// taskbar); nil: Icon (SPEC-Tray-001 D16).
+	Glyph func(size int, light bool) *image.NRGBA
+	// Counts are icons shown beside the icon, in order, where the host can (Windows: the
+	// running, waiting and done counts of D16); the others show none.
+	Counts  []Side
+	Title   string // macOS: the text next to the icon (the waiting count)
 	Tooltip string
 	Menu    []Item
+}
+
+// Side is an icon beside the main one, with its own tooltip; a click on it opens the menu.
+type Side struct {
+	Icon    func(size int) *image.NRGBA
+	Tooltip string
 }
 
 // Events are what the host tells the Tray.

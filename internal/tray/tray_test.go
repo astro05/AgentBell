@@ -456,7 +456,7 @@ func TestTrayCard(t *testing.T) {
 			c := it.Image(16).NRGBAAt(8, 8)
 			states = append(states, fmt.Sprintf("%02X%02X%02X", c.R, c.G, c.B))
 		}
-		if want := []string{"F5A623", "2F7BEA", "D93025", "2DA44E"}; !slices.Equal(states, want) {
+		if want := []string{"F5A623", "2DA44E", "D93025", "8A8A8A"}; !slices.Equal(states, want) {
 			t.Errorf("row dots %v; want waiting, running, error, done: %v", states, want)
 		}
 		if menu[0].Label != "AgentBell · 1 running · 1 waiting" {
@@ -478,6 +478,38 @@ func TestTrayCard(t *testing.T) {
 			if _, ok := m.host.item(path...); !ok {
 				t.Errorf("no menu item %q", path)
 			}
+		}
+	})
+
+	t.Run("SPEC-Tray-001-AC-28 the look has the running, waiting and done counts, and the bell for the taskbar", func(t *testing.T) {
+		m := newMachine(t)
+		now := time.Now()
+		for i := 1; i <= 25; i++ {
+			m.writeSession(t, keyOf(i), alert.EventWaiting, now.Add(-time.Duration(i)*time.Second), 0, 1)
+		}
+		m.writeSession(t, keyOf(30), alert.EventRunning, now, 0, 1)
+		m.writeSession(t, keyOf(31), alert.EventDone, now, 0, 1)
+		m.writeSession(t, keyOf(32), alert.EventError, now, 0, 1)
+		m.foreground(t)
+		m.waitFor(t, "the counts", func() bool {
+			return len(m.host.current().Counts) == 3 && m.host.current().Counts[1].Tooltip == "AgentBell · 25 waiting"
+		})
+		look := m.host.current()
+		var tips []string
+		for _, c := range look.Counts {
+			tips = append(tips, c.Tooltip)
+			if img := c.Icon(16); img == nil || img.Bounds().Dx() != 16 {
+				t.Errorf("%q: no 16-pixel icon", c.Tooltip)
+			}
+		}
+		if want := []string{"AgentBell · 1 running", "AgentBell · 25 waiting", "AgentBell · 2 done"}; !slices.Equal(tips, want) {
+			t.Errorf("counts %q; want %q", tips, want)
+		}
+		if look.Glyph == nil {
+			t.Fatal("no Glyph")
+		}
+		if img := look.Glyph(24, true); img.Bounds().Dx() != 24 {
+			t.Errorf("Glyph(24) is %v", img.Bounds())
 		}
 	})
 

@@ -308,14 +308,28 @@ func (s *state) look() host.Look {
 	if s.t.deps.GOOS == "darwin" {
 		title, badge = v.Badge, "" // on macOS the waiting count is the title (D12)
 	}
-	return host.Look{
+	look := host.Look{
 		Icon: func(size int) *image.NRGBA {
 			return icon.Image(st, muted, min(max(size, 8), 256), badge) // drawn in the size asked for
+		},
+		Glyph: func(size int, light bool) *image.NRGBA {
+			return icon.Glyph(st, muted, light, min(max(size, 8), 256))
 		},
 		Title:   title,
 		Tooltip: v.Tooltip,
 		Menu:    s.menu(s.env.Now()),
 	}
+	// The count icons beside the bell (D16): running, waiting, done, in that order.
+	for _, c := range []struct {
+		state string
+		n     int
+	}{{"running", len(v.Running) + v.More[0]}, {"waiting", len(v.Waiting) + v.More[1]}, {"done", len(v.Done) + v.More[2]}} {
+		look.Counts = append(look.Counts, host.Side{
+			Icon:    func(size int) *image.NRGBA { return icon.Count(c.state, c.n, min(max(size, 8), 256)) },
+			Tooltip: fmt.Sprintf("AgentBell · %d %s", c.n, c.state),
+		})
+	}
+	return look
 }
 
 // click runs the action of a menu item; the host calls it off its own thread.

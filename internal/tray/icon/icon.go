@@ -20,71 +20,93 @@ var States = []string{"idle", "running", "waiting"}
 // Sizes are the sizes the reference images are written in, in pixels.
 var Sizes = []int{16, 20, 24, 32}
 
-// The colours of D12.
-var colours = map[string]color.NRGBA{
+// palette is the colour of each state (D12, D14): grey idle and done, green running, amber
+// waiting, red error.
+var palette = map[string]color.NRGBA{
 	"idle":    {0x8A, 0x8A, 0x8A, 0xFF},
-	"running": {0x2F, 0x7B, 0xEA, 0xFF},
+	"running": {0x2D, 0xA4, 0x4E, 0xFF},
 	"waiting": {0xF5, 0xA6, 0x23, 0xFF},
+	"done":    {0x8A, 0x8A, 0x8A, 0xFF},
+	"error":   {0xD9, 0x30, 0x25, 0xFF},
+}
+
+// colour is state's colour; grey for a state it doesn't know.
+func colour(state string) color.NRGBA {
+	if c, ok := palette[state]; ok {
+		return c
+	}
+	return palette["idle"]
 }
 
 // samples is how many samples a pixel's side gets: the edges are smoothed.
 const samples = 8
 
-// Draw is the bell of state ("idle", "running", "waiting"; anything else is idle), muted or not,
-// size pixels square.
+// Draw is the bell of state ("idle", "running", "waiting"; anything else is idle) in that
+// state's colour, muted or not, size pixels square: the icon on Linux and macOS.
 func Draw(state string, muted bool, size int) *image.NRGBA {
-	c, ok := colours[state]
-	if !ok {
-		c = colours["idle"]
+	if state != "running" && state != "waiting" {
+		state = "idle"
 	}
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-	for py := range size {
-		for px := range size {
-			hits := 0
-			for sy := range samples {
-				for sx := range samples {
-					x := (float64(px) + (float64(sx)+0.5)/samples) / float64(size)
-					y := (float64(py) + (float64(sy)+0.5)/samples) / float64(size)
-					if inside(x, y, muted) {
-						hits++
-					}
-				}
-			}
-			if hits > 0 {
-				a := uint8(math.Round(float64(c.A) * float64(hits) / samples / samples))
-				img.SetNRGBA(px, py, color.NRGBA{c.R, c.G, c.B, a})
-			}
+	b := bell(muted)
+	paint(img, func(x, y float64) bool { return b(x, y) || muted && slash(x, y) }, colour(state))
+	return img
+}
+
+// The colours of the Windows glyph (D16): white on a dark taskbar, near black on a light one.
+var (
+	onDark  = color.NRGBA{0xFF, 0xFF, 0xFF, 0xFF}
+	onLight = color.NRGBA{0x1F, 0x1F, 0x1F, 0xFF}
+)
+
+// Glyph is the bell as the Windows taskbar shows it (D16): one colour that suits the taskbar
+// (light: a light taskbar), with a dot of the state's colour at the bottom right while an
+// Agent runs or waits, cut into the bell, and the slash when muted.
+func Glyph(state string, muted, light bool, size int) *image.NRGBA {
+	fg := onDark
+	if light {
+		fg = onLight
+	}
+	dot := state == "running" || state == "waiting"
+	b := bell(muted)
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	paint(img, func(x, y float64) bool {
+		if dot && math.Hypot(x-0.77, y-0.77) < 0.30 {
+			return false
 		}
+		return b(x, y) || muted && slash(x, y)
+	}, fg)
+	if dot {
+		paint(img, func(x, y float64) bool { return math.Hypot(x-0.77, y-0.77) < 0.22 }, colour(state))
 	}
 	return img
 }
 
-// inside reports whether the point (x, y), both 0..1 from the top left, is part of the bell.
-func inside(x, y float64, muted bool) bool {
-	if muted {
-		// The slash, from top left to bottom right, with a clear gap on each side.
-		d := (x - y) / math.Sqrt2
-		if math.Abs(d) < 0.06 && x > 0.08 && x < 0.92 {
-			return true
-		}
-		if math.Abs(d) < 0.12 {
-			return false
-		}
+// Count is a count icon of the Windows taskbar (D16): n, at most 99, in a rounded square of
+// state's colour, size pixels square; faded when n is 0.
+func Count(state string, n, size int) *image.NRGBA {
+	bg := colour(state)
+	fg := onDark
+	if state == "waiting" {
+		fg = onLight // dark digits on amber read better than white
 	}
-	dx := x - 0.5
-	switch {
-	case math.Hypot(dx, y-0.12) < 0.07: // the knob on top
-		return true
-	case math.Hypot(dx, y-0.86) < 0.09 && y > 0.78: // the clapper
-		return true
-	case y >= 0.70 && y <= 0.79: // the rim
-		return math.Abs(dx) < 0.44
-	case y >= 0.16 && y < 0.70: // the body: narrow at the top, flaring towards the rim
-		t := (y - 0.16) / 0.54
-		half := 0.17 + 0.19*math.Pow(t, 1.6)
-		return math.Abs(dx) < half
+	if n <= 0 {
+		bg.A = 0x5C
+		n = 0
 	}
-	return false
+	n = min(n, 99)
+	label := string(rune('0' + n%10))
+	h := 0.58
+	if n > 9 {
+		label = string(rune('0'+n/10)) + label
+		h = 0.48
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	paint(img, roundedSquare(0.04, 0.96, 0.26), bg)
+	// The strokes get thicker as the icon gets smaller, so a 16-pixel count stays readable.
+	w := 0.15 + 0.06*math.Max(0, (24-float64(size))/8)
+	paint(img, text(label, 0.5, 0.5, h, w), fg)
+	return img
 }
 
 // Image is Draw with the badge drawn on it when badge isn't "" (D12: Windows and Linux).
@@ -96,42 +118,12 @@ func Image(state string, muted bool, size int, badge string) *image.NRGBA {
 	return img
 }
 
-// dotColours are the colours of a Card row's state dot (D14): the icon's blue and amber, green
-// for done, the badge's red for error.
-var dotColours = map[string]color.NRGBA{
-	"running": {0x2F, 0x7B, 0xEA, 0xFF},
-	"waiting": {0xF5, 0xA6, 0x23, 0xFF},
-	"done":    {0x2D, 0xA4, 0x4E, 0xFF},
-	"error":   {0xD9, 0x30, 0x25, 0xFF},
-}
-
 // Dot is a Card row's state dot (D14): a smoothed disc in the colour of state ("running",
 // "waiting", "done", "error"; anything else is grey), its diameter 5/8 of size, centred in a
 // clear square size pixels wide.
 func Dot(state string, size int) *image.NRGBA {
-	c, ok := dotColours[state]
-	if !ok {
-		c = colours["idle"]
-	}
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-	const r = 0.3125 // 5/16: a diameter of 5/8
-	for py := range size {
-		for px := range size {
-			hits := 0
-			for sy := range samples {
-				for sx := range samples {
-					x := (float64(px) + (float64(sx)+0.5)/samples) / float64(size)
-					y := (float64(py) + (float64(sy)+0.5)/samples) / float64(size)
-					if math.Hypot(x-0.5, y-0.5) < r {
-						hits++
-					}
-				}
-			}
-			if hits > 0 {
-				img.SetNRGBA(px, py, color.NRGBA{c.R, c.G, c.B, uint8(math.Round(float64(c.A) * float64(hits) / samples / samples))})
-			}
-		}
-	}
+	paint(img, func(x, y float64) bool { return math.Hypot(x-0.5, y-0.5) < 0.3125 }, colour(state))
 	return img
 }
 
