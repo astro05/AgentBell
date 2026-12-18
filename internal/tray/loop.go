@@ -101,6 +101,7 @@ func (t *Tray) runForeground(ctx context.Context, env cli.Env) error {
 	}}, func() {
 		logRecord(env, cmdTray, "", "started", "")
 		s.refreshAgents(true)
+		loops.Go(s.updateVSCode)
 		if n, ok := h.(host.Notifier); ok {
 			_ = n.ServeNotifications(func(key string) { s.goTo(key) })
 		}

@@ -18,6 +18,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -25,7 +27,7 @@ import (
 // ID is the extension's identifier, publisher.name; Version its version.
 const (
 	ID      = "agentbell.agentbell-go"
-	Version = "1.0.0"
+	Version = "1.1.0"
 )
 
 // Program is VS Code's command line.
@@ -50,18 +52,80 @@ func ExtensionsDir(getenv func(string) string, home string) string {
 }
 
 // Installed says whether the extension is installed in extensions, VS Code's extensions folder.
-func Installed(extensions string) bool {
+func Installed(extensions string) bool { return InstalledVersion(extensions) != "" }
+
+// InstalledVersion is the newest version of the extension installed in extensions; "" for
+// none. VS Code keeps the folder of a version it replaced until it restarts, listed in the
+// folder's .obsolete; those don't count.
+func InstalledVersion(extensions string) string {
 	if extensions == "" {
-		return false
+		return ""
+	}
+	var obsolete map[string]bool
+	if b, err := os.ReadFile(filepath.Join(extensions, ".obsolete")); err == nil {
+		_ = json.Unmarshal(b, &obsolete)
 	}
 	found, _ := filepath.Glob(filepath.Join(extensions, ID+"-*"))
+	newest := ""
 	for _, f := range found {
-		if fi, err := os.Stat(f); err == nil && fi.IsDir() {
-			return true
+		if fi, err := os.Stat(f); err != nil || !fi.IsDir() || obsolete[filepath.Base(f)] {
+			continue
+		}
+		if v := strings.TrimPrefix(filepath.Base(f), ID+"-"); Older(newest, v) {
+			newest = v
+		}
+	}
+	return newest
+}
+
+// Older says whether version a is older than b; "" is older than any version.
+func Older(a, b string) bool {
+	if a == "" || b == "" {
+		return a == "" && b != ""
+	}
+	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < len(pa) || i < len(pb); i++ {
+		var na, nb int
+		if i < len(pa) {
+			na, _ = strconv.Atoi(pa[i])
+		}
+		if i < len(pb) {
+			nb, _ = strconv.Atoi(pb[i])
+		}
+		if na != nb {
+			return na < nb
 		}
 	}
 	return false
 }
+
+// ClaudeSession is Claude Code's session id of its process pid: Claude Code keeps one file per
+// running process, <CLAUDE_CONFIG_DIR, else ~/.claude>/sessions/<pid>.json. "" when there is
+// none, or it is another process's.
+func ClaudeSession(getenv func(string) string, home string, pid int) string {
+	dir := getenv("CLAUDE_CONFIG_DIR")
+	if dir == "" {
+		if home == "" {
+			return ""
+		}
+		dir = filepath.Join(home, ".claude")
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "sessions", strconv.Itoa(pid)+".json"))
+	if err != nil {
+		return ""
+	}
+	var f struct {
+		PID       int    `json:"pid"`
+		SessionID string `json:"sessionId"`
+	}
+	if json.Unmarshal(b, &f) != nil || f.PID != pid || !sessionID.MatchString(f.SessionID) {
+		return ""
+	}
+	return f.SessionID
+}
+
+// sessionID is Claude Code's session id: a UUID.
+var sessionID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // VSIX is the extension's package, watching dir.
 func VSIX(dir string) []byte {
@@ -111,27 +175,41 @@ func Uninstall(ctx context.Context, run Run) error {
 	return err
 }
 
-// Answer is what the window that showed the terminal says about itself.
+// Answer is what the window that showed the Agent says about itself.
 type Answer struct {
+	// Shown is what the window showed: "terminal", "claude" (Claude Code's panel), or "" when
+	// the window is the Agent's but couldn't show it. Helper 1.0.0 doesn't say: its answers
+	// name a terminal, which it showed.
+	Shown    string `json:"shown"`
 	Terminal string `json:"terminal"` // the terminal's name in its tab
 	Window   string `json:"window"`   // the window's workspace name
 	Folder   string `json:"folder"`   // its first folder; "" for none
 }
 
-// ErrNoAnswer is Ask's error when no window has a terminal of the chain within the wait.
-var ErrNoAnswer = errors.New("no VS Code window has a terminal of this Agent")
+// ErrNoAnswer is Ask's error when no window has the Agent within the wait.
+var ErrNoAnswer = errors.New("no VS Code window has this Agent")
 
-// Ask asks every VS Code window, through dir, to show the terminal whose shell is one of pids,
-// and waits up to wait for the window that does.
-func Ask(ctx context.Context, dir string, pids []int, wait time.Duration) (Answer, error) {
+// Request is what Go to asks the windows for.
+type Request struct {
+	PIDs []int // the Agent's chain: a terminal's shell, or the extension host of Claude Code's panel
+	// ClaudeSession is Claude Code's session id of the Agent; "" when it isn't Claude Code or
+	// isn't known.
+	ClaudeSession string
+}
+
+// Ask asks every VS Code window, through dir, to show the Agent of r: the terminal whose shell
+// is one of its pids, else Claude Code's panel of its session in the window whose extension host
+// is one of its pids. It waits up to wait for the window that does.
+func Ask(ctx context.Context, dir string, r Request, wait time.Duration) (Answer, error) {
 	var raw [8]byte
 	_, _ = rand.Read(raw[:])
 	id := hex.EncodeToString(raw[:])
 	body, _ := json.Marshal(struct {
-		ID   string `json:"id"`
-		PIDs []int  `json:"pids"`
-		At   int64  `json:"at"`
-	}{id, pids, time.Now().UnixMilli()})
+		ID            string `json:"id"`
+		PIDs          []int  `json:"pids"`
+		At            int64  `json:"at"`
+		ClaudeSession string `json:"claudeSession,omitempty"`
+	}{id, r.PIDs, time.Now().UnixMilli(), r.ClaudeSession})
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return Answer{}, err
 	}
@@ -152,6 +230,9 @@ func Ask(ctx context.Context, dir string, pids []int, wait time.Duration) (Answe
 		if b, err := os.ReadFile(done); err == nil {
 			var a Answer
 			if json.Unmarshal(b, &a) == nil {
+				if a.Shown == "" && a.Terminal != "" {
+					a.Shown = "terminal" // helper 1.0.0
+				}
 				return a, nil
 			}
 		}

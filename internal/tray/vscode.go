@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/astro05/AgentBell/internal/alert"
+	"github.com/astro05/AgentBell/internal/tray/focus"
 	"github.com/astro05/AgentBell/internal/tray/host"
 	"github.com/astro05/AgentBell/internal/tray/vscode"
 )
@@ -55,23 +56,54 @@ func (s *state) toggleVSCode() {
 	s.redraw()
 }
 
-// vscodeHints drops the "(VS Code window)" of the rows of Agents in a VS Code terminal while the
-// helper is installed: Go to then reaches their tab (D22).
+// claudePanelSince is the helper's first version that shows Claude Code's panel (D23).
+const claudePanelSince = "1.1.0"
+
+// vscodeHints drops the "(VS Code window)" of the rows Go to takes to the Agent itself while the
+// helper is installed: an Agent in a VS Code terminal (D22), and, from helper 1.1.0, Claude
+// Code in its own VS Code panel (D23).
 func (s *state) vscodeHints(v *View, list []alert.Session) {
-	inTerminal := map[string]bool{}
+	kind := map[string]string{}
 	for _, x := range list {
-		if x.Terminal == "VS Code" {
-			inTerminal[x.Key] = true
+		switch {
+		case x.Terminal == "VS Code":
+			kind[x.Key] = "terminal"
+		case x.Terminal == "" && x.Agent == "claude-code" && focus.TerminalName(x) == "VS Code":
+			kind[x.Key] = "claude"
 		}
 	}
-	if len(inTerminal) == 0 || !vscode.Installed(s.vscodeExtensions()) {
+	if len(kind) == 0 {
+		return
+	}
+	version := vscode.InstalledVersion(s.vscodeExtensions())
+	if version == "" {
 		return
 	}
 	for _, rows := range [][]Row{v.Running, v.Waiting, v.Done} {
 		for i := range rows {
-			if inTerminal[rows[i].Key] {
+			switch kind[rows[i].Key] {
+			case "terminal":
 				rows[i].Hint = ""
+			case "claude":
+				if !vscode.Older(version, claudePanelSince) {
+					rows[i].Hint = ""
+				}
 			}
 		}
 	}
+}
+
+// updateVSCode installs this AgentBell's helper over an older one, once at the Tray's start.
+// VS Code windows that are open keep the older one until they reload.
+func (s *state) updateVSCode() {
+	installed := vscode.InstalledVersion(s.vscodeExtensions())
+	if installed == "" || !vscode.Older(installed, vscode.Version) {
+		return
+	}
+	if err := vscode.Install(s.ctx, vscode.Run(s.t.deps.Run), s.env.Dirs.Cache, s.env.Dirs.State); err != nil {
+		s.setError("VS Code helper update: " + err.Error())
+		return
+	}
+	s.setNote("VS Code helper updated: reload VS Code windows to use it")
+	s.redraw()
 }

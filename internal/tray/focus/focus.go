@@ -55,10 +55,12 @@ type System struct {
 	LookPath func(string) (string, error)                             // finds a program
 	Run      func(ctx context.Context, argv []string) (string, error) // runs a program to its end and returns its stdout; non-zero exit is an error
 	Native   native                                                   // the OS's own calls (Windows windows, Konsole's D-Bus)
-	// VSCode asks AgentBell's helper extension in every VS Code window to show the terminal
-	// whose shell is one of pids, and says which window did (D22); nil when the helper isn't
-	// installed.
-	VSCode func(ctx context.Context, pids []int) (vscode.Answer, error)
+	// VSCode asks AgentBell's helper extension in every VS Code window to show the Agent: the
+	// terminal whose shell is in its chain, or Claude Code's panel of its session (D22, D23);
+	// it says which window did. nil when the helper isn't installed.
+	VSCode func(ctx context.Context, r vscode.Request) (vscode.Answer, error)
+	// ClaudeSession is Claude Code's session id of its process pid; "" when unknown. nil: none.
+	ClaudeSession func(pid int) string
 }
 
 // vscodeWait is how long the VS Code windows are given to answer: they take some 20 ms.
@@ -88,6 +90,10 @@ type native interface {
 // errNotHere is a method that doesn't apply on this machine.
 var errNotHere = errors.New("not available here")
 
+// errWindowOnly is a method's word that it brought the Agent's window forward, but not the Agent
+// in it: Go to reached the window.
+var errWindowOnly = errors.New("the window, not the Agent in it")
+
 // Default is the System of this machine.
 func Default(getenv func(string) string) System {
 	return System{
@@ -104,19 +110,23 @@ func Default(getenv func(string) string) System {
 		},
 		Native: nativeCalls{},
 		VSCode: vscodeHelper(getenv),
+		ClaudeSession: func(pid int) string {
+			home, _ := os.UserHomeDir()
+			return vscode.ClaudeSession(getenv, home, pid)
+		},
 	}
 }
 
 // vscodeHelper asks the helper extension through AgentBell's state folder; nil when it isn't
 // installed.
-func vscodeHelper(getenv func(string) string) func(context.Context, []int) (vscode.Answer, error) {
+func vscodeHelper(getenv func(string) string) func(context.Context, vscode.Request) (vscode.Answer, error) {
 	home, _ := os.UserHomeDir()
 	state := platform.ResolveDirs(runtime.GOOS, getenv, home).State
 	if state == "" || !vscode.Installed(vscode.ExtensionsDir(getenv, home)) {
 		return nil
 	}
-	return func(ctx context.Context, pids []int) (vscode.Answer, error) {
-		return vscode.Ask(ctx, vscode.Dir(state), pids, vscodeWait)
+	return func(ctx context.Context, r vscode.Request) (vscode.Answer, error) {
+		return vscode.Ask(ctx, vscode.Dir(state), r, vscodeWait)
 	}
 }
 
@@ -146,6 +156,9 @@ func (sys System) GoTo(ctx context.Context, s alert.Session) Result {
 		err := m.try(ctx)
 		if err == nil {
 			return Result{Level: m.level, Method: m.name, Hint: hintOf(m.level, TerminalName(s))}
+		}
+		if errors.Is(err, errWindowOnly) {
+			return Result{Level: LevelWindow, Method: m.name, Hint: hintOf(LevelWindow, TerminalName(s))}
 		}
 		if !errors.Is(err, errNotHere) {
 			reason = err.Error()
@@ -352,14 +365,14 @@ func (sys System) methods(s alert.Session) []method {
 			return sys.run(ctx, name, s.Folder)
 		})
 	}
-	// vscodeTerminal: the helper extension shows the terminal tab, then its window is brought
-	// forward by the folder the window names (D22).
-	vscodeTerminal := func() {
+	// vscodeAsk: the helper extension shows the Agent (what), then its window is brought forward
+	// by the folder the window names (D22).
+	vscodeAsk := func(method string, r vscode.Request) {
 		if sys.VSCode == nil {
 			return
 		}
-		add("vscode-terminal", LevelPane, func(ctx context.Context) error {
-			a, err := sys.VSCode(ctx, chain)
+		add(method, LevelPane, func(ctx context.Context) error {
+			a, err := sys.VSCode(ctx, r)
 			if errors.Is(err, vscode.ErrNoAnswer) {
 				return errNotHere
 			}
@@ -375,16 +388,29 @@ func (sys System) methods(s alert.Session) []method {
 				name = exeName(p.Exe)
 			}
 			if sys.GOOS == "windows" {
-				if err := sys.Native.editorWindow(name, folder); err == nil {
-					return nil
+				if err = sys.Native.editorWindow(name, folder); err != nil {
+					err = sys.Native.appWindow(name, chain)
 				}
-				return sys.Native.appWindow(name, chain)
+			} else if folder == "" {
+				err = errNotHere
+			} else {
+				err = sys.run(ctx, name, folder) // the window that has the folder open comes forward
 			}
-			if folder == "" {
-				return errNotHere
+			if err == nil && a.Shown == "" {
+				return errWindowOnly // the window, but not the Agent in it
 			}
-			return sys.run(ctx, name, folder) // the window that has the folder open comes forward
+			return err
 		})
+	}
+	vscodeTerminal := func() { vscodeAsk("vscode-terminal", vscode.Request{PIDs: chain}) }
+	// vscodeClaude: Claude Code's own panel, its session known by its process (D23).
+	vscodeClaude := func() {
+		if s.Agent != "claude-code" || sys.ClaudeSession == nil || s.Focus.Agent.PID <= 0 {
+			return
+		}
+		if id := sys.ClaudeSession(s.Focus.Agent.PID); id != "" {
+			vscodeAsk("vscode-claude", vscode.Request{PIDs: chain, ClaudeSession: id})
+		}
 	}
 	jetBrainsIDE := func() {
 		add("jetbrains-launcher", LevelWindow, func(ctx context.Context) error {
@@ -409,6 +435,7 @@ func (sys System) methods(s alert.Session) []method {
 		// An Agent an editor started itself, with no terminal: its Agent panel (D21).
 		switch TerminalName(s) {
 		case "VS Code":
+			vscodeClaude()
 			editor()
 		case "JetBrains":
 			jetBrainsIDE()

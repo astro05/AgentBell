@@ -1,9 +1,11 @@
 // AgentBell Go to: brings an Agent's terminal tab to the front when AgentBell asks.
 // Installed and removed by AgentBell (tray Settings › VS Code terminal tabs).
 //
-// AgentBell writes go-<id>.json, {"id", "pids", "at"}, into the folder below; the window that
-// has a terminal whose shell is one of pids shows that terminal and writes done-<id>.json,
-// {"terminal", "window", "folder"}. Nothing else is read or written.
+// AgentBell writes go-<id>.json, {"id", "pids", "at", "claudeSession"}, into the folder below.
+// The window that has a terminal whose shell is one of pids shows that terminal; else the window
+// whose extension host is one of pids (Claude Code's own panel runs its Agent there) shows that
+// Claude Code session, with Claude Code's own command. That window writes done-<id>.json,
+// {"shown", "terminal", "window", "folder"}. Nothing else is read or written.
 'use strict';
 const vscode = require('vscode');
 const fs = require('fs');
@@ -31,20 +33,37 @@ async function answer(file) {
     }
     if (!pid || !req.pids.includes(pid)) continue;
     t.show(false);
-    const folders = vscode.workspace.workspaceFolders || [];
-    const out = path.join(dir, 'done-' + req.id.replace(/[^0-9a-f]/g, '') + '.json');
-    const body = JSON.stringify({
-      terminal: t.name,
-      window: vscode.workspace.name || '',
-      folder: folders.length ? folders[0].uri.fsPath : '',
-    });
-    try {
-      fs.writeFileSync(out + '.tmp', body);
-      fs.renameSync(out + '.tmp', out);
-    } catch {
-      // AgentBell then goes to the window without knowing; the tab is shown all the same.
-    }
+    reply(req.id, { shown: 'terminal', terminal: t.name });
     return;
+  }
+  if (!req.pids.includes(process.pid)) return;
+  // An Agent this window's extensions started: Claude Code's panel, when the request names its
+  // session. honor-preferred-location keeps Claude Code's own choice of panel or sidebar.
+  let shown = '';
+  if (typeof req.claudeSession === 'string' && /^[0-9a-f-]{36}$/.test(req.claudeSession)) {
+    try {
+      await vscode.commands.executeCommand('claude-vscode.editor.open', req.claudeSession, undefined, undefined, undefined, undefined, { programmatic: 'honor-preferred-location' });
+      shown = 'claude';
+    } catch {
+      // No Claude Code, or one without the command: AgentBell brings the window forward.
+    }
+  }
+  reply(req.id, { shown, terminal: '' });
+}
+
+function reply(id, what) {
+  const folders = vscode.workspace.workspaceFolders || [];
+  const out = path.join(dir, 'done-' + id.replace(/[^0-9a-f]/g, '') + '.json');
+  const body = JSON.stringify({
+    ...what,
+    window: vscode.workspace.name || '',
+    folder: folders.length ? folders[0].uri.fsPath : '',
+  });
+  try {
+    fs.writeFileSync(out + '.tmp', body);
+    fs.renameSync(out + '.tmp', out);
+  } catch {
+    // AgentBell then goes to the window without knowing; what was asked is shown all the same.
   }
 }
 

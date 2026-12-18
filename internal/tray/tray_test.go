@@ -122,7 +122,8 @@ type machine struct {
 	runFn                   func(argv []string) ([]byte, error) // the programs the Tray runs; nil: none found
 	updates                 atomic.Int32
 	goos                    string                       // the OS the Tray thinks it runs on; "": this one
-	terminal                string                       // the Sessions' terminal; "": Windows Terminal
+	terminal                string                       // the Sessions' terminal; "": Windows Terminal; "-": none
+	chain                   []string                     // the executables of the Sessions' chain
 	lookPath                func(string) (string, error) // finds programs; nil: none found
 	ctx                     context.Context
 }
@@ -253,9 +254,20 @@ func (m *machine) writeSession(t *testing.T, key string, event alert.Event, upda
 	if agentPID > 0 {
 		focus["agent"] = map[string]any{"pid": agentPID, "start": ts, "exe": "node"}
 	}
+	var chain []map[string]any
+	for i, exe := range m.chain {
+		chain = append(chain, map[string]any{"pid": 9000 + i, "start": ts, "exe": exe})
+	}
+	if chain != nil {
+		focus["chain"] = chain
+	}
+	terminal := cmp.Or(m.terminal, "Windows Terminal")
+	if terminal == "-" {
+		terminal = ""
+	}
 	b, _ := json.Marshal(map[string]any{
 		"schemaVersion": version, "key": key, "agent": "claude-code", "agentName": "Claude Code", "event": event,
-		"since": ts, "updated": ts, "project": "api", "place": "3fa9c2e1", "terminal": cmp.Or(m.terminal, "Windows Terminal"),
+		"since": ts, "updated": ts, "project": "api", "place": "3fa9c2e1", "terminal": terminal,
 		"folder": filepath.Join(m.home, "api"), "focus": focus,
 	})
 	dir := filepath.Join(m.dirs.State, "sessions")

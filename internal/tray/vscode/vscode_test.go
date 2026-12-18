@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -134,12 +135,12 @@ func TestHelper(t *testing.T) {
 				}
 			}
 		}()
-		a, err := Ask(t.Context(), dir, []int{42, 41}, 2*time.Second)
-		if err != nil || a != (Answer{Terminal: "bash", Window: "shop", Folder: "/home/ada/shop"}) {
+		a, err := Ask(t.Context(), dir, Request{PIDs: []int{42, 41}}, 2*time.Second)
+		if err != nil || a != (Answer{Shown: "terminal", Terminal: "bash", Window: "shop", Folder: "/home/ada/shop"}) {
 			t.Fatalf("answer %+v %v", a, err)
 		}
 		start := time.Now()
-		if _, err := Ask(t.Context(), dir, []int{7}, 100*time.Millisecond); !errors.Is(err, ErrNoAnswer) || time.Since(start) > time.Second {
+		if _, err := Ask(t.Context(), dir, Request{PIDs: []int{7}}, 100*time.Millisecond); !errors.Is(err, ErrNoAnswer) || time.Since(start) > time.Second {
 			t.Fatalf("no window: %v after %v", err, time.Since(start))
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -149,13 +150,13 @@ func TestHelper(t *testing.T) {
 		old := filepath.Join(dir, "done-0123.json")
 		_ = os.WriteFile(old, nil, 0o600)
 		_ = os.Chtimes(old, time.Now().Add(-time.Hour), time.Now().Add(-time.Hour))
-		_, _ = Ask(t.Context(), dir, []int{7}, 0)
+		_, _ = Ask(t.Context(), dir, Request{PIDs: []int{7}}, 0)
 		if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
 			t.Fatal("an answer an hour old is left")
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if _, err := Ask(ctx, dir, []int{7}, time.Second); !errors.Is(err, context.Canceled) {
+		if _, err := Ask(ctx, dir, Request{PIDs: []int{7}}, time.Second); !errors.Is(err, context.Canceled) {
 			t.Fatalf("cancelled: %v", err)
 		}
 	})
@@ -171,7 +172,7 @@ func TestExtension(t *testing.T) {
 		}
 		t.Skip("Node.js isn't on PATH")
 	}
-	t.Run("SPEC-Tray-001-AC-36 the extension in a fake VS Code", func(t *testing.T) {
+	t.Run("SPEC-Tray-001-AC-36 SPEC-Tray-001-AC-38 the extension in a fake VS Code", func(t *testing.T) {
 		watched := filepath.Join(t.TempDir(), `Jo's é`, "vscode") // made by the extension
 		z, err := zip.NewReader(bytes.NewReader(VSIX(watched)), int64(len(VSIX(watched))))
 		if err != nil {
@@ -192,8 +193,101 @@ func TestExtension(t *testing.T) {
 		run := exec.CommandContext(ctx, node, "--test", "--test-reporter=tap", filepath.Join("testdata", "extension_test.cjs"))
 		run.Env = append(os.Environ(), "AGENTBELL_EXTENSION="+ext, "AGENTBELL_DIR="+watched)
 		out, err := run.CombinedOutput()
-		if err != nil || !bytes.Contains(out, []byte("# pass 2")) {
+		if err != nil || !bytes.Contains(out, []byte("# pass 4")) {
 			t.Fatalf("node --test: %v\n%s", err, out)
+		}
+	})
+}
+
+func TestClaudePanel(t *testing.T) {
+	t.Run("SPEC-Tray-001-AC-38 Claude Code's session id of a process, from its sessions folder", func(t *testing.T) {
+		home := t.TempDir()
+		sessions := filepath.Join(home, ".claude", "sessions")
+		if err := os.MkdirAll(sessions, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		put := func(name, body string) {
+			if err := os.WriteFile(filepath.Join(sessions, name), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		const id = "b2129c42-d5f2-4764-83bf-8318d49f9324"
+		put("18092.json", `{"pid":18092,"sessionId":"`+id+`","entrypoint":"claude-vscode"}`)
+		put("7.json", `{"pid":8,"sessionId":"`+id+`"}`)
+		put("9.json", `{"pid":9,"sessionId":"../x"}`)
+		put("10.json", `not json`)
+		none := func(string) string { return "" }
+		if got := ClaudeSession(none, home, 18092); got != id {
+			t.Fatalf("got %q", got)
+		}
+		for _, pid := range []int{7, 9, 10, 11} {
+			if got := ClaudeSession(none, home, pid); got != "" {
+				t.Fatalf("pid %d: %q, want none", pid, got)
+			}
+		}
+		if ClaudeSession(none, "", 18092) != "" {
+			t.Fatal("no home: a session")
+		}
+		env := map[string]string{"CLAUDE_CONFIG_DIR": filepath.Join(home, ".claude")}
+		if got := ClaudeSession(func(k string) string { return env[k] }, "", 18092); got != id {
+			t.Fatalf("CLAUDE_CONFIG_DIR: %q", got)
+		}
+	})
+
+	t.Run("SPEC-Tray-001-AC-38 the newest helper VS Code hasn't replaced is the installed one", func(t *testing.T) {
+		ext := t.TempDir()
+		for _, v := range []string{"1.0.0", "1.1.0", "1.10.0"} {
+			if err := os.Mkdir(filepath.Join(ext, ID+"-"+v), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := InstalledVersion(ext); got != "1.10.0" {
+			t.Fatalf("got %q, want 1.10.0", got)
+		}
+		obsolete := `{"` + ID + `-1.10.0":true,"other.ext-1.0.0":true}`
+		if err := os.WriteFile(filepath.Join(ext, ".obsolete"), []byte(obsolete), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := InstalledVersion(ext); got != "1.1.0" {
+			t.Fatalf("got %q, want 1.1.0 (1.10.0 replaced)", got)
+		}
+		for _, c := range []struct {
+			a, b  string
+			older bool
+		}{{"1.0.0", "1.1.0", true}, {"1.9.0", "1.10.0", true}, {"1.1.0", "1.1.0", false}, {"2.0.0", "1.9.9", false}, {"", "1.0.0", true}, {"1.0.0", "", false}} {
+			if Older(c.a, c.b) != c.older {
+				t.Errorf("Older(%q, %q) = %v", c.a, c.b, !c.older)
+			}
+		}
+	})
+
+	t.Run("SPEC-Tray-001-AC-38 the request names the Claude Code session; an answer of helper 1.0.0 counts as a shown terminal", func(t *testing.T) {
+		dir := t.TempDir()
+		got := make(chan map[string]any, 1)
+		go func() {
+			for range 200 {
+				time.Sleep(5 * time.Millisecond)
+				reqs, _ := filepath.Glob(filepath.Join(dir, "go-*.json"))
+				if len(reqs) == 0 {
+					continue
+				}
+				b, _ := os.ReadFile(reqs[0])
+				var req map[string]any
+				if json.Unmarshal(b, &req) != nil {
+					continue
+				}
+				got <- req
+				_ = os.WriteFile(filepath.Join(dir, "done-"+req["id"].(string)+".json"), []byte(`{"terminal":"bash","window":"shop","folder":"/s"}`), 0o600)
+				return
+			}
+		}()
+		a, err := Ask(t.Context(), dir, Request{PIDs: []int{18092, 11268}, ClaudeSession: "b2129c42-d5f2-4764-83bf-8318d49f9324"}, 2*time.Second)
+		if err != nil || a.Shown != "terminal" {
+			t.Fatalf("answer %+v %v", a, err)
+		}
+		req := <-got
+		if req["claudeSession"] != "b2129c42-d5f2-4764-83bf-8318d49f9324" || fmt.Sprint(req["pids"]) != "[18092 11268]" {
+			t.Fatalf("request %v", req)
 		}
 	})
 }

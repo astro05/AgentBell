@@ -83,3 +83,50 @@ func TestVSCodeHelper(t *testing.T) {
 		})
 	})
 }
+
+func TestVSCodeClaudePanel(t *testing.T) {
+	t.Run("SPEC-Tray-001-AC-40 Claude Code rows in VS Code's panel lose their hint with helper 1.1.0; the Tray updates an older helper when it starts", func(t *testing.T) {
+		m := newMachine(t)
+		m.goos = "windows"
+		m.terminal = "-"
+		m.chain = []string{"claude.exe", "Code.exe", "Code.exe"}
+		extensions := filepath.Join(m.home, "vscode-extensions")
+		if err := os.MkdirAll(filepath.Join(extensions, vscode.ID+"-1.0.0"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		ran := make(chan []string, 4)
+		m.runFn = func(argv []string) ([]byte, error) {
+			if argv[0] != vscode.Program {
+				return nil, errors.New("not here")
+			}
+			ran <- argv
+			return nil, nil // the new folder is made below, after the old hint is seen
+		}
+		m.writeSession(t, keyOf(1), alert.EventWaiting, time.Now().Add(-time.Minute), 0, 1)
+		m.foreground(t)
+		row := func() string {
+			for _, it := range m.host.current().Menu {
+				if strings.HasPrefix(it.Label, "Claude Code") {
+					return it.Label
+				}
+			}
+			return ""
+		}
+		m.waitFor(t, "the row", func() bool { return row() != "" })
+		select {
+		case got := <-ran:
+			if want := []string{"code", "--install-extension", filepath.Join(m.dirs.Cache, "agentbell-go.vsix"), "--force"}; !slices.Equal(got, want) {
+				t.Fatalf("ran %q, want %q", got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("helper 1.0.0 wasn't updated")
+		}
+		if !strings.HasSuffix(row(), "(VS Code window)") {
+			t.Fatalf("with helper 1.0.0 the row is %q, want the VS Code window hint", row())
+		}
+		if err := os.MkdirAll(filepath.Join(extensions, vscode.ID+"-"+vscode.Version), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		m.waitFor(t, "the row without its hint", func() bool { return row() != "" && !strings.Contains(row(), "(VS Code window)") })
+	})
+}
