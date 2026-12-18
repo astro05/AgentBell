@@ -180,7 +180,7 @@ func TestCatalogueRows(t *testing.T) {
 
 	t.Run("SPEC-Integrations-001-AC-40 line Hooks match INV-02; argv Hooks hold HookCommand.Argv", func(t *testing.T) {
 		_, changes := installed(t)
-		inv02 := regexp.MustCompile(`^agentbell notify --agent [a-z0-9-]+( --event (done|waiting|error))?$`)
+		inv02 := regexp.MustCompile(`^agentbell notify --agent [a-z0-9-]+( --event (done|waiting|error|running))?$`)
 		for _, in := range integrations.All() {
 			id := in.AgentID()
 			if in.Unsupported() != "" {
@@ -208,7 +208,7 @@ func TestCatalogueRows(t *testing.T) {
 						argv = append(argv, a.(string))
 					}
 					cmd := setup.HookCommand{Exe: goldenExe}
-					if !slices.ContainsFunc([]alert.Event{alert.EventDone, alert.EventWaiting, alert.EventError, ""}, func(e alert.Event) bool { return slices.Equal(argv, cmd.Argv(id, e)) }) {
+					if !slices.ContainsFunc([]alert.Event{alert.EventDone, alert.EventWaiting, alert.EventError, alert.EventRunning, ""}, func(e alert.Event) bool { return slices.Equal(argv, cmd.Argv(id, e)) }) {
 						t.Errorf("%s: a Hook runs %q; want HookCommand.Argv", id, argv)
 					}
 				})
@@ -254,7 +254,7 @@ func TestCatalogueRows(t *testing.T) {
 							t.Errorf("%s: the script line %q", id, l)
 						}
 					}
-					isLine := slices.ContainsFunc([]alert.Event{alert.EventDone, alert.EventWaiting, alert.EventError, ""}, func(e alert.Event) bool {
+					isLine := slices.ContainsFunc([]alert.Event{alert.EventDone, alert.EventWaiting, alert.EventError, alert.EventRunning, ""}, func(e alert.Event) bool {
 						return l == setup.HookCommand{Exe: goldenExe}.Line(id, e)
 					})
 					if !inv02.MatchString(l) || !isLine {

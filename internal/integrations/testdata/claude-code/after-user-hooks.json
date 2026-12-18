@@ -69,6 +69,44 @@
           }
         ]
       }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/agent bell é/agentbell",
+            "args": [
+              "notify",
+              "--agent",
+              "claude-code",
+              "--event",
+              "running"
+            ],
+            "async": true,
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/agent bell é/agentbell",
+            "args": [
+              "notify",
+              "--agent",
+              "claude-code",
+              "--event",
+              "running"
+            ],
+            "async": true,
+            "timeout": 10
+          }
+        ]
+      }
     ]
   },
   "model": "opus"

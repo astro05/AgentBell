@@ -244,12 +244,18 @@ func (g hookGroups) check(sys setup.System, path string, cmd setup.HookCommand) 
 	return st
 }
 
-// states is the state of AgentBell's group in each list of doc, by Event.
+// states is the state of AgentBell's group in each list of doc, by Event. An Event with several
+// lists (running: the prompt and the before-tool event, SPEC-Integrations-001 D16) has the state
+// of them together.
 func (g hookGroups) states(sys setup.System, doc *edit.JSONDoc, cmd setup.HookCommand) map[alert.Event]setup.HookState {
-	states := map[alert.Event]setup.HookState{}
+	byEvent := map[alert.Event][]setup.HookState{}
 	for _, list := range g.lists {
 		ours, _ := g.ours(doc, g.pointer(list))
-		states[list.event] = g.state(sys, ours, g.entry(cmd, list))
+		byEvent[list.event] = append(byEvent[list.event], g.state(sys, ours, g.entry(cmd, list)))
+	}
+	states := map[alert.Event]setup.HookState{}
+	for e, list := range byEvent {
+		states[e] = combine(list)
 	}
 	return states
 }

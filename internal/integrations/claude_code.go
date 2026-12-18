@@ -15,6 +15,8 @@ import (
 // documentation on 2026-12-09: a command hook may name a program and its arguments ("command" with "args"), which
 // Claude Code runs without a shell; "async" and "timeout" (seconds) are per hook; a matcher lists
 // the notification types, separated by |; settings are read again when the file changes.
+// UserPromptSubmit and PreToolUse checked against the hooks reference on 2026-12-18: a hook that
+// prints nothing and exits 0 decides nothing, and an "async" one doesn't hold up the tool.
 type claudeCode struct{}
 
 const claudeCodeID = "claude-code"
@@ -69,6 +71,10 @@ var claudeCodeGroups = hookGroups{
 		// idle_prompt is left out: it repeats the end of the turn a minute later.
 		{alert.EventWaiting, "Notification", "permission_prompt|elicitation_dialog|agent_needs_input", false},
 		{alert.EventError, "StopFailure", "", false},
+		// The start hooks (D16): the prompt, and every tool call, which is also how a Session
+		// leaves waiting once the user has granted a permission.
+		{alert.EventRunning, "UserPromptSubmit", "", false},
+		{alert.EventRunning, "PreToolUse", "", false},
 	},
 	entry: func(cmd setup.HookCommand, l hookList) []byte {
 		argv := cmd.Argv(claudeCodeID, l.event)

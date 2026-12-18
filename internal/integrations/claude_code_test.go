@@ -114,6 +114,8 @@ func TestClaudeCode(t *testing.T) {
 			"add Stop hook: notify --agent claude-code --event done",
 			"add Notification hook: notify --agent claude-code --event waiting",
 			"add StopFailure hook: notify --agent claude-code --event error",
+			"add UserPromptSubmit hook: notify --agent claude-code --event running",
+			"add PreToolUse hook: notify --agent claude-code --event running",
 		}
 		if !slices.Equal(changes[0].Summary, wantSummary) {
 			t.Errorf("the summary is %q; want %q", changes[0].Summary, wantSummary)
@@ -147,6 +149,9 @@ func TestClaudeCode(t *testing.T) {
 			"Stop":         {"done", "", 1},
 			"Notification": {"waiting", "permission_prompt|elicitation_dialog|agent_needs_input", 0},
 			"StopFailure":  {"error", "", 0},
+			// The start hooks (SPEC-Integrations-001 0.7.0 D16): every tool, so no matcher.
+			"UserPromptSubmit": {"running", "", 0},
+			"PreToolUse":       {"running", "", 0},
 		} {
 			entries := after.Hooks[list]
 			if len(entries) != want.at+1 || len(entries[want.at].Hooks) != 1 {
