@@ -119,11 +119,13 @@ How far Go to gets depends on where the agent runs:
 
 | Where the agent runs | Go to brings forward |
 |---|---|
-| Classic console (Windows), Terminal.app and iTerm2 (macOS), Konsole (Linux), WezTerm, kitty, tmux | the exact tab or pane |
-| VS Code, Cursor, Windsurf, JetBrains IDEs | the editor window of the project, not its terminal tab |
+| Windows Terminal, classic console (Windows), Terminal.app and iTerm2 (macOS), Konsole (Linux), WezTerm, kitty, tmux | the exact tab or pane |
+| VS Code, Cursor, Windsurf, JetBrains IDEs (their terminal, or their own agent panel) | the editor window of the project, not its terminal tab |
 | Other terminals on Linux with X11, sway or Hyprland | the terminal window |
-| Windows Terminal, other terminals on macOS | the app; find the tab yourself |
+| Other terminals on macOS | the app; find the tab yourself |
 | GNOME on Wayland | nothing: the system doesn't let other programs bring a window forward |
+
+In Windows Terminal, Go to picks the agent's tab; when the agent is in a split pane that isn't the tab's active one, it brings the window forward instead.
 
 On macOS, the first Go to into Terminal.app or iTerm2 asks you to let AgentBell control it (System Settings › Privacy & Security › Automation); without that, Go to only brings the app forward. Notifications on macOS can't be clicked through to an agent. On Linux the panel needs StatusNotifierItem support: on GNOME, the AppIndicator extension.
 

@@ -122,7 +122,7 @@ func (sys System) GoTo(ctx context.Context, s alert.Session) Result {
 		}
 		err := m.try(ctx)
 		if err == nil {
-			return Result{Level: m.level, Method: m.name, Hint: hintOf(m.level, terminalName(s))}
+			return Result{Level: m.level, Method: m.name, Hint: hintOf(m.level, TerminalName(s))}
 		}
 		if !errors.Is(err, errNotHere) {
 			reason = err.Error()
@@ -131,9 +131,9 @@ func (sys System) GoTo(ctx context.Context, s alert.Session) Result {
 	return Result{Level: LevelNone, Hint: "can't bring forward", Reason: reason}
 }
 
-// terminalName is the Session's terminal; for a Session without one, the editor the Agent runs
+// TerminalName is the Session's terminal; for a Session without one, the editor the Agent runs
 // in when the chain has one (an editor's own Agent panel, D21), else "".
-func terminalName(s alert.Session) string {
+func TerminalName(s alert.Session) string {
 	if s.Terminal != "" {
 		return s.Terminal
 	}
@@ -350,7 +350,7 @@ func (sys System) methods(s alert.Session) []method {
 			add("console-window", LevelPane, func(context.Context) error { return sys.Native.consoleWindow(chain) })
 		}
 		// An Agent an editor started itself, with no terminal: its Agent panel (D21).
-		switch terminalName(s) {
+		switch TerminalName(s) {
 		case "VS Code":
 			editor()
 		case "JetBrains":

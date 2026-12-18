@@ -31,6 +31,7 @@ What to see is in SPEC-Tray-001: G2 for the icon, G3 for the Card, *Go to method
 | Windows: Settings › Counts on taskbar unticked hides `Agents` and its counts at once, ticked shows them again; the choice holds after the tray restarts; Linux and macOS have no such item | | | | |
 | Go to on project 1 (first terminal or editor): the level reached, and the row's hint | | | | |
 | Go to on project 2 (second terminal or editor): the level reached, and the row's hint | | | | |
+| Windows: two Windows Terminal tabs, the agent's not the active one, and a cmd window Windows handed to Windows Terminal: Go to (row and notification) selects the agent's tab and its title is unchanged after; Claude Code's VS Code panel: Go to brings that VS Code window forward and opens no new one | | | | |
 | Clicking a waiting notification goes to its agent (Windows; Linux: both rows; macOS: not clickable, NG4) | | | | |
 | Projects › project 1 › Mute for 1 hour: no alert from project 1, project 2 still alerts; the tooltip says 1 project muted | | | | |
 | Mute › 1 hour, then Mute › Unmute: the tooltip says muted until …, then not | | | | |

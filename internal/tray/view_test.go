@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/astro05/AgentBell/internal/alert"
+	"github.com/astro05/AgentBell/internal/platform"
 	"github.com/astro05/AgentBell/internal/tray"
 )
 
@@ -144,13 +145,16 @@ func TestBuildView(t *testing.T) {
 		gnome.Terminal = ""
 		wez := session(keyOf(5), alert.EventWaiting, time.Minute)
 		wez.Terminal, wez.Focus.IDs = "WezTerm", map[string]string{"WEZTERM_PANE": "3"}
+		panel := session(keyOf(6), alert.EventWaiting, time.Minute) // VS Code's own Agent panel
+		panel.Terminal, panel.Focus.Chain = "", []platform.Proc{{PID: 7, Exe: `C:\VS Code\Code.exe`}}
 		for _, tc := range []struct {
 			s    alert.Session
 			goos string
 			want string
 		}{
 			{console, "windows", ""},
-			{wt, "windows", "(app only)"},
+			{panel, "windows", "(VS Code window)"},
+			{wt, "windows", ""},
 			{vscode, "windows", "(VS Code window)"},
 			{gnome, "linux", "(can't bring forward)"},
 			{wez, "linux", ""},

@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/astro05/AgentBell/internal/alert"
+	"github.com/astro05/AgentBell/internal/tray/focus"
 )
 
 // IconState is the colour of the Tray icon: grey, blue or amber, by the most urgent Session state.
@@ -206,7 +207,7 @@ func Duration(d time.Duration) string {
 // Hint is the level Go to is expected to reach for s, when it is below pane (*Go to methods*).
 func Hint(s alert.Session, goos string) string {
 	id := func(name string) bool { return s.Focus.IDs[name] != "" }
-	switch s.Terminal {
+	switch focus.TerminalName(s) {
 	case "VS Code":
 		return "(VS Code window)"
 	case "JetBrains":
@@ -227,10 +228,8 @@ func Hint(s alert.Session, goos string) string {
 	switch goos {
 	case "windows":
 		switch s.Terminal {
-		case "":
+		case "", "Windows Terminal": // its own tab (D21)
 			return ""
-		case "Windows Terminal":
-			return "(app only)"
 		}
 		return "(app only)"
 	case "darwin":
