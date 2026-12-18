@@ -383,6 +383,17 @@ func (sys System) methods(s alert.Session) []method {
 			return
 		}
 		add(method, LevelPane, func(ctx context.Context) error {
+			name := "code"
+			if p, ok := inChain(s, editors...); ok {
+				name = exeName(p.Exe)
+			}
+			// On Windows the window of the Agent's folder comes forward at once, while the helper
+			// picks the tab: the window shows about 15 ms sooner. The answer corrects it when it
+			// names another folder.
+			early := errNotHere
+			if sys.GOOS == "windows" && s.Folder != "" {
+				early = sys.Native.editorWindow(name, s.Folder)
+			}
 			a, err := sys.VSCode(ctx, r)
 			if errors.Is(err, vscode.ErrNoAnswer) {
 				return errNotHere
@@ -394,12 +405,10 @@ func (sys System) methods(s alert.Session) []method {
 			if folder == "" {
 				folder = s.Folder
 			}
-			name := "code"
-			if p, ok := inChain(s, editors...); ok {
-				name = exeName(p.Exe)
-			}
 			if sys.GOOS == "windows" {
-				if err = sys.Native.editorWindow(name, folder); err != nil {
+				if early == nil && sameFolder(folder, s.Folder) {
+					err = nil // already in front
+				} else if err = sys.Native.editorWindow(name, folder); err != nil {
 					err = sys.Native.appWindow(name, chain)
 				}
 			} else if folder == "" {
@@ -608,4 +617,10 @@ func terminalOf(exe string) string {
 		return "Ghostty"
 	}
 	return ""
+}
+
+// sameFolder says whether two Windows paths name the same folder, ignoring case and a trailing
+// separator.
+func sameFolder(a, b string) bool {
+	return strings.EqualFold(strings.TrimRight(a, `/\`), strings.TrimRight(b, `/\`))
 }

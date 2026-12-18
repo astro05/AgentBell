@@ -283,11 +283,16 @@ func (t *Tray) stateCommand(env cli.Env) error {
 // logRecord writes one record of the Tray or of go. It never holds a project, folder or
 // terminal (INV-05).
 func logRecord(env cli.Env, cmd, agent, outcome, code string) {
+	logTook(env, cmd, agent, outcome, code, 0)
+}
+
+// logTook is logRecord with how long the step took: Go to's, for its records.
+func logTook(env cli.Env, cmd, agent, outcome, code string, took time.Duration) {
 	level := applog.Info
 	if code != "" {
 		level = applog.Error
 	}
-	env.Log.Write(applog.Record{Level: level, Cmd: cmd, Agent: agent, Outcome: outcome, Code: code})
+	env.Log.Write(applog.Record{Level: level, Cmd: cmd, Agent: agent, Outcome: outcome, Code: code, DurationMs: took.Milliseconds()})
 }
 
 func (t *Tray) goCommand() cli.Command {
@@ -334,12 +339,13 @@ Flags:
 			if !found {
 				return &cli.Error{Code: CodeNotFound, Exit: 1, Message: "no agent session " + key + "; it may have ended"}
 			}
+			began := time.Now()
 			r := t.deps.GoTo(ctx, env, s)
 			code := ""
 			if r.Level == LevelNone {
 				code = CodeGoNone
 			}
-			logRecord(env, cmdGo, s.Agent, "go:"+string(r.Level), code)
+			logTook(env, cmdGo, s.Agent, "go:"+string(r.Level), code, time.Since(began))
 			if asJSON {
 				_ = json.NewEncoder(env.Stdout).Encode(goReport{SchemaVersion: 1, Session: key, Level: string(r.Level), Method: r.Method})
 			}

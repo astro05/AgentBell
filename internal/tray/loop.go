@@ -387,6 +387,7 @@ func (s *state) setNote(message string) {
 
 // goTo is Go to for a row or a clicked notification (D7, D9).
 func (s *state) goTo(key string) {
+	began := time.Now()
 	session, ok := alert.ReadSession(s.env.Dirs, key)
 	if !ok {
 		logRecord(s.env, cmdTray, "", "error", CodeNotFound)
@@ -404,5 +405,5 @@ func (s *state) goTo(key string) {
 		s.flash[key] = s.env.Now().Add(flashFor)
 		s.mu.Unlock()
 	}
-	logRecord(s.env, cmdTray, session.Agent, "go:"+string(r.Level), code)
+	logTook(s.env, cmdTray, session.Agent, "go:"+string(r.Level), code, time.Since(began))
 }

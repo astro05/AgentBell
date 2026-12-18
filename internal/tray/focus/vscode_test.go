@@ -151,8 +151,27 @@ func TestGoToClaudePanel(t *testing.T) {
 		s := panel("claude-code")
 		s.Focus.Chain = append([]platform.Proc{s.Focus.Agent}, s.Focus.Chain[1:]...) // claude.exe, then Code.exe
 		r := sys.GoTo(t.Context(), s)
-		if r.Method != "vscode-claude" || len(f.calls) == 0 || f.calls[0][0] != "helper" {
-			t.Fatalf("got %+v after %q; want the helper asked first", r, f.calls)
+		// The window of the Agent's folder comes forward first, then the helper is asked, and the
+		// window isn't looked for again when the answer names the same folder.
+		want := [][]string{{"native:editorWindow", "code", "/home/ada/shop"}, {"helper"}}
+		if r.Method != "vscode-claude" || !slices.EqualFunc(f.calls, want, slices.Equal) {
+			t.Fatalf("got %+v after %q; want %q", r, f.calls, want)
+		}
+	})
+	t.Run("SPEC-Tray-001-AC-39 an answer that names another folder brings that window forward too", func(t *testing.T) {
+		f := &fakeMachine{}
+		sys := f.system("windows")
+		sys.VSCode = func(context.Context, vscode.Request) (vscode.Answer, error) {
+			f.record([]string{"helper"})
+			return vscode.Answer{Shown: "claude", Folder: "/home/ada/other"}, nil
+		}
+		sys.ClaudeSession = func(int) string { return id }
+		s := panel("claude-code")
+		s.Focus.Chain = append([]platform.Proc{s.Focus.Agent}, s.Focus.Chain[1:]...)
+		r := sys.GoTo(t.Context(), s)
+		want := [][]string{{"native:editorWindow", "code", "/home/ada/shop"}, {"helper"}, {"native:editorWindow", "code", "/home/ada/other"}}
+		if r.Level != LevelPane || !slices.EqualFunc(f.calls, want, slices.Equal) {
+			t.Fatalf("got %+v after %q; want %q", r, f.calls, want)
 		}
 	})
 }

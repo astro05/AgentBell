@@ -14,13 +14,21 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
-	"golang.org/x/sys/windows/registry"
 
 	"github.com/astro05/AgentBell/internal/alert/desktop"
 )
 
 // helperArgs, in a child test process, is what it hands the served activator.
 const helperArgs = "AGENTBELL_TEST_ACTIVATE"
+
+// theCLSID is AgentBell's class. The tests serve and call a class of their own, so that a Tray
+// running on the machine, which serves AgentBell's, is never called.
+var theCLSID = CLSID
+
+func init() {
+	CLSID = windows.GUID{Data1: 0x7e57c1a5, Data2: 0x0b0e, Data3: 0x4a6e,
+		Data4: [8]byte{0x9d, 0x31, 0x5a, 0x11, 0xe0, 0x7e, 0x57, 0x01}}
+}
 
 // TestActivateHelper is the child process of TestServe: it calls the activator as Windows'
 // notification platform does, from another process, and prints Activate's result.
@@ -66,7 +74,7 @@ func callFromAnotherProcess(t *testing.T, args string) string {
 
 func TestServe(t *testing.T) {
 	t.Run("SPEC-Tray-001-AC-41 Windows' activation call, from another process, hands the click's launch arguments to the server", func(t *testing.T) {
-		if got := strings.ToUpper(CLSID.String()); got != desktop.ActivatorCLSID {
+		if got := strings.ToUpper(theCLSID.String()); got != desktop.ActivatorCLSID {
 			t.Fatalf("the served CLSID %s isn't the one notifications register, %s", got, desktop.ActivatorCLSID)
 		}
 		got := make(chan string, 1)
@@ -92,11 +100,8 @@ func TestServe(t *testing.T) {
 		}
 		stop()
 		stop() // a second stop is harmless
-		// Where AgentBell's notifications have registered the class, COM would start that program
-		// now: the check is left out there.
-		if k, err := registry.OpenKey(registry.CURRENT_USER, `Software\Classes\CLSID\`+desktop.ActivatorCLSID, registry.QUERY_VALUE); err == nil {
-			_ = k.Close()
-		} else if out := callFromAnotherProcess(t, args); strings.Contains(out, "hr=0\n") {
+		// The test's class is registered nowhere: once revoked, nothing serves it.
+		if out := callFromAnotherProcess(t, args); strings.Contains(out, "hr=0\n") {
 			t.Errorf("Activate after stop still succeeded:\n%s", out)
 		}
 		again, err := Serve(func(string) {})
