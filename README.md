@@ -134,7 +134,7 @@ Start with `agentbell doctor`: it checks your settings, sound players, notificat
 <summary>Example output</summary>
 
 <p align="center">
-  <img src="docs/images/doctor.png" alt="agentbell doctor output: settings, sound players, notifications, one outdated hook with a hint to fix it, and the log" width="720">
+  <img src="docs/images/doctor.png" alt="agentbell doctor output: settings, sound players, notifications, two outdated hooks with the command that fixes each, and the log" width="720">
 </p>
 
 </details>
