@@ -108,7 +108,7 @@ func needsPerson(env cli.Env) error {
 // choose shows the picker on the terminal: key by key where it can be put in raw mode, else line
 // by line.
 func choose(ctx context.Context, env cli.Env, title string, items []PickItem) ([]string, error) {
-	p := Picker{Title: title}
+	p := Picker{Title: title, Style: env.ErrStyle()} // the picker draws on stderr
 	if width, restore, err := env.RawTerminal(); err == nil {
 		defer restore()
 		p.Mode, p.Width = PickKeys, width

@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/astro05/AgentBell/internal/cli"
+	"github.com/astro05/AgentBell/internal/cli/ui"
 	"github.com/astro05/AgentBell/internal/setup"
 	"github.com/astro05/AgentBell/internal/setup/edit"
 	"github.com/astro05/AgentBell/internal/setup/setuptest"
@@ -79,14 +80,38 @@ func TestPicker(t *testing.T) {
 		if len(shown) != 6 {
 			t.Fatalf("the picker drew %d frames; want 6, the first and one per key:\n%q", len(shown), out.String())
 		}
-		first := strings.Join(shown[0], "\n")
-		for _, want := range []string{"Agents to set up", "> [x] Agent A  detected", "  [x] Agent B  hook installed", "      Agent U  not supported: Agent U has no hooks."} {
-			if !strings.Contains(first, want) {
-				t.Errorf("the first frame has no line %q:\n%s", want, first)
-			}
+		wantFirst := []string{
+			"Agents to set up",
+			"↑↓ or j/k move · Space ticks · a ticks all · Enter goes on · q cancels",
+			"",
+			"❯ ◉ Agent A  detected",
+			"  ◉ Agent B  hook installed",
+			"  – Agent U  not supported: Agent U has no hooks.",
 		}
-		if last := strings.Join(shown[5], "\n"); !strings.Contains(last, "  [x] Agent A") || !strings.Contains(last, "  [ ] Agent B") || !strings.Contains(last, ">     Agent U") {
-			t.Errorf("the last frame is\n%s\nwant A ticked, B unticked, and the cursor on U, which has no box", last)
+		if !slices.Equal(shown[0], wantFirst) {
+			t.Errorf("the first frame is\n%s\nwant\n%s", strings.Join(shown[0], "\n"), strings.Join(wantFirst, "\n"))
+		}
+		if last := strings.Join(shown[5], "\n"); !strings.Contains(last, "\n  ◉ Agent A") || !strings.Contains(last, "\n  ◯ Agent B") || !strings.Contains(last, "\n❯ – Agent U") {
+			t.Errorf("the last frame is\n%s\nwant A ticked, B unticked, and the cursor on U, which can't be ticked", last)
+		}
+
+		// With colour: the title bold, the help dim, the cursor cyan, a tick green, the line under
+		// the cursor bold and what is known of an item dim.
+		out.Reset()
+		colour := setup.Picker{Title: "Agents to set up", Mode: setup.PickKeys, Style: ui.Style{Color: true}}
+		if _, err := colour.Pick(ctx, typed(keyEnter), &out, abu()); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			"\x1b[1mAgents to set up\x1b[0m\r\n",
+			"\x1b[2m↑↓ or j/k move · Space ticks · a ticks all · Enter goes on · q cancels\x1b[0m\r\n",
+			"\x1b[36m❯\x1b[0m \x1b[32m◉\x1b[0m \x1b[1mAgent A\x1b[0m  \x1b[2mdetected\x1b[0m\r\n",
+			"  \x1b[32m◉\x1b[0m Agent B  \x1b[2mhook installed\x1b[0m\r\n",
+			"  \x1b[2m–\x1b[0m Agent U  \x1b[2mnot supported: Agent U has no hooks.\x1b[0m\r\n",
+		} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("the frame with colour has no %q:\n%q", want, out.String())
+			}
 		}
 		if !strings.HasPrefix(out.String(), "\x1b[?25l") || !strings.HasSuffix(out.String(), "\x1b[?25h") {
 			t.Error("the picker didn't hide the cursor while it ran, or didn't show it again")
@@ -103,6 +128,24 @@ func TestPicker(t *testing.T) {
 			for _, line := range frame {
 				if n := utf8.RuneCountInString(line); n >= 30 {
 					t.Errorf("a line of %d characters in a terminal 30 wide: %q", n, line)
+				}
+			}
+		}
+		// With colour too: the line is cut before it is styled, so each code is closed on its line.
+		out.Reset()
+		narrowColour := setup.Picker{Title: "Agents to set up", Mode: setup.PickKeys, Width: 30, Style: ui.Style{Color: true}}
+		if _, err := narrowColour.Pick(ctx, typed(keyEnter), &out, abu()); err != nil {
+			t.Fatal(err)
+		}
+		for _, frame := range frames(out.String()) {
+			for _, line := range frame {
+				line = strings.TrimPrefix(strings.TrimSuffix(line, "\x1b[?25h"), "\x1b[?25l")
+				opened, closed := strings.Count(line, "\x1b[")-strings.Count(line, "\x1b[0m"), strings.Count(line, "\x1b[0m")
+				if n := ui.Cells(line); n >= 30 || opened != closed {
+					t.Errorf("with colour, a line of %d columns in a terminal 30 wide, %d codes opened and %d closed: %q", n, opened, closed, line)
+				}
+				if strings.Contains(line, "m\x1b[0m") && strings.Contains(line, "\x1b[2m\x1b[0m") {
+					t.Errorf("a style around nothing: %q", line)
 				}
 			}
 		}
@@ -171,13 +214,13 @@ func TestPicker(t *testing.T) {
 		lists := regexp.MustCompile(`Agents to set up:\n((?:  \d .*\n)+)`).FindAllStringSubmatch(out.String(), -1)
 		var states []string
 		for _, l := range lists {
-			states = append(states, strings.Join(regexp.MustCompile(`\[.\]`).FindAllString(l[1], -1), ""))
+			states = append(states, strings.Join(regexp.MustCompile(`[◉◯]`).FindAllString(l[1], -1), ""))
 		}
 		// Shown first, then after each change: 1 and 3 ticked, all, none, 2.
-		if want := []string{"[ ][ ][ ]", "[x][ ][x]", "[x][x][x]", "[ ][ ][ ]", "[ ][x][ ]"}; !slices.Equal(states, want) {
+		if want := []string{"◯◯◯", "◉◯◉", "◉◉◉", "◯◯◯", "◯◉◯"}; !slices.Equal(states, want) {
 			t.Errorf("the lists shown tick %q; want %q:\n%s", states, want, out.String())
 		}
-		if !strings.Contains(out.String(), "  1 [ ] Agent A\n") {
+		if !strings.Contains(out.String(), "  1 ◯ Agent A\n") {
 			t.Errorf("the list is not numbered as expected:\n%s", out.String())
 		}
 		if !strings.Contains(out.String(), "9 isn't on the list.") {
@@ -194,7 +237,7 @@ func TestPicker(t *testing.T) {
 		if err != nil || !slices.Equal(got, []string{"a", "b"}) || !strings.Contains(out.String(), "3 can't be picked: Agent U is not supported.") {
 			t.Errorf("Pick returned %q, %v, and said\n%s\nwant [a b] and why 3 can't be picked", got, err, out.String())
 		}
-		if !strings.Contains(out.String(), "  3     Agent U  not supported: Agent U has no hooks.\n") {
+		if !strings.Contains(out.String(), "  3 – Agent U  not supported: Agent U has no hooks.\n") {
 			t.Errorf("the line-mode list doesn't say why U can't be picked:\n%s", out.String())
 		}
 		// The input ends before an empty line: nothing is picked.
@@ -260,10 +303,10 @@ func TestPickerInCommands(t *testing.T) {
 		// Both are ticked: fake-json has the Hook, fake-line is detected. 1 unticks fake-json.
 		b.answer = "1\n\n"
 		got := b.run(t, "setup")
-		if got.exit != 0 || !strings.Contains(got.stdout, "Fake Line: installed\n") || !strings.Contains(got.stdout, "Fake JSON: removed\n") {
+		if got.exit != 0 || !strings.Contains(got.stdout, "✓ Fake Line  installed\n") || !strings.Contains(got.stdout, "✓ Fake JSON  removed\n") {
 			t.Errorf("setup with 1 unticked: exit %d, stdout\n%s\nstderr\n%s\nwant fake-line set up and fake-json's hook taken out", got.exit, got.stdout, got.stderr)
 		}
-		if !strings.Contains(got.stderr, "  1 [x] Fake JSON  detected, hook installed\n") || strings.Contains(got.stderr, "Apply these changes?") {
+		if !strings.Contains(got.stderr, "  1 ◉ Fake JSON  detected, hook installed\n") || strings.Contains(got.stderr, "Apply these changes?") {
 			t.Errorf("setup's picker said\n%s\nwant fake-json ticked with its hook named, and no question after Enter", got.stderr)
 		}
 		if hooked(t, b, fakeJSON().File) || !hooked(t, b, fakeLine().File) {
@@ -275,7 +318,7 @@ func TestPickerInCommands(t *testing.T) {
 		b = newBox(t, fakeJSON(), runner)
 		b.run(t, "setup", "--agents", "fake-json", "--yes")
 		b.answer = "1\n\n"
-		if got := b.run(t, "setup"); got.exit != 0 || !strings.Contains(got.stdout, "Fake JSON: removed\n") || !strings.Contains(got.stdout, "Fake Runner: installed\n") {
+		if got := b.run(t, "setup"); got.exit != 0 || !strings.Contains(got.stdout, "✓ Fake JSON    removed\n") || !strings.Contains(got.stdout, "✓ Fake Runner  installed\n") {
 			t.Errorf("setup with fake-json unticked: exit %d, stdout\n%s\nwant fake-json's hook out, and fake-runner's own in", got.exit, got.stdout)
 		}
 
@@ -292,7 +335,7 @@ func TestPickerInCommands(t *testing.T) {
 			t.Fatal(err)
 		}
 		b.answer = "all\n\n"
-		if got := b.run(t, "setup"); got.exit != 0 || got.stderr == "" || !strings.Contains(got.stdout, "Fake JSON: installed\n") || strings.Contains(got.stdout, "Fake Line") {
+		if got := b.run(t, "setup"); got.exit != 0 || got.stderr == "" || !strings.Contains(got.stdout, "✓ Fake JSON  installed\n") || strings.Contains(got.stdout, "Fake Line") {
 			t.Errorf("setup with all ticked: exit %d, stdout\n%s\nwant fake-json set up, and fake-line, not installed, skipped", got.exit, got.stdout)
 		}
 
@@ -329,7 +372,7 @@ func TestPickerInCommands(t *testing.T) {
 		b.run(t, "setup", "--all", "--yes")
 		b.answer = "2\n\n" // both have the Hook and are ticked: 2 unticks fake-line
 		got := b.run(t, "uninstall")
-		if got.exit != 0 || !strings.Contains(got.stdout, "Fake JSON: removed\n") || strings.Contains(got.stdout, "Fake Line") {
+		if got.exit != 0 || !strings.Contains(got.stdout, "✓ Fake JSON  removed\n") || strings.Contains(got.stdout, "Fake Line") {
 			t.Errorf("uninstall with 2 unticked: exit %d, stdout\n%s\nstderr\n%s\nwant fake-json's hook only taken out", got.exit, got.stdout, got.stderr)
 		}
 		if hooked(t, b, fakeJSON().File) || !hooked(t, b, fakeLine().File) {
@@ -351,7 +394,7 @@ func TestPickerInCommands(t *testing.T) {
 			t.Errorf("uninstall --purge answered n: exit %d, stdout\n%s\nwant the question, and nothing deleted", got.exit, got.stdout)
 		}
 		b.answer = "\ny\n"
-		if got := b.run(t, "uninstall", "--purge"); got.exit != 0 || !strings.Contains(got.stdout, "Fake Line: removed") || purged != 1 {
+		if got := b.run(t, "uninstall", "--purge"); got.exit != 0 || !strings.Contains(got.stdout, "✓ Fake Line  removed") || purged != 1 {
 			t.Errorf("uninstall --purge answered y: exit %d, stdout\n%s\nwant fake-line's hook out and the purge", got.exit, got.stdout)
 		}
 	})

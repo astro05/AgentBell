@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -18,7 +19,7 @@ var hasPty = true
 
 // answerAtTerminal runs bin at a new pseudo-terminal, the way a person runs it in a shell, waits
 // until it has shown prompt, types answer, and returns the exit code and everything the terminal
-// showed.
+// showed, without colour codes: a pseudo-terminal shows colour, and the callers look at the text.
 func answerAtTerminal(t *testing.T, environ []string, bin, prompt, answer string, args ...string) (code int, shown string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), runTimeout)
@@ -47,7 +48,7 @@ func answerAtTerminal(t *testing.T, environ []string, bin, prompt, answer string
 		for {
 			n, err := master.Read(buf) // ends with an error once the program has gone
 			all.Write(buf[:n])
-			if !typed && strings.Contains(all.String(), prompt) {
+			if !typed && strings.Contains(sgr.ReplaceAllString(all.String(), ""), prompt) {
 				typed = true
 				close(asked)
 			}
@@ -80,5 +81,8 @@ func answerAtTerminal(t *testing.T, environ []string, bin, prompt, answer string
 	default:
 		t.Fatalf("agentbell %s: %v", strings.Join(args, " "), errors.Join(err, ctx.Err()))
 	}
-	return code, all.String()
+	return code, sgr.ReplaceAllString(all.String(), "")
 }
+
+// sgr matches a colour or style code.
+var sgr = regexp.MustCompile(`\x1b\[[0-9;]*m`)

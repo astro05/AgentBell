@@ -68,6 +68,16 @@ type Env struct {
 // Style is the look of this run's stdout (REQ-002).
 func (e Env) Style() ui.Style { return ui.Style{Color: e.Color, Width: e.Width} }
 
+// ErrStyle is the look of this run's stderr, where the picker draws and questions are asked.
+// Colour follows the rule of colorOn; without a Console (an Env not made by Run) there is none.
+func (e Env) ErrStyle() ui.Style {
+	if e.Console == nil {
+		return ui.Style{}
+	}
+	width, _ := e.Console(e.Stderr)
+	return ui.Style{Color: e.colorOn(e.Stderr), Width: width}
+}
+
 // BuildInfo is set by cmd/agentbell from -ldflags -X; empty values print as "dev" / "unknown".
 type BuildInfo struct{ Version, Commit, Date string }
 

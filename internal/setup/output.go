@@ -5,8 +5,10 @@ package setup
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/astro05/AgentBell/internal/cli"
+	"github.com/astro05/AgentBell/internal/cli/ui"
 )
 
 // report prints what setup or uninstall is about to do and what it did. It prints summaries of
@@ -18,36 +20,58 @@ type report struct {
 	dryRun bool
 }
 
-// summary lists, before anything is written, each file that would change and how. also is one
-// more thing the command would delete.
+// summary lists, before anything is written, each file that would change and how (§3.2 "Setup
+// and uninstall text"). also is one more thing the command would delete.
 func (r report) summary(todo []*work, also string) {
 	if r.asJSON {
 		return
 	}
-	out := r.env.Stdout
+	out, st := r.env.Stdout, r.env.Style()
 	if r.dryRun {
-		fmt.Fprintln(out, "Dry run: nothing is written.")
+		fmt.Fprintln(out, "Dry run · nothing is written")
 	}
 	for _, w := range todo {
 		if len(w.changes) == 0 {
 			continue
 		}
-		fmt.Fprintln(out, w.in.AgentName())
+		fmt.Fprintln(out, st.Bold(w.in.AgentName()))
 		for i, c := range w.changes {
 			fmt.Fprintln(out, "  "+c.Path)
 			for _, line := range c.Summary {
-				fmt.Fprintln(out, "    "+line)
+				fmt.Fprintln(out, "    "+changeLine(st, line))
 			}
 			// Setup names the backup it makes or has. What becomes of it on uninstall is known
 			// once the file is written, and is said then.
 			if r.cmd == "setup" && i < len(w.results) && w.results[i].Backup != "" {
-				fmt.Fprintln(out, "    backup: "+w.results[i].Backup)
+				fmt.Fprintln(out, "    backup → "+w.results[i].Backup)
 			}
 		}
 	}
 	if also != "" {
 		fmt.Fprintln(out, "Also to delete: "+also)
 	}
+}
+
+// The first words of a change summary and the mark each becomes in the text output.
+var changeMarks = []struct {
+	word string
+	char string
+	mark ui.Mark // whose colour the char takes
+}{
+	{"add ", "+", ui.MarkOK},
+	{"update ", "~", ui.MarkWarn},
+	{"remove ", "-", ui.MarkProblem},
+}
+
+// changeLine is one line of a change summary with its first word as a mark: "add …" is "+ …".
+// A summary that starts with another word stays as it is.
+func changeLine(st ui.Style, line string) string {
+	for _, c := range changeMarks {
+		if rest, found := strings.CutPrefix(line, c.word); found {
+			return st.Paint(c.mark, c.char) + " " + rest
+		}
+	}
+	return line
 }
 
 // The words of a result in the text output.
@@ -59,13 +83,23 @@ var resultWords = map[string]string{
 	resultNothing:   "nothing to remove",
 }
 
-// results prints what became of each Agent: one line each, a failure on stderr, and after it
-// the Agent's notes and the backups that were kept.
+// results prints what became of each Agent: one line each, its mark, its name padded to the
+// longest and the result; a failure on stderr; and after it the Agent's notes and the backups
+// that were kept (§3.2 "Setup and uninstall text").
 func (r report) results(todo []*work) {
 	if r.asJSON {
 		r.json(todo)
 	}
+	st := r.env.Style()
+	width := 0
 	for _, w := range todo {
+		if w.result != resultFailed {
+			width = max(width, ui.Cells(w.in.AgentName()))
+		}
+	}
+	for _, w := range todo {
+		name := w.in.AgentName()
+		name += strings.Repeat(" ", max(width-ui.Cells(name), 0))
 		switch {
 		case w.result == resultFailed:
 			fmt.Fprintf(r.env.Stderr, "agentbell: %s (%s)\n", w.message, w.code)
@@ -73,17 +107,19 @@ func (r report) results(todo []*work) {
 		case r.asJSON:
 			continue
 		case w.result == resultOverlap:
-			fmt.Fprintf(r.env.Stdout, "%s: skipped: %s; --include-overlaps adds its own hook too\n", w.in.AgentName(), w.message)
+			fmt.Fprintf(r.env.Stdout, "%s %s  skipped: %s; --include-overlaps adds its own hook too\n", st.Mark(ui.MarkNone), name, w.message)
+		case w.result == resultNothing:
+			fmt.Fprintf(r.env.Stdout, "%s %s  %s\n", st.Mark(ui.MarkNone), name, resultWords[w.result])
 		default:
-			fmt.Fprintf(r.env.Stdout, "%s: %s\n", w.in.AgentName(), resultWords[w.result])
+			fmt.Fprintf(r.env.Stdout, "%s %s  %s\n", st.Mark(ui.MarkOK), name, resultWords[w.result])
 		}
 		for _, note := range w.notes {
-			fmt.Fprintln(r.env.Stdout, "  note: "+note)
+			fmt.Fprintf(r.env.Stdout, "  %s %s\n", st.Mark(ui.MarkWarn), note)
 		}
 		if r.cmd == "uninstall" && !r.dryRun {
 			for _, res := range w.results {
 				if res.Backup != "" {
-					fmt.Fprintln(r.env.Stdout, "  "+backupKeptPrefix+res.Backup+" (the file changed since setup)")
+					fmt.Fprintln(r.env.Stdout, "  backup kept → "+res.Backup+" (the file changed since setup)") // the arrow as in "backup → "
 				}
 			}
 		}

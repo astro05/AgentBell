@@ -53,15 +53,14 @@ const (
 
 // The results of setup and uninstall for one Agent (§3.1 "setup --json").
 const (
-	resultInstalled  = "installed"
-	resultUpdated    = "updated"
-	resultUpToDate   = "up-to-date"
-	resultRemoved    = "removed"
-	resultNothing    = "nothing-to-remove"
-	resultOverlap    = "skipped-overlap"
-	resultFailed     = "failed"
-	wrapperHint      = "agentbell run -- <command> alerts when any command ends"
-	backupKeptPrefix = "backup kept: "
+	resultInstalled = "installed"
+	resultUpdated   = "updated"
+	resultUpToDate  = "up-to-date"
+	resultRemoved   = "removed"
+	resultNothing   = "nothing-to-remove"
+	resultOverlap   = "skipped-overlap"
+	resultFailed    = "failed"
+	wrapperHint     = "agentbell run -- <command> alerts when any command ends"
 )
 
 // work is one selected Agent on its way through setup or uninstall.

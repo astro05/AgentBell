@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/astro05/AgentBell/internal/cli"
+	"github.com/astro05/AgentBell/internal/cli/ui"
 )
 
 // PickItem is one Agent in the picker.
@@ -38,7 +39,8 @@ const (
 type Picker struct {
 	Title string
 	Mode  PickMode
-	Width int // of the terminal, in columns; 0 when unknown. No line of the picker is as long.
+	Width int      // of the terminal, in columns; 0 when unknown. No line of the picker is as long.
+	Style ui.Style // of the stream the picker draws on: colour or none (§3.2 "Picker")
 }
 
 // Pick shows items on out and reads the person's choice from in. It returns the IDs of the
@@ -246,45 +248,89 @@ func pump(in io.Reader, done <-chan struct{}) <-chan []byte {
 	return chunks
 }
 
-// frame is what the raw-mode picker shows: its title and help, then one line per item.
+// pickHelp is the raw-mode picker's help line.
+const pickHelp = "↑↓ or j/k move · Space ticks · a ticks all · Enter goes on · q cancels"
+
+// frame is what the raw-mode picker shows (§3.2 "Picker"): its title in bold and its help dimmed,
+// a blank line, then one line per item, the cursor on one of them.
 func (p Picker) frame(items []PickItem, ticked []bool, cursor int) []string {
-	lines := []string{p.fit(p.Title + " (arrows or j/k move, Space ticks, a ticks all, Enter goes on, q cancels)")}
+	st := p.Style
+	lines := []string{st.Bold(p.fit(p.Title)), st.Dim(p.fit(pickHelp)), ""}
 	for i, it := range items {
-		mark := "  "
+		lead := "  "
 		if i == cursor {
-			mark = "> "
+			lead = st.Paint(ui.MarkFix, "❯") + " "
 		}
-		lines = append(lines, p.fit(mark+row(items, it, ticked[i])))
+		lines = append(lines, lead+p.row(items, it, ticked[i], i == cursor, 2))
 	}
 	return lines
 }
 
-// row is an item as both pickers show it: its box (none when it can't be ticked), its name, and
-// what is known of it.
-func row(items []PickItem, it PickItem, ticked bool) string {
+// row is an item as both pickers show it: its box (◉ ticked, ◯ not, – when it can't be
+// ticked), its name padded to the longest, and what is known of it, dimmed; the name is bold
+// under the cursor. used is how many columns come before it on its line.
+func (p Picker) row(items []PickItem, it PickItem, ticked, current bool, used int) string {
 	width := 0
 	for _, other := range items {
-		width = max(width, utf8.RuneCountInString(other.Name))
+		width = max(width, ui.Cells(other.Name))
 	}
-	box, about := "[ ] ", it.About
+	box, boxMark, about := "◯", ui.MarkNone, it.About
 	switch {
 	case it.Unsupported != "":
-		box, about = "    ", "not supported: "+it.Unsupported
+		box, boxMark, about = "–", ui.MarkNotPossible, "not supported: "+it.Unsupported
 	case ticked:
-		box = "[x] "
+		box, boxMark = "◉", ui.MarkOK
 	}
-	name := it.Name + strings.Repeat(" ", width-utf8.RuneCountInString(it.Name))
-	return strings.TrimRight(box+name+"  "+about, " ")
+	name, gap := it.Name+strings.Repeat(" ", width-ui.Cells(it.Name)), "  "
+	if about == "" {
+		name, gap = it.Name, "" // no spaces at the end of the line
+	}
+	parts := p.cut([]string{box, " ", name, gap, about}, used)
+	// A part is styled only when something of it shows: no codes around nothing.
+	st := p.Style
+	if parts[0] != "" && parts[0] != "◯" { // an unticked box keeps the text's own colour
+		parts[0] = st.Paint(boxMark, parts[0])
+	}
+	if current && parts[2] != "" {
+		parts[2] = st.Bold(parts[2])
+	}
+	if parts[4] != "" {
+		parts[4] = st.Dim(parts[4])
+	}
+	return strings.Join(parts, "")
 }
 
 // fit cuts line to the width of the terminal: a line that wraps would break the redrawing.
 // Characters are counted as one column each, which the names and reasons of the catalogue are.
 func (p Picker) fit(line string) string {
-	if p.Width <= 1 || utf8.RuneCountInString(line) < p.Width {
-		return line
+	return p.cut([]string{line}, 0)[0]
+}
+
+// cut shortens the parts of one line, used columns in, so that the line stays narrower than the
+// terminal: the parts past the width are emptied, and the last one kept ends in "…". An empty
+// part stays empty, and a styled part can be styled after.
+func (p Picker) cut(parts []string, used int) []string {
+	total := used
+	for _, part := range parts {
+		total += ui.Cells(part)
 	}
-	runes := []rune(line)
-	return string(runes[:p.Width-2]) + "…"
+	if p.Width <= 1 || total < p.Width {
+		return parts
+	}
+	room := p.Width - 2 - used // the line ends one column short of the width, "…" included
+	out := make([]string, len(parts))
+	if room < 0 {
+		return out // no room even for "…": nothing of the parts shows
+	}
+	for i, part := range parts {
+		runes := []rune(part)
+		if len(runes) > room {
+			out[i] = string(runes[:room]) + "…"
+			break
+		}
+		out[i], room = part, room-len(runes)
+	}
+	return out
 }
 
 // lines runs the line-mode picker.
@@ -292,7 +338,7 @@ func (p Picker) lines(ctx context.Context, in io.Reader, out io.Writer, items []
 	show := func() {
 		fmt.Fprintln(out, p.Title+":")
 		for i, it := range items {
-			fmt.Fprintf(out, "%3d %s\n", i+1, row(items, it, ticked[i]))
+			fmt.Fprintf(out, "%3d %s\n", i+1, p.row(items, it, ticked[i], false, 4))
 		}
 	}
 	show()

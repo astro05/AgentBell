@@ -47,7 +47,7 @@ func TestStatus(t *testing.T) {
 		}
 
 		got := b.run(t, "setup", "--agents", "fake-json", "--yes")
-		if got.exit != 0 || !strings.HasSuffix(got.stdout, "Fake JSON: updated\n") || got.stderr != "" {
+		if got.exit != 0 || !strings.HasSuffix(got.stdout, "✓ Fake JSON  updated\n") || got.stderr != "" {
 			t.Errorf("setup: exit %d, stdout %q, stderr %q; want 0 and the result updated", got.exit, got.stdout, got.stderr)
 		}
 		file := string(b.read(t, fake.File))

@@ -261,6 +261,31 @@ func TestColorAndWidth(t *testing.T) {
 			if style := seen.Style(); style.Color != c.wantColor || style.Width != c.wantWidth {
 				t.Errorf("%s: Style() is %+v; want the same Color and Width as Env", c.name, style)
 			}
+			// The console here answers the same for stderr: ErrStyle follows the same rule.
+			if style := seen.ErrStyle(); style.Color != c.wantColor || style.Width != c.wantWidth {
+				t.Errorf("%s: ErrStyle() is %+v; want Color %v, Width %d", c.name, style, c.wantColor, c.wantWidth)
+			}
+		}
+		// Stdout redirected, stderr a terminal (the picker and questions): each has its own style.
+		var seen cli.Env
+		look := cli.Command{Name: "look", Run: func(_ context.Context, env cli.Env, _ []string) error {
+			seen = env
+			return nil
+		}}
+		var s streams
+		env := testEnv(&s, "")
+		env.Console = func(w io.Writer) (int, bool) {
+			if w == env.Stderr {
+				return 80, true
+			}
+			return 0, false
+		}
+		env.Getenv = func(string) string { return "" }
+		if code := cli.Run(context.Background(), []cli.Command{look}, []string{"look"}, env); code != 0 {
+			t.Fatalf("exit %d, stderr %q", code, s.stderr.String())
+		}
+		if out, errs := seen.Style(), seen.ErrStyle(); out.Color || out.Width != 0 || !errs.Color || errs.Width != 80 {
+			t.Errorf("Style() %+v, ErrStyle() %+v; want no colour on stdout, and colour, width 80 on stderr", out, errs)
 		}
 	})
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -64,11 +65,11 @@ func TestSetup(t *testing.T) {
 		writeFile(t, file, userSettings)
 		got := m.run(t, "setup", "--agents", "fake-json", "--yes")
 		want := "Fake JSON\n  " + file + "\n" +
-			"    add Stop hook: notify --agent fake-json --event done\n" +
-			"    add Notification hook: notify --agent fake-json --event waiting\n" +
-			"    add StopFailure hook: notify --agent fake-json --event error\n" +
-			"    backup: " + file + edit.BackupSuffix + "\n" +
-			"Fake JSON: installed\n"
+			"    + Stop hook: notify --agent fake-json --event done\n" +
+			"    + Notification hook: notify --agent fake-json --event waiting\n" +
+			"    + StopFailure hook: notify --agent fake-json --event error\n" +
+			"    backup → " + file + edit.BackupSuffix + "\n" +
+			"✓ Fake JSON  installed\n"
 		if got.code != 0 || got.stdout != want || got.stderr != "" {
 			t.Errorf("setup: exit %d, stderr %q, stdout\n%s\nwant 0, nothing and\n%s", got.code, got.stderr, got.stdout, want)
 		}
@@ -110,16 +111,16 @@ func TestSetup(t *testing.T) {
 		before := m.tree(t)
 
 		text := m.run(t, "setup", "--all", "--dry-run")
-		want := "Dry run: nothing is written.\n" +
+		want := "Dry run · nothing is written\n" +
 			"Fake JSON\n  " + m.path(one.File) + "\n" +
-			"    add Stop hook: notify --agent fake-json --event done\n" +
-			"    add Notification hook: notify --agent fake-json --event waiting\n" +
-			"    add StopFailure hook: notify --agent fake-json --event error\n" +
-			"    backup: " + m.path(one.File) + edit.BackupSuffix + "\n" +
+			"    + Stop hook: notify --agent fake-json --event done\n" +
+			"    + Notification hook: notify --agent fake-json --event waiting\n" +
+			"    + StopFailure hook: notify --agent fake-json --event error\n" +
+			"    backup → " + m.path(one.File) + edit.BackupSuffix + "\n" +
 			"Fake TOML\n  " + m.path(two.File) + "\n" +
-			"    add the hooks: agentbell notify --agent fake-toml\n" +
-			"    backup: " + m.path(two.File) + edit.BackupSuffix + "\n" +
-			"Fake JSON: installed\nFake TOML: installed\n"
+			"    + the hooks: agentbell notify --agent fake-toml\n" +
+			"    backup → " + m.path(two.File) + edit.BackupSuffix + "\n" +
+			"✓ Fake JSON  installed\n✓ Fake TOML  installed\n"
 		if text.code != 0 || text.stdout != want {
 			t.Errorf("setup --all --dry-run: exit %d, stdout\n%s\nwant 0 and\n%s", text.code, text.stdout, want)
 		}
@@ -180,7 +181,7 @@ func TestSetup(t *testing.T) {
 		wantErr := "agentbell: Agent B isn't installed here; install it first (E_NOT_DETECTED)\n" +
 			"agentbell: Agent U: Agent U has no hook mechanism. Instead, agentbell run -- <command> alerts when any command ends. (E_UNSUPPORTED)\n" +
 			"agentbell: 2 of 3 agents failed (E_SETUP_PARTIAL)\n"
-		if got.code != 3 || got.stderr != wantErr || !strings.HasSuffix(got.stdout, "Agent A: installed\n") || !installed(m, ".a/settings.json") {
+		if got.code != 3 || got.stderr != wantErr || !strings.HasSuffix(got.stdout, "✓ Agent A  installed\n") || !installed(m, ".a/settings.json") {
 			t.Errorf("setup --agents a,b,u: exit %d, stdout %q, stderr\n%s\nwant 3, a installed, and\n%s", got.code, got.stdout, got.stderr, wantErr)
 		}
 		if _, err := os.Stat(m.path(".b")); err == nil || installed(m, ".u/settings.json") {
@@ -189,7 +190,7 @@ func TestSetup(t *testing.T) {
 
 		m = newMachine(t, fakes, "b")
 		got = m.run(t, "setup", "--all", "--yes")
-		if got.code != 0 || got.stderr != "" || !strings.HasSuffix(got.stdout, "Agent A: installed\n") || strings.Contains(got.stdout, "Agent B") || strings.Contains(got.stdout, "Agent U") {
+		if got.code != 0 || got.stderr != "" || !strings.HasSuffix(got.stdout, "✓ Agent A  installed\n") || strings.Contains(got.stdout, "Agent B") || strings.Contains(got.stdout, "Agent U") {
 			t.Errorf("setup --all: exit %d, stderr %q, stdout\n%s\nwant 0 and only Agent A set up", got.code, got.stderr, got.stdout)
 		}
 
@@ -208,7 +209,7 @@ func TestSetup(t *testing.T) {
 		}
 
 		got = m.run(t, "setup", "--agents", "a,a", "--yes")
-		if got.code != 0 || strings.Count(got.stdout, "Agent A: installed\n") != 1 || strings.Count(readFile(t, m.path(".a/settings.json")), `"notify"`) != 3 {
+		if got.code != 0 || strings.Count(got.stdout, "✓ Agent A  installed\n") != 1 || strings.Count(readFile(t, m.path(".a/settings.json")), `"notify"`) != 3 {
 			t.Errorf("setup --agents a,a: exit %d, stdout\n%s\nwant Agent A set up once", got.code, got.stdout)
 		}
 	})
@@ -262,7 +263,7 @@ func TestSetup(t *testing.T) {
 		const prompt = "Apply these changes? [y/N] "
 
 		code, shown := answerAtTerminal(t, m.environ, fakebell(t), prompt, "n\n", "setup", "--agents", "a")
-		summary := strings.Index(shown, "add Stop hook: notify --agent a --event done")
+		summary := strings.Index(shown, "+ Stop hook: notify --agent a --event done")
 		asked := strings.Index(shown, prompt)
 		if code != 0 || summary < 0 || asked < summary || !strings.Contains(shown[asked:], "Nothing changed.") || strings.Contains(shown, "installed") {
 			t.Errorf("setup answered with n: exit %d, and the terminal showed\n%s\nwant 0, the summary, the question, then \"Nothing changed.\"", code, shown)
@@ -277,7 +278,7 @@ func TestSetup(t *testing.T) {
 
 		// And y does it.
 		code, shown = answerAtTerminal(t, m.environ, fakebell(t), prompt, "y\n", "setup", "--agents", "a")
-		if code != 0 || !strings.Contains(shown, "Agent A: installed") || !strings.Contains(readFile(t, m.path(fake.File)), `"notify"`) {
+		if code != 0 || !strings.Contains(shown, "✓ Agent A  installed") || !strings.Contains(readFile(t, m.path(fake.File)), `"notify"`) {
 			t.Errorf("setup answered with y: exit %d, and the terminal showed\n%s\nwant 0 and the Hooks written", code, shown)
 		}
 	})
@@ -293,8 +294,8 @@ func TestSetup(t *testing.T) {
 		hooked := func(f *setuptest.Fake) bool { return strings.Contains(readFile(t, m.path(f.File)), `"notify"`) }
 
 		// Both are ticked: a has the Hook, b is installed. Space unticks a, Enter goes on.
-		code, shown := answerAtTerminal(t, m.environ, fakebell(t), "Agents to set up (", " \r", "setup")
-		if code != 0 || !strings.Contains(shown, "Agent A: removed") || !strings.Contains(shown, "Agent B: installed") || strings.Contains(shown, "Apply these changes?") {
+		code, shown := answerAtTerminal(t, m.environ, fakebell(t), "q cancels", " \r", "setup")
+		if code != 0 || !strings.Contains(shown, "✓ Agent A  removed") || !strings.Contains(shown, "✓ Agent B  installed") || strings.Contains(shown, "Apply these changes?") {
 			t.Errorf("setup with a unticked: exit %d, and the terminal showed\n%s\nwant a's hook taken out and b set up, without a question", code, shown)
 		}
 		if hooked(a) || !hooked(b) {
@@ -302,7 +303,7 @@ func TestSetup(t *testing.T) {
 		}
 
 		before := m.agentFiles(t)
-		code, shown = answerAtTerminal(t, m.environ, fakebell(t), "Agents to take the hooks out of (", "\x03", "uninstall") // Ctrl+C
+		code, shown = answerAtTerminal(t, m.environ, fakebell(t), "q cancels", "\x03", "uninstall") // Ctrl+C
 		if code != 130 || strings.Contains(shown, "removed") {
 			t.Errorf("uninstall ended with Ctrl+C: exit %d, and the terminal showed\n%s\nwant 130 and no result", code, shown)
 		}
@@ -311,8 +312,8 @@ func TestSetup(t *testing.T) {
 		}
 
 		// Only b has the Hook, so only b is ticked.
-		code, shown = answerAtTerminal(t, m.environ, fakebell(t), "Agents to take the hooks out of (", "\r", "uninstall")
-		if code != 0 || !strings.Contains(shown, "Agent B: removed") || strings.Contains(shown, "Agent A: ") || hooked(b) {
+		code, shown = answerAtTerminal(t, m.environ, fakebell(t), "q cancels", "\r", "uninstall")
+		if code != 0 || !strings.Contains(shown, "✓ Agent B  removed") || regexp.MustCompile(`(?m)^[✓·] Agent A `).MatchString(shown) || hooked(b) {
 			t.Errorf("uninstall with Enter at once: exit %d, and the terminal showed\n%s\nwant b's hook only taken out", code, shown)
 		}
 	})
@@ -395,7 +396,7 @@ func TestSetup(t *testing.T) {
 		}
 
 		got := m.run(t, "uninstall", "--all", "--yes")
-		if got.code != 0 || got.stderr != "" || !strings.Contains(got.stdout, "Fake JSON: removed\nFake TOML: removed\n") || !strings.HasSuffix(got.stdout, readmePointer) {
+		if got.code != 0 || got.stderr != "" || !strings.Contains(got.stdout, "✓ Fake JSON  removed\n✓ Fake TOML  removed\n") || !strings.HasSuffix(got.stdout, readmePointer) {
 			t.Errorf("uninstall: exit %d, stderr %q, stdout\n%s\nwant both removed, and the pointer to the README at the end", got.code, got.stderr, got.stdout)
 		}
 		if readFile(t, m.path(one.File)) != userSettings {
@@ -474,6 +475,43 @@ func TestSetup(t *testing.T) {
 		}
 		if log := readFile(t, logFile(m.home)); strings.Contains(log, "API_KEY_SECRET_123") || strings.Contains(log, "opus") {
 			t.Errorf("the log shows what a file holds:\n%s", log)
+		}
+	})
+}
+
+func TestSetupText(t *testing.T) {
+	t.Run("SPEC-Setup-001-AC-48 the dry run, the results and uninstall with marks", func(t *testing.T) {
+		one, two := fakeJSON(), fakeTOML()
+		// agentbell is on PATH, as the TOML fake's shell-line Hook needs it: nothing on stderr.
+		m := newMachine(t, []*setuptest.Fake{one, two}).onPath(t)
+		writeFile(t, m.path(one.File), userSettings)
+		writeFile(t, m.path(two.File), "model = \"o3\"\n")
+
+		dry := m.run(t, "setup", "--dry-run", "--agents", "fake-json,fake-toml")
+		want := "Dry run · nothing is written\n" +
+			"Fake JSON\n  " + m.path(one.File) + "\n" +
+			"    + Stop hook: notify --agent fake-json --event done\n" +
+			"    + Notification hook: notify --agent fake-json --event waiting\n" +
+			"    + StopFailure hook: notify --agent fake-json --event error\n" +
+			"    backup → " + m.path(one.File) + edit.BackupSuffix + "\n" +
+			"Fake TOML\n  " + m.path(two.File) + "\n" +
+			"    + the hooks: agentbell notify --agent fake-toml\n" +
+			"    backup → " + m.path(two.File) + edit.BackupSuffix + "\n" +
+			"✓ Fake JSON  installed\n✓ Fake TOML  installed\n"
+		if dry.code != 0 || dry.stdout != want || dry.stderr != "" {
+			t.Errorf("setup --dry-run: exit %d, stderr %q, stdout\n%s\nwant 0, nothing and\n%s", dry.code, dry.stderr, dry.stdout, want)
+		}
+
+		set := m.run(t, "setup", "--agents", "fake-json,fake-toml", "--yes")
+		if set.code != 0 || set.stderr != "" || !strings.HasSuffix(set.stdout, "\n✓ Fake JSON  installed\n✓ Fake TOML  installed\n") ||
+			strings.Contains(set.stdout, "Dry run") {
+			t.Errorf("setup: exit %d, stderr %q, stdout\n%s\nwant both installed with ✓", set.code, set.stderr, set.stdout)
+		}
+
+		gone := m.run(t, "uninstall", "--all", "--yes")
+		if gone.code != 0 || gone.stderr != "" || !strings.HasSuffix(gone.stdout, "\n✓ Fake JSON  removed\n✓ Fake TOML  removed\n"+readmePointer) ||
+			!strings.Contains(gone.stdout, "    - ") {
+			t.Errorf("uninstall: exit %d, stderr %q, stdout\n%s\nwant each change as - …, both removed with ✓, then the README pointer", gone.code, gone.stderr, gone.stdout)
 		}
 	})
 }

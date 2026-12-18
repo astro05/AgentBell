@@ -36,11 +36,11 @@ func TestSetup(t *testing.T) {
 		b.write(t, fake.File, []byte(userSettings))
 		first := b.run(t, "setup", "--agents", "fake-json", "--yes")
 		wantFirst := "Fake JSON\n  " + b.path(fake.File) + "\n" +
-			"    add Stop hook: notify --agent fake-json --event done\n" +
-			"    add Notification hook: notify --agent fake-json --event waiting\n" +
-			"    add StopFailure hook: notify --agent fake-json --event error\n" +
-			"    backup: " + b.path(fake.File) + ".agentbell.bak\n" +
-			"Fake JSON: installed\n"
+			"    + Stop hook: notify --agent fake-json --event done\n" +
+			"    + Notification hook: notify --agent fake-json --event waiting\n" +
+			"    + StopFailure hook: notify --agent fake-json --event error\n" +
+			"    backup → " + b.path(fake.File) + ".agentbell.bak\n" +
+			"✓ Fake JSON  installed\n"
 		if first.exit != 0 || first.stdout != wantFirst || first.stderr != "" {
 			t.Fatalf("the first setup: exit %d, stdout\n%s\nstderr %q; want 0,\n%s\nand nothing", first.exit, first.stdout, first.stderr, wantFirst)
 		}
@@ -55,8 +55,8 @@ func TestSetup(t *testing.T) {
 		// Whatever setup tried to write now would fail: folders have its temporary files' names.
 		b.blockWrites(t, fake.File)
 		again := b.run(t, "setup", "--agents", "fake-json", "--yes")
-		if again.exit != 0 || again.stdout != "Fake JSON: up to date\n" || again.stderr != "" {
-			t.Errorf("the second setup: exit %d, stdout %q, stderr %q; want 0 and %q", again.exit, again.stdout, again.stderr, "Fake JSON: up to date\n")
+		if again.exit != 0 || again.stdout != "✓ Fake JSON  up to date\n" || again.stderr != "" {
+			t.Errorf("the second setup: exit %d, stdout %q, stderr %q; want 0 and %q", again.exit, again.stdout, again.stderr, "✓ Fake JSON  up to date\n")
 		}
 		if string(b.read(t, fake.File)) != string(installed) {
 			t.Error("the second setup changed the file")
@@ -94,10 +94,10 @@ func TestSetup(t *testing.T) {
 			t.Fatalf("Check is %q, events %v; want outdated, with no Hook yet for error", st.State, st.Events)
 		}
 		got := b.run(t, "setup", "--agents", "fake-line", "--yes")
-		if got.exit != 0 || !strings.HasSuffix(got.stdout, "Fake Line: updated\n") || got.stderr != "" {
+		if got.exit != 0 || !strings.HasSuffix(got.stdout, "✓ Fake Line  updated\n") || got.stderr != "" {
 			t.Errorf("setup: exit %d, stdout %q, stderr %q; want 0 and the result updated", got.exit, got.stdout, got.stderr)
 		}
-		for _, line := range []string{"    update Stop hook: ", "    update Notification hook: ", "    add StopFailure hook: "} {
+		for _, line := range []string{"    ~ Stop hook: ", "    ~ Notification hook: ", "    + StopFailure hook: "} {
 			if !strings.Contains(got.stdout, line) {
 				t.Errorf("setup's summary has no line %q:\n%s", line, got.stdout)
 			}
@@ -143,7 +143,7 @@ func TestSetup(t *testing.T) {
 		if got.exit != 3 || got.stderr != wantErr {
 			t.Errorf("setup: exit %d, stderr\n%s\nwant 3 and\n%s", got.exit, got.stderr, wantErr)
 		}
-		if !strings.HasSuffix(got.stdout, "Fake Line: installed\n") || b.state(fine).State != setup.HookInstalled {
+		if !strings.HasSuffix(got.stdout, "✓ Fake Line  installed\n") || b.state(fine).State != setup.HookInstalled {
 			t.Errorf("the other Agent: stdout %q, Check %q; want it installed", got.stdout, b.state(fine).State)
 		}
 		if file := b.read(t, broken.File); string(file) != `{"hooks": [` || len(b.files(t, broken.File)) != 1 {
@@ -230,7 +230,7 @@ func TestSetup(t *testing.T) {
 		grok := &setuptest.Fake{ID: "grok-build", Name: "Grok Build", Format: edit.FormatJSON, Argv: true, File: ".grok/hooks.json", Also: []string{"claude-code"}}
 		b := newBox(t, claude, grok)
 		got := b.run(t, "setup", "--agents", "claude-code,grok-build", "--yes")
-		if got.exit != 0 || !strings.HasSuffix(got.stdout, "Claude Code: installed\nGrok Build: skipped: Grok Build already runs Claude Code's hooks; --include-overlaps adds its own hook too\n") {
+		if got.exit != 0 || !strings.HasSuffix(got.stdout, "✓ Claude Code  installed\n· Grok Build   skipped: Grok Build already runs Claude Code's hooks; --include-overlaps adds its own hook too\n") {
 			t.Errorf("setup: exit %d, stdout\n%s\nwant Claude Code installed and Grok Build skipped with the reason", got.exit, got.stdout)
 		}
 		if b.state(claude).State != setup.HookInstalled || b.read(t, grok.File) != nil {
@@ -240,11 +240,11 @@ func TestSetup(t *testing.T) {
 			t.Errorf("the log has %q; want a record %q", got.log, want)
 		}
 		// Grok Build alone, with Claude Code set up already: the same.
-		if alone := b.run(t, "setup", "--agents", "grok-build", "--yes"); alone.exit != 0 || !strings.Contains(alone.stdout, "Grok Build: skipped: ") {
+		if alone := b.run(t, "setup", "--agents", "grok-build", "--yes"); alone.exit != 0 || !strings.Contains(alone.stdout, "· Grok Build  skipped: ") {
 			t.Errorf("Grok Build alone: exit %d, stdout %q; want it skipped", alone.exit, alone.stdout)
 		}
 		both := b.run(t, "setup", "--agents", "claude-code,grok-build", "--yes", "--include-overlaps")
-		if both.exit != 0 || !strings.HasSuffix(both.stdout, "Claude Code: up to date\nGrok Build: installed\n") || b.state(grok).State != setup.HookInstalled {
+		if both.exit != 0 || !strings.HasSuffix(both.stdout, "✓ Claude Code  up to date\n✓ Grok Build   installed\n") || b.state(grok).State != setup.HookInstalled {
 			t.Errorf("with --include-overlaps: exit %d, stdout\n%s\nGrok Build's Check %q; want both set up", both.exit, both.stdout, b.state(grok).State)
 		}
 	})
@@ -257,7 +257,7 @@ func TestSetup(t *testing.T) {
 		one, two := agent("one", "two"), agent("two", "one")
 		b := newBox(t, one, two)
 		got := b.run(t, "setup", "--all", "--yes")
-		if got.exit != 0 || b.state(one).State != setup.HookInstalled || b.read(t, two.File) != nil || !strings.Contains(got.stdout, "Agent two: skipped: ") {
+		if got.exit != 0 || b.state(one).State != setup.HookInstalled || b.read(t, two.File) != nil || !strings.Contains(got.stdout, "· Agent two  skipped: ") {
 			t.Errorf("two Agents that run each other's Hooks: exit %d, stdout\n%s\nwant the first set up and the second skipped", got.exit, got.stdout)
 		}
 		// An Agent whose own setup fails covers nobody.
@@ -306,7 +306,7 @@ func TestSetup(t *testing.T) {
 		both.Wait()
 		for i, out := range outputs {
 			exit, rest, _ := strings.Cut(out, "\n")
-			ok := exit == "0" && (strings.HasSuffix(rest, "Fake JSON: installed\n") || strings.HasSuffix(rest, "Fake JSON: up to date\n"))
+			ok := exit == "0" && (strings.HasSuffix(rest, "✓ Fake JSON  installed\n") || strings.HasSuffix(rest, "✓ Fake JSON  up to date\n"))
 			lost := exit == "1" && strings.Contains(rest, "(E_FILE_CHANGED)") // the other one was first
 			if !ok && !lost {
 				t.Errorf("setup %d ended with exit %s and\n%s\nwant installed, up to date, or E_FILE_CHANGED", i+1, exit, rest)
@@ -406,4 +406,38 @@ func (b box) status(t *testing.T) statusDoc {
 		t.Fatalf("status --json: exit %d, stderr %q, %v:\n%s", got.exit, got.stderr, err, got.stdout)
 	}
 	return doc
+}
+
+func TestSetupTextStyle(t *testing.T) {
+	t.Run("SPEC-Setup-001-AC-48 setup and uninstall with colour: marks, bold names, padding, notes", func(t *testing.T) {
+		json := fakeJSON()
+		long := &setuptest.Fake{ID: "fake-long", Name: "Fake Longer Name", Format: edit.FormatJSON, Argv: true, File: ".fake-long/settings.json",
+			Note: "Restart Fake Longer Name to load the hook."}
+		other := &setuptest.Fake{ID: "fake-other", Name: "Fake Other", Format: edit.FormatJSON, Argv: true, File: ".fake-other/settings.json"}
+		b := newBox(t, json, long, other)
+		b.width, b.color = 100, true
+
+		set := b.run(t, "setup", "--agents", "fake-json,fake-long", "--yes")
+		for _, want := range []string{
+			"\x1b[1mFake JSON\x1b[0m\n",
+			"    \x1b[32m+\x1b[0m Stop hook: notify --agent fake-json --event done\n",
+			"\x1b[32m✓\x1b[0m Fake JSON         installed\n",
+			"\x1b[32m✓\x1b[0m Fake Longer Name  installed\n  \x1b[33m!\x1b[0m Restart Fake Longer Name to load the hook.\n",
+		} {
+			if set.exit != 0 || !strings.Contains(set.stdout, want) {
+				t.Errorf("setup: exit %d, stdout lacks %q:\n%q", set.exit, want, set.stdout)
+			}
+		}
+
+		gone := b.run(t, "uninstall", "--agents", "fake-json,fake-long,fake-other", "--yes")
+		for _, want := range []string{
+			"    \x1b[31m-\x1b[0m Stop hook",
+			"\x1b[32m✓\x1b[0m Fake JSON         removed\n",
+			"\x1b[2m·\x1b[0m Fake Other        nothing to remove\n",
+		} {
+			if gone.exit != 0 || !strings.Contains(gone.stdout, want) {
+				t.Errorf("uninstall: exit %d, stdout lacks %q:\n%q", gone.exit, want, gone.stdout)
+			}
+		}
+	})
 }

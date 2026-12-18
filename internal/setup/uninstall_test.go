@@ -26,8 +26,8 @@ func TestUninstall(t *testing.T) {
 
 		got := b.run(t, "uninstall", "--agents", "fake-json", "--yes")
 		backup := b.path(fake.File) + edit.BackupSuffix
-		wantEnd := "Fake JSON: removed\n" +
-			"  backup kept: " + backup + " (the file changed since setup)\n" +
+		wantEnd := "✓ Fake JSON  removed\n" +
+			"  backup kept → " + backup + " (the file changed since setup)\n" +
 			"To remove the agentbell program itself, see \"Uninstall\" in the README.\n"
 		if got.exit != 0 || !strings.HasSuffix(got.stdout, wantEnd) || got.stderr != "" {
 			t.Errorf("uninstall: exit %d, stderr %q, stdout\n%s\nwant 0, nothing, and at the end\n%s", got.exit, got.stderr, got.stdout, wantEnd)
