@@ -46,7 +46,7 @@ func TestShortHelp(t *testing.T) {
 			t.Errorf("stdout %q has no usage line", r.stdout)
 		}
 		listed := listedCommands(r.stdout)
-		commands := []string{"notify", "test", "setup", "uninstall", "status", "run", "doctor", "update", "config", "help", "version"}
+		commands := []string{"notify", "test", "mute", "unmute", "setup", "uninstall", "status", "run", "doctor", "update", "config", "help", "version"}
 		for _, name := range commands {
 			if listed[name] == "" {
 				t.Errorf("command %q is not listed with a summary", name)

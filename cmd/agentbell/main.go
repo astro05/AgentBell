@@ -61,6 +61,7 @@ func main() {
 		Stdout: os.Stdout,
 		Stderr: os.Stderr,
 		Getenv: os.Getenv,
+		Now:    clock(),
 		Build:  cli.BuildInfo{Version: buildVersion(version, debug.ReadBuildInfo), Commit: commit, Date: date},
 	})
 	stop()

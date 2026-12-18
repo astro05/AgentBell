@@ -12,6 +12,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"time"
+	_ "time/tzdata" // E2EFAKE_TZ names a zone on a machine without a zone database too
 
 	"github.com/astro05/AgentBell/internal/alert"
 	"github.com/astro05/AgentBell/internal/cli"
@@ -23,6 +25,8 @@ import (
 const (
 	fakeAgentsVar = "E2EFAKE_AGENTS" // the fake Agents: a JSON list of setuptest.Fake
 	fakeRecordVar = "E2EFAKE_RECORD" // a file that gets a line for each thing done outside HOME
+	fakeNowVar    = "E2EFAKE_NOW"    // the time the run starts at, RFC 3339; unset: the machine's clock
+	fakeTZVar     = "E2EFAKE_TZ"     // the local time zone, an IANA name; unset: the machine's
 )
 
 // agents returns the fake Agents the test asked for.
@@ -63,4 +67,28 @@ func record(line string) error {
 		return err
 	}
 	return f.Close()
+}
+
+// clock is the clock the test asked for: it starts at E2EFAKE_NOW and runs on from there, in
+// the zone of E2EFAKE_TZ.
+func clock() func() time.Time {
+	if name := os.Getenv(fakeTZVar); name != "" {
+		loc, err := time.LoadLocation(name)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "agentbell (test build): %s: %v\n", fakeTZVar, err)
+			os.Exit(1)
+		}
+		time.Local = loc
+	}
+	value := os.Getenv(fakeNowVar)
+	if value == "" {
+		return nil
+	}
+	start, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "agentbell (test build): %s: %v\n", fakeNowVar, err)
+		os.Exit(1)
+	}
+	began := time.Now()
+	return func() time.Time { return start.Add(time.Since(began)).Local() }
 }

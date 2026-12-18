@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"time"
 
 	"github.com/astro05/AgentBell/internal/alert"
 	"github.com/astro05/AgentBell/internal/cli"
@@ -23,3 +24,6 @@ func dispatcher(a *alert.Alerter) func(context.Context, cli.Env, alert.Request) 
 
 // removeAppRegistration is what `uninstall --purge` undoes besides AgentBell's own files.
 func removeAppRegistration() error { return alert.RemoveAppRegistration() }
+
+// clock is the clock of the run: nil, the machine's (cli.Run uses time.Now).
+func clock() func() time.Time { return nil }

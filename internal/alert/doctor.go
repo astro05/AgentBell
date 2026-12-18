@@ -6,8 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/astro05/AgentBell/internal/alert/sound"
 	"github.com/astro05/AgentBell/internal/cli"
@@ -138,6 +141,14 @@ func (a *Alerter) DoctorSection(env cli.Env) doctor.Section {
 		}
 
 		add("Cooldown", fmt.Sprintf("%d s", c.CooldownSeconds), doctor.StatusInfo, "")
+
+		// The Mute in effect, and the Session state the Tray reads (0.10.0).
+		add("Mute", muteValue(ReadMute(env.Dirs, env.Now()), env.Now()), doctor.StatusInfo, "")
+		if err := sessionsWritable(env.Dirs.State); err != nil {
+			add("Sessions", "can't be written: the Tray can't show the Agents ("+err.Error()+")", doctor.StatusWarn, "")
+		} else {
+			add("Sessions", "writable", doctor.StatusOK, "")
+		}
 		return items
 	})
 }
@@ -180,4 +191,39 @@ func names[T any](things []T, name func(T) string) []string {
 		got = append(got, name(t))
 	}
 	return got
+}
+
+// muteValue is the Mute in effect as the doctor shows it: "muted until 14:30", the projects
+// muted, or "not muted".
+func muteValue(m Mute, now time.Time) string {
+	var parts []string
+	if !m.Until.IsZero() {
+		parts = append(parts, "muted until "+ClockTime(m.Until, now))
+	}
+	for _, p := range m.Projects {
+		parts = append(parts, p.Project+" muted until "+ClockTime(p.Until, now))
+	}
+	if len(parts) == 0 {
+		return "not muted"
+	}
+	return strings.Join(parts, "; ")
+}
+
+// sessionsWritable checks that a Session file can be written in <state>/sessions, leaving
+// nothing behind.
+func sessionsWritable(state string) error {
+	if state == "" {
+		return errors.New("there is no state folder")
+	}
+	dir := filepath.Join(state, sessionsDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".doctor-*")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	_ = f.Close()
+	return os.Remove(name)
 }

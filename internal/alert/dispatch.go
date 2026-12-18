@@ -79,7 +79,9 @@ func (a *Alerter) dispatch(env cli.Env, r Request) (Outcome, string) {
 	switch {
 	case !eventOn(env, r.Event):
 		return OutcomeSkippedEventOff, ""
-	case c.Agents[r.Agent].Muted:
+	case c.Agents[r.Agent].Muted, ReadMute(env.Dirs, env.Now()).Muted(o.place, env.Now()):
+		// A Mute of everything or of this place (D23) is checked before the Cooldown, so a
+		// muted Event doesn't hold the next Alert up.
 		return OutcomeSkippedMuted, ""
 	case !wantSound && !wantNotification:
 		return OutcomeSkippedDisabled, ""

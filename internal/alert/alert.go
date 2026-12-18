@@ -62,5 +62,5 @@ func RemoveAppRegistration() error { return desktop.RemoveAppRegistration() }
 
 // Commands returns the commands Alert adds to the command line.
 func (a *Alerter) Commands() []cli.Command {
-	return []cli.Command{a.notifyCommand(), a.testCommand(), a.alertCommand()}
+	return []cli.Command{a.notifyCommand(), a.testCommand(), a.muteCommand(), a.unmuteCommand(), a.alertCommand()}
 }
