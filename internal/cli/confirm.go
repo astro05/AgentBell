@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/astro05/AgentBell/internal/cli/ui"
 	"github.com/astro05/AgentBell/internal/platform"
 )
 
@@ -33,9 +34,10 @@ func (e Env) RawTerminal() (width int, restore func(), err error) {
 	return platform.RawTerminal(in, out)
 }
 
-// Confirm asks a yes/no question on Stderr and reads the answer from Stdin. When no person can
-// answer (TerminalNone) it asks nothing and returns an E_NEEDS_TERMINAL error naming flag, the
-// flag that answers yes. Ctrl+C while waiting returns context.Canceled, which Run turns into 130.
+// Confirm asks a yes/no question on Stderr, as `? <question> [y/N] ` with the ? in cyan on a
+// terminal with colour, and reads the answer from Stdin. When no person can answer
+// (TerminalNone) it asks nothing and returns an E_NEEDS_TERMINAL error naming flag, the flag that
+// answers yes. Ctrl+C while waiting returns context.Canceled, which Run turns into 130.
 func (e Env) Confirm(question, flag string) (bool, error) {
 	if e.Terminal == platform.TerminalNone {
 		return false, &Error{
@@ -44,7 +46,7 @@ func (e Env) Confirm(question, flag string) (bool, error) {
 			Message: "there is no terminal to ask for confirmation; run it again with " + flag,
 		}
 	}
-	fmt.Fprintf(e.Stderr, "%s [y/N] ", question)
+	fmt.Fprintf(e.Stderr, "%s %s [y/N] ", e.ErrStyle().Mark(ui.MarkAsk), question)
 	answer := make(chan string, 1)
 	go func() { answer <- readLine(e.Stdin) }()
 	select {

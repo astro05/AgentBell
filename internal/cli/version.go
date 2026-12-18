@@ -14,6 +14,7 @@ func versionCommand() Command {
 	var asJSON bool
 	return Command{
 		Name:    "version",
+		Group:   GroupUpkeep,
 		Summary: "Print AgentBell's version",
 		Usage: `Usage: agentbell version [--json]
 

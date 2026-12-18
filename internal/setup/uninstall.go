@@ -16,6 +16,7 @@ func (s *Setup) uninstallCommand() cli.Command {
 	var o options
 	return cli.Command{
 		Name:    "uninstall",
+		Group:   cli.GroupAgents,
 		Summary: "Take AgentBell's hooks out of your agents",
 		Usage: `Usage: agentbell uninstall [--agents <id,…> | --all] [--purge] [--dry-run] [--yes] [--json]
 

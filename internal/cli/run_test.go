@@ -333,7 +333,7 @@ func TestConfirmWithoutTerminal(t *testing.T) {
 		changed, s = false, streams{}
 		env := testEnv(&s, "y\n")
 		env.Terminal = platform.TerminalLine
-		if got := cli.Run(context.Background(), []cli.Command{apply()}, []string{"apply"}, env); got != 0 || !changed || s.stderr.String() != "Apply? [y/N] " {
+		if got := cli.Run(context.Background(), []cli.Command{apply()}, []string{"apply"}, env); got != 0 || !changed || s.stderr.String() != "? Apply? [y/N] " {
 			t.Errorf("a person who answers y: exit %d, changed %v, stderr %q; want exit 0, the question and the change made", got, changed, s.stderr.String())
 		}
 	})
@@ -499,7 +499,7 @@ func TestFlagsAndArguments(t *testing.T) {
 
 		// With no command at all, a global flag changes nothing: the short help.
 		var s streams
-		if code := cli.Run(t.Context(), commands, []string{"--no-color"}, testEnv(&s, "")); code != 0 || !strings.HasPrefix(s.stdout.String(), "Usage: agentbell <command>") {
+		if code := cli.Run(t.Context(), commands, []string{"--no-color"}, testEnv(&s, "")); code != 0 || !strings.Contains(s.stdout.String(), "\nUsage: agentbell <command>") {
 			t.Errorf("--no-color alone: exit %d, stdout %q; want the short help", code, s.stdout.String())
 		}
 	})

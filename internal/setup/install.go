@@ -35,6 +35,7 @@ func (s *Setup) setupCommand() cli.Command {
 	var o options
 	return cli.Command{
 		Name:    "setup",
+		Group:   cli.GroupAgents,
 		Summary: "Add AgentBell's hooks to your agents",
 		Usage: `Usage: agentbell setup [--agents <id,…> | --all] [--include-overlaps] [--dry-run] [--yes] [--json]
 

@@ -260,7 +260,7 @@ func TestSetup(t *testing.T) {
 				t.Errorf("setup %s wrote: %q", after, diff)
 			}
 		}
-		const prompt = "Apply these changes? [y/N] "
+		const prompt = "? Apply these changes? [y/N] "
 
 		code, shown := answerAtTerminal(t, m.environ, fakebell(t), prompt, "n\n", "setup", "--agents", "a")
 		summary := strings.Index(shown, "+ Stop hook: notify --agent a --event done")

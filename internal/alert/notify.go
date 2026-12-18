@@ -26,6 +26,7 @@ func (a *Alerter) notifyCommand() cli.Command {
 	var agent, event string
 	return cli.Command{
 		Name:    "notify",
+		Group:   cli.GroupAlerts,
 		Summary: "Give an Alert (the command an Agent's Hook runs)",
 		Usage: `Usage: agentbell notify [--agent <id>] [--event done|waiting|error] [<payload-json>]
 

@@ -19,6 +19,7 @@ func (s *Setup) statusCommand() cli.Command {
 	var asJSON bool
 	return cli.Command{
 		Name:    "status",
+		Group:   cli.GroupAgents,
 		Summary: "Show your agents and their hooks",
 		Usage: `Usage: agentbell status [--json]
 

@@ -31,6 +31,7 @@ func (a *Alerter) testCommand() cli.Command {
 	var o testOptions
 	return cli.Command{
 		Name:    "test",
+		Group:   cli.GroupAlerts,
 		Summary: "Play each Sound and show a Desktop notification, to check that alerts work here",
 		Usage: `Usage: agentbell test [--no-sound] [--no-notification] [--json]
 

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/astro05/AgentBell/internal/cli/ui"
 	"github.com/astro05/AgentBell/internal/config"
 )
 
@@ -29,6 +30,7 @@ func configCommand() Command {
 	var asJSON bool
 	return Command{
 		Name:    "config",
+		Group:   GroupUpkeep,
 		Summary: "Show or change AgentBell's settings",
 		Usage: `Usage: agentbell config path
        agentbell config list [--json]
@@ -123,8 +125,9 @@ type listedProblem struct {
 	Message string `json:"message"`
 }
 
-// listSettings prints every setting with its effective value and source, then what is wrong
-// with the config file. A failed write means stdout was closed (`| head -1`): not an error (EC-17).
+// listSettings prints every setting with its effective value and source, as a table (D14), then
+// one line for each thing wrong with the config file. A failed write means stdout was closed
+// (`| head -1`): not an error (EC-17).
 func listSettings(env Env, asJSON bool) {
 	settings := env.Config.Settings()
 	if asJSON {
@@ -138,23 +141,24 @@ func listSettings(env Env, asJSON bool) {
 		writeJSON(env.Stdout, doc)
 		return
 	}
-	width := 0
+	st := env.Style()
+	table := ui.Table{Head: []string{"Setting", "Value", "From"}}
 	for _, s := range settings {
-		width = max(width, len(s.Key))
+		from := st.Dim("default")
+		if s.Source == config.SourceFile {
+			from = st.Bold("config file")
+		}
+		table.Rows = append(table.Rows, []string{printable(s.Key), printable(fmt.Sprint(s.Value)), from})
 	}
 	var b strings.Builder
-	for _, s := range settings {
-		fmt.Fprintf(&b, "%-*s  %s  (%s)\n", width, printable(s.Key), printable(fmt.Sprint(s.Value)), s.Source)
-	}
-	if len(env.ConfigProblems) > 0 {
-		fmt.Fprintf(&b, "\nProblems in %s:\n", env.Dirs.ConfigFile)
-		for _, p := range env.ConfigProblems {
-			if p.Key == "" {
-				fmt.Fprintf(&b, "  %s (%s)\n", p.Message, p.Code)
-				continue
-			}
-			fmt.Fprintf(&b, "  %s: %s (%s)\n", printable(p.Key), p.Message, p.Code)
+	_ = st.WriteTable(&b, table)
+	for _, p := range env.ConfigProblems {
+		// A problem of the whole file (it can't be read) names the file where a key would be.
+		about := p.Key
+		if about == "" {
+			about = env.Dirs.ConfigFile
 		}
+		fmt.Fprintf(&b, "%s %s  %s (%s)\n", st.Mark(ui.MarkProblem), printable(about), p.Message, p.Code)
 	}
 	_, _ = io.WriteString(env.Stdout, b.String())
 }

@@ -34,6 +34,7 @@ func (s *Setup) runCommand() cli.Command {
 	var agent string
 	return cli.Command{
 		Name:    "run",
+		Group:   cli.GroupAlerts,
 		Summary: "Run a command and alert when it ends",
 		Usage: `Usage: agentbell run [--agent <id>] -- <command> [args...]
 

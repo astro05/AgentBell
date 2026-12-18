@@ -32,6 +32,7 @@ type Command struct {
 	Flags   func(fs *flag.FlagSet) // registers the command's own flags
 	Silent  bool                   // never writes to stdout or stderr; always exits 0 (INV-01)
 	Hidden  bool                   // not listed in help (internal commands)
+	Group   string                 // the help group it is listed under: GroupAlerts, GroupAgents or GroupUpkeep; "" lists it last
 	// Passthrough: the first argument that isn't one of the command's flags starts its arguments,
 	// and everything from there on is passed as it is, flags included (the Wrapper's command).
 	Passthrough bool
@@ -132,8 +133,11 @@ func Run(ctx context.Context, commands []Command, args []string, env Env) int {
 		defer restore()
 	}
 	env.Width, _ = env.Console(env.Stdout)
+	// Before a command reads its flags, --no-color may still stand anywhere on the line.
+	env.noColor = noColorIn(args)
+	env.Color = env.colorOn(env.Stdout)
 	if at == len(args) {
-		writeShortHelp(env.Stdout, env.commands)
+		writeShortHelp(env.Stdout, env.commands, env.Style())
 		return 0
 	}
 
@@ -146,7 +150,7 @@ func Run(ctx context.Context, commands []Command, args []string, env Env) int {
 	}
 	cmd, ok := find(env.commands, name)
 	if !ok {
-		return report(env.Stderr, unknownCommand(name, env.commands), "")
+		return report(env.Stderr, unknownCommand(name, env.commands), "", env.ErrStyle())
 	}
 	help := env.Stdout // where --help prints the command's usage
 	if cmd.Silent {
@@ -172,13 +176,16 @@ func run(ctx context.Context, cmd Command, args []string, env Env, started time.
 	}
 	flags, arguments := split(fs, args, cmd.Passthrough)
 	err := fs.Parse(flags)
+	if err != nil {
+		env.noColor = noColorIn(flags) // parsing may have stopped before --no-color
+	}
 	env.Color = env.colorOn(env.Stdout)
 	if env.Verbose {
 		env.Log.EchoTo(env.Stderr) // for a Silent command, that is nowhere
 	}
 	switch {
 	case errors.Is(err, flag.ErrHelp):
-		_, _ = io.WriteString(help, cmd.Usage)
+		writeUsage(help, cmd.Usage, env.Style())
 		return 0
 	case err != nil:
 		err = flagError(err, flags)
@@ -203,7 +210,7 @@ func run(ctx context.Context, cmd Command, args []string, env Env, started time.
 	if dry := fs.Lookup(flagDryRun); dry == nil || dry.Value.String() != "true" {
 		env.Log.Write(record)
 	}
-	return report(env.Stderr, shown, cmd.Name)
+	return report(env.Stderr, shown, cmd.Name, env.ErrStyle())
 }
 
 // split sorts a command line into its flags, each with its value, and its arguments, so that
@@ -356,6 +363,23 @@ const (
 	flagDryRun = "dry-run"
 )
 
+// noColorIn reports whether args turn colour off with --no-color before "--" (D15), for what Run
+// prints before a command has read its flags: the short help and an unknown command.
+func noColorIn(args []string) bool {
+	off := false
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		name, value, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if strings.HasPrefix(arg, "-") && name == flagNoColor {
+			on, err := strconv.ParseBool(value)
+			off = !hasValue || (err == nil && on)
+		}
+	}
+	return off
+}
+
 func isGlobalFlag(arg string) bool {
 	arg, _, _ = strings.Cut(arg, "=") // --verbose=true
 	for _, dashes := range []string{"--", "-"} {
@@ -457,15 +481,18 @@ func ExtraArgument(arg string) *Error {
 	return UsageError(fmt.Sprintf("unexpected argument %q", arg))
 }
 
-// report prints err as SPEC-001 §4.2 describes and returns its exit code. about is the command
-// the error concerns, named in the usage hint.
-func report(w io.Writer, e *Error, about string) int {
-	fmt.Fprintf(w, "agentbell: %s (%s)\n", e.Message, e.Code)
-	switch {
-	case e.hint != "":
-		fmt.Fprintln(w, e.hint)
-	case e.Code == codeUsage:
-		fmt.Fprintf(w, "Run 'agentbell help %s' for its usage.\n", about)
+// report prints err as SPEC-001 §4.2 describes and returns its exit code: on a terminal with
+// colour the error line is red and the hint dim (Q-03). about is the command the error concerns,
+// named in the usage hint.
+func report(w io.Writer, e *Error, about string, st ui.Style) int {
+	hint := e.hint
+	if hint == "" && e.Code == codeUsage {
+		hint = fmt.Sprintf("Run 'agentbell help %s' for its usage.", about)
 	}
+	text := st.Error(fmt.Sprintf("agentbell: %s (%s)", e.Message, e.Code)) + "\n"
+	if hint != "" {
+		text += st.Dim(hint) + "\n"
+	}
+	_, _ = io.WriteString(w, text)
 	return e.Exit
 }

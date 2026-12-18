@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // configVar names the variable that says where the config file is (SPEC-001 §3.1 "Folders").
@@ -130,23 +131,90 @@ func TestConfigList(t *testing.T) {
 			t.Errorf("config list made the config file (%v); want it to change nothing", err)
 		}
 
-		// The same, for a person: one line per setting, then nothing more.
+		// The same, for a person: the table, then nothing more.
 		r := runIn(t, isolatedEnv(home), agentbell, "config", "list")
-		lines := strings.Split(strings.TrimRight(r.stdout, "\n"), "\n")
-		if r.code != 0 || r.stderr != "" || len(lines) != 7 {
-			t.Fatalf("config list: exit %d, stderr %q, stdout %q; want exit 0 and 7 lines", r.code, r.stderr, r.stdout)
+		table := settingsTable(
+			[3]string{"sound.enabled", "true", "default"}, [3]string{"sound.default", "chime", "default"},
+			[3]string{"desktopNotification.enabled", "false", "default"}, [3]string{"events.done", "true", "default"},
+			[3]string{"events.waiting", "true", "default"}, [3]string{"events.error", "true", "default"},
+			[3]string{"cooldownSeconds", "3", "default"},
+		)
+		if r.code != 0 || r.stderr != "" || r.stdout != table {
+			t.Errorf("config list: exit %d, stderr %q, stdout:\n%s\nwant exit 0 and:\n%s", r.code, r.stderr, r.stdout, table)
 		}
-		for i, want := range [][3]string{
-			{"sound.enabled", "true", "(default)"}, {"sound.default", "chime", "(default)"},
-			{"desktopNotification.enabled", "false", "(default)"}, {"events.done", "true", "(default)"},
-			{"events.waiting", "true", "(default)"}, {"events.error", "true", "(default)"},
-			{"cooldownSeconds", "3", "(default)"},
-		} {
-			if got := strings.Fields(lines[i]); len(got) != 3 || [3]string(got) != want {
-				t.Errorf("line %d is %q; want the key %s, the value %s and %s", i+1, lines[i], want[0], want[1], want[2])
+	})
+
+	t.Run("SPEC-001-AC-53 config list is a table of each setting, its value and where it comes from, then the problems", func(t *testing.T) {
+		environ, file := configIn(t.TempDir())
+		writeFile(t, file, `{"sound": {"default": "bell"}, "cooldownSeconds": "soon"}`)
+		jsonBefore := runIn(t, environ, agentbell, "config", "list", "--json")
+		if jsonBefore.code != 0 || !strings.HasPrefix(jsonBefore.stdout, `{"schemaVersion":1,`) {
+			t.Fatalf("config list --json: exit %d, stdout %q", jsonBefore.code, jsonBefore.stdout)
+		}
+
+		r := runIn(t, environ, agentbell, "config", "list")
+		const want = `╭─────────────────────────────┬───────┬─────────────╮
+│ Setting                     │ Value │ From        │
+├─────────────────────────────┼───────┼─────────────┤
+│ sound.enabled               │ true  │ default     │
+│ sound.default               │ bell  │ config file │
+│ desktopNotification.enabled │ false │ default     │
+│ events.done                 │ true  │ default     │
+│ events.waiting              │ true  │ default     │
+│ events.error                │ true  │ default     │
+│ cooldownSeconds             │ 3     │ default     │
+╰─────────────────────────────┴───────┴─────────────╯
+✗ cooldownSeconds  must be a whole number from 0 to 60; using 3 (E_CONFIG_VALUE)
+`
+		if r.code != 0 || r.stderr != "" || r.stdout != want {
+			t.Errorf("config list: exit %d, stderr %q, stdout:\n%s\nwant exit 0 and:\n%s", r.code, r.stderr, r.stdout, want)
+		}
+
+		// The rest of config prints what it printed before.
+		l := list(t, environ)
+		wantSettings := strings.Replace(defaultSettings, `sound.default="chime" (default)`, `sound.default="bell" (file)`, 1)
+		if got := l.settings(); got != wantSettings || l.problems() != `"cooldownSeconds" E_CONFIG_VALUE` {
+			t.Errorf("config list --json: settings\n%s\nproblems %s; want\n%s\nand cooldownSeconds E_CONFIG_VALUE", got, l.problems(), wantSettings)
+		}
+		for args, want := range map[string]string{"get sound.default": "\"bell\"\n", "get cooldownSeconds": "3\n", "path": file + "\n"} {
+			if r := runIn(t, environ, agentbell, append([]string{"config"}, strings.Fields(args)...)...); r.code != 0 || r.stdout != want || r.stderr != "" {
+				t.Errorf("config %s: exit %d, stdout %q, stderr %q; want %q", args, r.code, r.stdout, r.stderr, want)
 			}
 		}
 	})
+}
+
+// settingsTable is `config list`'s table of rows (Setting, Value, From) without colour (SPEC-001
+// §3.2, D14): each column as wide as its widest cell, a space each side.
+func settingsTable(rows ...[3]string) string {
+	all := append([][3]string{{"Setting", "Value", "From"}}, rows...)
+	var widths [3]int
+	for _, r := range all {
+		for i, cell := range r {
+			widths[i] = max(widths[i], utf8.RuneCountInString(cell))
+		}
+	}
+	border := func(left, middle, right string) string {
+		parts := make([]string, 3)
+		for i, w := range widths {
+			parts[i] = strings.Repeat("─", w+2)
+		}
+		return left + strings.Join(parts, middle) + right + "\n"
+	}
+	line := func(r [3]string) string {
+		cells := make([]string, 3)
+		for i, cell := range r {
+			cells[i] = " " + cell + strings.Repeat(" ", widths[i]-utf8.RuneCountInString(cell)) + " "
+		}
+		return "│" + strings.Join(cells, "│") + "│\n"
+	}
+	var b strings.Builder
+	b.WriteString(border("╭", "┬", "╮") + line(all[0]) + border("├", "┼", "┤"))
+	for _, r := range rows {
+		b.WriteString(line(r))
+	}
+	b.WriteString(border("╰", "┴", "╯"))
+	return b.String()
 }
 
 func TestConfigBrokenFile(t *testing.T) {
@@ -383,7 +451,7 @@ func TestConfigGetUnset(t *testing.T) {
 			t.Errorf("config get sound.done printed %q; want the path's own characters, not escapes", r.stdout)
 		}
 		r = runIn(t, environ, agentbell, "config", "list")
-		if r.code != 0 || !strings.Contains(r.stdout, "  "+sound+"  (file)\n") {
+		if r.code != 0 || !strings.Contains(r.stdout, "│ "+sound+" │ config file │\n") {
 			t.Errorf("config list printed %q; want a line with the path %q as it is", r.stdout, sound)
 		}
 		if l := list(t, environ); !strings.HasPrefix(l.File, home) || !strings.Contains(l.settings(), `sound.done=`) {

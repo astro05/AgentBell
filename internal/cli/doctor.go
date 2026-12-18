@@ -20,6 +20,7 @@ func Doctor(modules ...func(env Env) doctor.Section) Command {
 	var asJSON bool
 	return Command{
 		Name:    "doctor",
+		Group:   GroupUpkeep,
 		Summary: "Explain the whole setup and point out what is wrong",
 		Usage: `Usage: agentbell doctor [--json]
 

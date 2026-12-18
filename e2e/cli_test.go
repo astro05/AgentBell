@@ -19,20 +19,17 @@ import (
 // commandLine is one entry of the command list: two spaces, the name, two or more spaces, the summary.
 var commandLine = regexp.MustCompile(`^  (\S+) {2,}(\S.*)$`)
 
-// listedCommands reads the command list of the short help into name → summary.
+// usageLine is the short help's usage line.
+const usageLine = "Usage: agentbell <command> [flags] [arguments]"
+
+// listedCommands reads the command lists of the short help, under their group headings, into
+// name → summary.
 func listedCommands(help string) map[string]string {
 	listed := map[string]string{}
-	inList := false
-	for _, line := range strings.Split(help, "\n") {
-		switch {
-		case line == "Commands:":
-			inList = true
-		case inList && line == "":
-			inList = false
-		case inList:
-			if m := commandLine.FindStringSubmatch(line); m != nil {
-				listed[m[1]] = m[2]
-			}
+	_, lists, _ := strings.Cut(help, usageLine+"\n")
+	for _, line := range strings.Split(lists, "\n") {
+		if m := commandLine.FindStringSubmatch(line); m != nil {
+			listed[m[1]] = m[2]
 		}
 	}
 	return listed
@@ -45,8 +42,8 @@ func TestShortHelp(t *testing.T) {
 		if r.code != 0 || r.stderr != "" {
 			t.Fatalf("got exit %d, stderr %q; want exit 0 and no stderr", r.code, r.stderr)
 		}
-		if first, _, _ := strings.Cut(r.stdout, "\n"); first != "Usage: agentbell <command> [flags] [arguments]" {
-			t.Errorf("first line %q is not the usage line", first)
+		if !strings.Contains(r.stdout, "\n"+usageLine+"\n") {
+			t.Errorf("stdout %q has no usage line", r.stdout)
 		}
 		listed := listedCommands(r.stdout)
 		commands := []string{"notify", "test", "setup", "uninstall", "status", "run", "doctor", "update", "config", "help", "version"}
