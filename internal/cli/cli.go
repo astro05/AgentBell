@@ -129,7 +129,7 @@ func Run(ctx context.Context, commands []Command, args []string, env Env) int {
 		env.Console = func(io.Writer) (int, bool) { return 0, false }
 	} else if env.Console == nil {
 		var restore func()
-		env.Console, restore = consoles(env.Stdout, env.Stderr)
+		env.Console, restore = consoles(env.Stdout, env.Stderr, env.Getenv)
 		defer restore()
 	}
 	env.Width, _ = env.Console(env.Stdout)
@@ -303,9 +303,9 @@ func (e Env) colorOn(w io.Writer) bool {
 
 // consoles asks platform.Console about stdout and stderr once, and answers for them; anything
 // else is no terminal. restore puts both consoles back as they were (D15, Q17).
-func consoles(stdout, stderr io.Writer) (console func(io.Writer) (int, bool), restore func()) {
-	outWidth, outColor, restoreOut := platform.Console(stdout)
-	errWidth, errColor, restoreErr := platform.Console(stderr)
+func consoles(stdout, stderr io.Writer, getenv func(string) string) (console func(io.Writer) (int, bool), restore func()) {
+	outWidth, outColor, restoreOut := platform.Console(stdout, getenv)
+	errWidth, errColor, restoreErr := platform.Console(stderr, getenv)
 	outFile, _ := stdout.(*os.File)
 	errFile, _ := stderr.(*os.File)
 	console = func(w io.Writer) (int, bool) {

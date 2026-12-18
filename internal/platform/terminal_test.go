@@ -66,3 +66,29 @@ func TestRawTerminal(t *testing.T) {
 		}
 	})
 }
+
+// On every OS a pipe is no terminal, even with MSYSTEM set: only mintty's own pipes, on Windows,
+// show colour (SPEC-001 AC-57, whose Windows half is in tty_windows_test.go).
+func TestConsolePipe(t *testing.T) {
+	t.Run("SPEC-001-AC-57 a pipe shows no colour, even with MSYSTEM set", func(t *testing.T) { consolePipe(t) })
+}
+
+func consolePipe(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	mingw := func(k string) string {
+		if k == "MSYSTEM" {
+			return "MINGW64"
+		}
+		return ""
+	}
+	width, colour, restore := platform.Console(w, mingw)
+	restore()
+	if width != 0 || colour {
+		t.Errorf("a pipe with MSYSTEM=MINGW64: width %d, colour %v; want 0, false", width, colour)
+	}
+}

@@ -77,3 +77,50 @@ func TestDetectTerminalMintty(t *testing.T) {
 		}
 	})
 }
+
+func TestConsoleMintty(t *testing.T) {
+	t.Run("SPEC-001-AC-57 Git Bash's mintty pipe shows colour, its width unknown", func(t *testing.T) {
+		// mintty's output pipe; the process id keeps parallel test runs apart.
+		name := fmt.Sprintf(`\\.\pipe\msys-%016x-pty0-to-master`, os.Getpid())
+		server, err := windows.CreateNamedPipe(windows.StringToUTF16Ptr(name),
+			windows.PIPE_ACCESS_DUPLEX, windows.PIPE_TYPE_BYTE, 1, 4096, 4096, 0, nil)
+		if err != nil {
+			t.Fatalf("CreateNamedPipe: %v", err)
+		}
+		defer windows.CloseHandle(server)
+		out, err := os.OpenFile(name, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatalf("open %s: %v", name, err)
+		}
+		defer out.Close()
+		r, ordinary, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		defer ordinary.Close()
+
+		mingw := func(k string) string {
+			if k == "MSYSTEM" {
+				return "MINGW64"
+			}
+			return ""
+		}
+		for _, c := range []struct {
+			name   string
+			f      *os.File
+			getenv func(string) string
+			colour bool
+		}{
+			{"the mintty pipe with MSYSTEM=MINGW64", out, mingw, true},
+			{"the mintty pipe without MSYSTEM", out, noEnv, false},
+			{"an ordinary pipe with MSYSTEM=MINGW64", ordinary, mingw, false},
+		} {
+			width, colour, restore := platform.Console(c.f, c.getenv)
+			restore()
+			if width != 0 || colour != c.colour {
+				t.Errorf("%s: width %d, colour %v; want width 0, colour %v", c.name, width, colour, c.colour)
+			}
+		}
+	})
+}
