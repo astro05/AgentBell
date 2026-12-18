@@ -30,8 +30,8 @@ type winAPI interface {
 	classOf(h windows.HWND) string
 	titleOf(h windows.HWND) string
 	// terminalOf is the Windows Terminal window that hosts the console of pid: the owner of its
-	// pseudo console window; 0 when there is none. With selectTab it also selects the tab that
-	// shows that console, and says whether it found it (D21).
+	// pseudo console window; 0 when there is none. With selectTab it also brings to the front
+	// the pane that shows that console, selecting its tab, and says whether it found it (D21).
 	terminalOf(pid int, selectTab bool) (win windows.HWND, selected bool)
 }
 
@@ -295,15 +295,16 @@ func (u user32) terminalOf(pid int, selectTab bool) (windows.HWND, bool) {
 	if !selectTab {
 		return win, false
 	}
-	// The tab shows the title of its console: for a moment the console gets a title of its own,
-	// by which UI Automation finds the tab; then it gets its title back.
+	// A pane, and the tab whose active pane it is, show the title of its console: for a moment
+	// the console gets a title of its own, by which UI Automation finds the pane; then it gets
+	// its title back.
 	old, ok := consoleTitle()
 	if !ok {
 		return win, false
 	}
 	marker := fmt.Sprintf("AgentBell %x", time.Now().UnixNano()&0xffffffff)
 	defer setConsoleTitle(old)
-	return win, selectTabNamed(win, marker, func() { setConsoleTitle(marker) })
+	return win, selectPaneNamed(win, marker, func() { setConsoleTitle(marker) })
 }
 
 // consoleTitle is the title of the console this process is attached to.
