@@ -4,6 +4,7 @@ package focus
 
 import (
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -46,6 +47,7 @@ const (
 	controlTypeTab       = 50018 // UIA_TabControlTypeId
 	controlTypeTabItem   = 50019 // UIA_TabItemControlTypeId
 	patternSelectionItem = 10010 // UIA_SelectionItemPatternId
+	patternText          = 10014 // UIA_TextPatternId
 	vtI4                 = 3
 	vtBSTR               = 8
 
@@ -75,6 +77,11 @@ const (
 
 	slotLength     = 3 // IUIAutomationElementArray
 	slotGetElement = 4 // IUIAutomationElementArray
+
+	slotGetVisibleRanges = 6  // IUIAutomationTextPattern
+	slotRangesLength     = 3  // IUIAutomationTextRangeArray
+	slotRangesGetElement = 4  // IUIAutomationTextRangeArray
+	slotGetText          = 12 // IUIAutomationTextRange
 
 	slotSelect            = 3 // IUIAutomationSelectionItemPattern
 	slotCurrentIsSelected = 6 // IUIAutomationSelectionItemPattern
@@ -109,14 +116,15 @@ type variant struct {
 // selectPaneNamed brings to the front the pane called name in the window win: it selects the
 // pane's tab and makes the pane the tab's active one, which may take making each pane active
 // in turn. Before each look it calls mark, which
-// gives the pane that name. It says whether it found the pane.
-func selectPaneNamed(win windows.HWND, name string, mark func()) bool {
+// gives the pane that name. console is what the pane's console shows, by which the pane is
+// looked for first. It says whether it found the pane.
+func selectPaneNamed(win windows.HWND, name string, console screen, mark func()) bool {
 	found := make(chan bool, 1)
 	go func() {
 		// COM is set up for this thread only; the thread ends with the goroutine, as it is
 		// never unlocked.
 		runtime.LockOSThread()
-		found <- uiaSelect(win, name, mark)
+		found <- uiaSelect(win, name, console, mark)
 	}()
 	return <-found
 }
@@ -125,6 +133,7 @@ func selectPaneNamed(win windows.HWND, name string, mark func()) bool {
 // The tabs are looked for in the tab strip, tabs: in a tenth of the time the whole window takes.
 type uia struct {
 	auto, window, tabs, isTab, isPane *comObject
+	console                           screen // what the Agent's console shows
 }
 
 // How long Windows Terminal is given to show a title on a tab, and a tab's panes, before the
@@ -172,7 +181,7 @@ func newAutomation() *comObject {
 	return nil
 }
 
-func uiaSelect(win windows.HWND, name string, mark func()) bool {
+func uiaSelect(win windows.HWND, name string, console screen, mark func()) bool {
 	if hr, _, _ := procCoInitializeEx.Call(0, coinitMultithreaded); int32(hr) < 0 {
 		return false
 	}
@@ -182,7 +191,7 @@ func uiaSelect(win windows.HWND, name string, mark func()) bool {
 		return false
 	}
 	defer auto.release()
-	u := uia{auto: auto}
+	u := uia{auto: auto, console: console}
 	if auto.call(slotElementFromHandle, uintptr(win), uintptr(unsafe.Pointer(&u.window))) < 0 || u.window == nil {
 		return false
 	}
@@ -214,6 +223,11 @@ func uiaSelect(win windows.HWND, name string, mark func()) bool {
 		isTabView.release()
 	}
 
+	// A pane of the selected tab, behind its active one, that shows exactly what the Agent's
+	// console shows is made active at once: no pane is tried, and no wait for a title.
+	if u.selectShowing(name, mark) {
+		return true
+	}
 	// The pane is the active one of its tab, whose name is then the pane's: it shows up within
 	// a moment of being marked.
 	if within(titleWait, mark, func() bool { return u.selectTab(name) }) {
@@ -282,13 +296,29 @@ func (u uia) searchTabs(name string, mark func()) bool {
 	return false
 }
 
-// searchPanes makes each pane of the selected tab, tab, its active one in turn, until the tab
-// is called name. When none is, the pane that was active is made active again.
-func (u uia) searchPanes(tab *comObject, name string, mark func()) bool {
+// selectShowing makes active the pane of the selected tab that shows exactly what the Agent's
+// console shows, when it isn't the active one already, and says whether the tab is then called
+// name. A pane made active in vain is made inactive again.
+func (u uia) selectShowing(name string, mark func()) bool {
+	if u.console.cols == 0 {
+		return false
+	}
+	var tab *comObject
+	tabs := findAll(u.tabs, u.isTab)
+	defer releaseAll(tabs)
+	for _, t := range tabs {
+		if isSelected(t) {
+			tab = t
+			break
+		}
+	}
+	if tab == nil {
+		return false
+	}
 	panes := findAll(u.window, u.isPane)
 	defer releaseAll(panes)
 	if len(panes) < 2 {
-		return false // the tab's only pane is its active one, which was looked for already
+		return false
 	}
 	var active *comObject
 	for _, p := range panes {
@@ -296,21 +326,45 @@ func (u uia) searchPanes(tab *comObject, name string, mark func()) bool {
 			active = p
 		}
 	}
+	if active != nil && screenOf(active).shows(u.console) {
+		return false // the active pane: its tab shows the marker
+	}
+	tried := false
 	for _, p := range panes {
-		if p == active {
+		if p == active || !screenOf(p).shows(u.console) {
 			continue
 		}
-		was := nameOf(tab)
-		if p.call(slotSetFocus) < 0 {
-			continue
+		tried = true
+		if u.makeActive(tab, p, name, mark) {
+			return true
 		}
-		moved := false
-		within(paneWait, mark, func() bool {
-			now := nameOf(tab)
-			moved = now != was
-			return moved
-		})
-		if moved && nameOf(tab) == name {
+	}
+	if tried && active != nil {
+		active.call(slotSetFocus)
+	}
+	return false
+}
+
+// searchPanes makes each pane of the selected tab, tab, its active one in turn, until the tab
+// is called name: first the panes that show what the Agent's console shows, then the others of
+// its size, then the rest (panesFor). When none is, the pane that was active is made active
+// again.
+func (u uia) searchPanes(tab *comObject, name string, mark func()) bool {
+	panes := findAll(u.window, u.isPane)
+	defer releaseAll(panes)
+	if len(panes) < 2 {
+		return false // the tab's only pane is its active one, which was looked for already
+	}
+	var active *comObject
+	screens := make([]screen, len(panes))
+	for i, p := range panes {
+		if hasFocus(p) {
+			active = p
+		}
+		screens[i] = screenOf(p)
+	}
+	for _, i := range panesFor(u.console, screens) {
+		if panes[i] != active && u.makeActive(tab, panes[i], name, mark) {
 			return true
 		}
 	}
@@ -318,6 +372,57 @@ func (u uia) searchPanes(tab *comObject, name string, mark func()) bool {
 		active.call(slotSetFocus)
 	}
 	return false
+}
+
+// makeActive makes p the active pane of the selected tab, tab, and says whether the tab is then
+// called name. Windows Terminal renames the tab within a moment; a name other than name, or the
+// same name for paneWait, means p isn't the pane.
+func (u uia) makeActive(tab, p *comObject, name string, mark func()) bool {
+	was := nameOf(tab)
+	if was == name {
+		return true
+	}
+	if p.call(slotSetFocus) < 0 {
+		return false
+	}
+	moved := false
+	within(paneWait, mark, func() bool {
+		moved = nameOf(tab) != was
+		return moved
+	})
+	return moved && nameOf(tab) == name
+}
+
+// screenOf is what a pane shows, read through its text pattern; empty when it can't be read.
+func screenOf(p *comObject) screen {
+	var text *comObject
+	if p.call(slotGetCurrentPattern, patternText, uintptr(unsafe.Pointer(&text))) < 0 || text == nil {
+		return screen{}
+	}
+	defer text.release()
+	var ranges *comObject
+	if text.call(slotGetVisibleRanges, uintptr(unsafe.Pointer(&ranges))) < 0 || ranges == nil {
+		return screen{}
+	}
+	defer ranges.release()
+	var n int32
+	if ranges.call(slotRangesLength, uintptr(unsafe.Pointer(&n))) < 0 {
+		return screen{}
+	}
+	var all strings.Builder
+	for i := range n {
+		var r *comObject
+		if ranges.call(slotRangesGetElement, uintptr(i), uintptr(unsafe.Pointer(&r))) < 0 || r == nil {
+			continue
+		}
+		var b *uint16
+		if r.call(slotGetText, ^uintptr(0), uintptr(unsafe.Pointer(&b))) >= 0 && b != nil {
+			all.WriteString(windows.UTF16PtrToString(b))
+			_, _, _ = procSysFreeString.Call(uintptr(unsafe.Pointer(b)))
+		}
+		r.release()
+	}
+	return screenOfText(all.String())
 }
 
 // firstPane is the first pane in the tree; nil when none. The caller releases it.

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf16"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -191,22 +192,23 @@ func (nativeCalls) konsole(string, string) error { return errNotHere }
 type user32 struct{}
 
 var (
-	user32DLL                    = windows.NewLazySystemDLL("user32.dll")
-	kernel32DLL                  = windows.NewLazySystemDLL("kernel32.dll")
-	procEnumWindows              = user32DLL.NewProc("EnumWindows")
-	procIsWindowVisible          = user32DLL.NewProc("IsWindowVisible")
-	procIsIconic                 = user32DLL.NewProc("IsIconic")
-	procShowWindow               = user32DLL.NewProc("ShowWindow")
-	procSetForegroundWindow      = user32DLL.NewProc("SetForegroundWindow")
-	procGetWindowThreadProcessID = user32DLL.NewProc("GetWindowThreadProcessId")
-	procAttachConsole            = kernel32DLL.NewProc("AttachConsole")
-	procFreeConsole              = kernel32DLL.NewProc("FreeConsole")
-	procGetConsoleWindow         = kernel32DLL.NewProc("GetConsoleWindow")
-	procGetConsoleTitleW         = kernel32DLL.NewProc("GetConsoleTitleW")
-	procSetConsoleTitleW         = kernel32DLL.NewProc("SetConsoleTitleW")
-	procGetWindow                = user32DLL.NewProc("GetWindow")
-	procGetClassNameW            = user32DLL.NewProc("GetClassNameW")
-	procGetWindowTextW           = user32DLL.NewProc("GetWindowTextW")
+	user32DLL                       = windows.NewLazySystemDLL("user32.dll")
+	kernel32DLL                     = windows.NewLazySystemDLL("kernel32.dll")
+	procEnumWindows                 = user32DLL.NewProc("EnumWindows")
+	procIsWindowVisible             = user32DLL.NewProc("IsWindowVisible")
+	procIsIconic                    = user32DLL.NewProc("IsIconic")
+	procShowWindow                  = user32DLL.NewProc("ShowWindow")
+	procSetForegroundWindow         = user32DLL.NewProc("SetForegroundWindow")
+	procGetWindowThreadProcessID    = user32DLL.NewProc("GetWindowThreadProcessId")
+	procAttachConsole               = kernel32DLL.NewProc("AttachConsole")
+	procFreeConsole                 = kernel32DLL.NewProc("FreeConsole")
+	procGetConsoleWindow            = kernel32DLL.NewProc("GetConsoleWindow")
+	procGetConsoleTitleW            = kernel32DLL.NewProc("GetConsoleTitleW")
+	procSetConsoleTitleW            = kernel32DLL.NewProc("SetConsoleTitleW")
+	procReadConsoleOutputCharacterW = kernel32DLL.NewProc("ReadConsoleOutputCharacterW")
+	procGetWindow                   = user32DLL.NewProc("GetWindow")
+	procGetClassNameW               = user32DLL.NewProc("GetClassNameW")
+	procGetWindowTextW              = user32DLL.NewProc("GetWindowTextW")
 )
 
 // consoles serialises the borrowing of an Agent's console: a process has one console at a time.
@@ -337,7 +339,38 @@ func (u user32) terminalOf(pid int, selectTab bool) (windows.HWND, bool) {
 	}
 	marker := fmt.Sprintf("AgentBell %x", time.Now().UnixNano()&0xffffffff)
 	defer setConsoleTitle(old)
-	return win, selectPaneNamed(win, marker, func() { setConsoleTitle(marker) })
+	return win, selectPaneNamed(win, marker, consoleScreen(), func() { setConsoleTitle(marker) })
+}
+
+// consoleScreen is what the console this process is attached to shows: its window's size and
+// lines. By it the pane is looked for first: Windows Terminal sizes each pane's console to the
+// pane. Empty when it can't be read.
+func consoleScreen() screen {
+	name, _ := windows.UTF16PtrFromString("CONOUT$")
+	h, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		return screen{}
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	var info windows.ConsoleScreenBufferInfo
+	if windows.GetConsoleScreenBufferInfo(h, &info) != nil {
+		return screen{}
+	}
+	w := info.Window
+	s := screen{cols: int(w.Right-w.Left) + 1, rows: int(w.Bottom-w.Top) + 1}
+	if s.cols <= 0 || s.rows <= 0 || s.cols > 1000 || s.rows > 1000 {
+		return screen{}
+	}
+	buf := make([]uint16, s.cols)
+	for y := w.Top; y <= w.Bottom; y++ {
+		var n uint32
+		at := uintptr(uint32(uint16(w.Left)) | uint32(uint16(y))<<16) // a COORD, by value
+		if ok, _, _ := procReadConsoleOutputCharacterW.Call(uintptr(h), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), at, uintptr(unsafe.Pointer(&n))); ok == 0 {
+			return screen{}
+		}
+		s.lines = append(s.lines, strings.TrimRight(string(utf16.Decode(buf[:n])), " "))
+	}
+	return s
 }
 
 // consoleTitle is the title of the console this process is attached to.
