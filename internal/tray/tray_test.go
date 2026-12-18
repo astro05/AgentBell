@@ -1,0 +1,592 @@
+// SPDX-License-Identifier: MIT
+
+package tray_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/astro05/AgentBell/internal/alert"
+	"github.com/astro05/AgentBell/internal/applog"
+	"github.com/astro05/AgentBell/internal/cli"
+	"github.com/astro05/AgentBell/internal/config"
+	"github.com/astro05/AgentBell/internal/platform"
+	"github.com/astro05/AgentBell/internal/tray"
+	"github.com/astro05/AgentBell/internal/tray/host"
+	"github.com/astro05/AgentBell/internal/tray/icon"
+)
+
+// fakeHost is an OS tray that records what it is shown and clicks on request.
+type fakeHost struct {
+	mu   sync.Mutex
+	look host.Look
+	ev   host.Events
+	fail error
+	runs *atomic.Int32 // how many Trays reached Run, of every fakeHost of the test
+}
+
+func (h *fakeHost) Run(ctx context.Context, look host.Look, ev host.Events, ready func()) error {
+	if h.fail != nil {
+		return h.fail
+	}
+	h.runs.Add(1)
+	h.mu.Lock()
+	h.look, h.ev = look, ev
+	h.mu.Unlock()
+	ready()
+	<-ctx.Done()
+	return nil
+}
+
+func (h *fakeHost) Show(look host.Look) {
+	h.mu.Lock()
+	h.look = look
+	h.mu.Unlock()
+}
+
+func (h *fakeHost) current() host.Look {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.look
+}
+
+// item finds the menu entry whose labels start with path, level by level.
+func (h *fakeHost) item(path ...string) (host.Item, bool) {
+	items := h.current().Menu
+	var found host.Item
+	for _, label := range path {
+		i := slices.IndexFunc(items, func(it host.Item) bool { return strings.HasPrefix(it.Label, label) })
+		if i < 0 {
+			return host.Item{}, false
+		}
+		found = items[i]
+		items = found.Children
+	}
+	return found, true
+}
+
+// click chooses the entry, and waits for its action to end.
+func (h *fakeHost) click(t *testing.T, path ...string) {
+	t.Helper()
+	it, ok := h.item(path...)
+	if !ok || it.ID == 0 {
+		t.Fatalf("no menu item %q in %v", path, labels(h.current().Menu))
+	}
+	h.mu.Lock()
+	clicked := h.ev.Clicked
+	h.mu.Unlock()
+	clicked(it.ID)
+}
+
+func labels(items []host.Item) []string {
+	var out []string
+	for _, it := range items {
+		out = append(out, it.Label)
+	}
+	return out
+}
+
+// machine is one user of the Tray: a state folder, a config file, a log.
+type machine struct {
+	home, state, configFile string
+	dirs                    platform.Dirs
+	runs                    atomic.Int32
+	host                    *fakeHost
+	goTo                    func(alert.Session) tray.Result
+	started                 atomic.Int32
+	ctx                     context.Context
+}
+
+func newMachine(t *testing.T) *machine {
+	t.Helper()
+	m := &machine{home: t.TempDir(), ctx: t.Context()}
+	m.state = filepath.Join(m.home, "state")
+	m.configFile = filepath.Join(m.home, "config.json")
+	m.dirs = platform.ResolveDirs(runtime.GOOS, m.getenv, m.home)
+	m.host = &fakeHost{runs: &m.runs}
+	self, err := platform.ProcOf(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	trayJSON := filepath.Join(m.dirs.State, "tray", "tray.json")
+	// This test process stands in for the Tray's: it is "alive" while its tray.json is there, and
+	// nothing is ever killed.
+	t.Cleanup(tray.SetSeams(nil, func(p platform.Proc) bool {
+		if p.PID != self.PID {
+			return platform.Alive(p)
+		}
+		if !p.Start.Equal(self.Start) {
+			return false
+		}
+		_, err := os.Stat(trayJSON)
+		return err == nil
+	}, func(int) error { return errors.New("the test kills nothing") }, nil, nil))
+	return m
+}
+
+func (m *machine) getenv(name string) string {
+	switch name {
+	case "XDG_STATE_HOME", "LOCALAPPDATA":
+		return m.state
+	case "XDG_CONFIG_HOME", "APPDATA":
+		return filepath.Join(m.home, "config")
+	case "AGENTBELL_CONFIG":
+		return m.configFile
+	case "HOME", "USERPROFILE":
+		return m.home
+	}
+	return ""
+}
+
+func (m *machine) newTray() *tray.Tray {
+	return tray.New(tray.Deps{
+		Host: func() host.Host { return m.host },
+		GoTo: func(_ context.Context, _ cli.Env, s alert.Session) tray.Result {
+			if m.goTo != nil {
+				return m.goTo(s)
+			}
+			return tray.Result{Level: tray.LevelPane, Method: "fake"}
+		},
+		Start: func([]string) error {
+			m.started.Add(1)
+			go m.run(m.ctx, "tray", "--foreground")
+			return nil
+		},
+		Exe:  func() (string, error) { return filepath.Join(m.home, "bin", "agentbell"), nil },
+		GOOS: runtime.GOOS,
+	})
+}
+
+type ran struct {
+	exit           int
+	stdout, stderr string
+}
+
+func (m *machine) run(ctx context.Context, args ...string) ran {
+	var stdout, stderr bytes.Buffer
+	exit := cli.Run(ctx, m.newTray().Commands(), args, cli.Env{
+		Stdin: strings.NewReader(""), Stdout: &stdout, Stderr: &stderr, Getenv: m.getenv,
+		Console: func(io.Writer) (int, bool) { return 0, false },
+	})
+	return ran{exit, stdout.String(), stderr.String()}
+}
+
+// foreground runs a Tray until the test ends, and waits for it to show.
+func (m *machine) foreground(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(m.ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		m.run(ctx, "tray", "--foreground")
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	m.waitFor(t, "the Tray to run", func() bool { return tray.Running(m.dirs) && m.host.current().Menu != nil })
+}
+
+func (m *machine) waitFor(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("waited 3 s for %s", what)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func (m *machine) log() string {
+	b, _ := os.ReadFile(filepath.Join(m.dirs.State, "agentbell.log"))
+	return string(b)
+}
+
+// writeSession writes a Session file as alert does (SPEC-Alert-001 §3.3).
+func (m *machine) writeSession(t *testing.T, key string, event alert.Event, updated time.Time, agentPID int, version int) {
+	t.Helper()
+	ts := updated.UTC().Format("2006-01-02T15:04:05.000Z07:00")
+	focus := map[string]any{"tty": "", "ids": map[string]string{}}
+	if agentPID > 0 {
+		focus["agent"] = map[string]any{"pid": agentPID, "start": ts, "exe": "node"}
+	}
+	b, _ := json.Marshal(map[string]any{
+		"schemaVersion": version, "key": key, "agent": "claude-code", "agentName": "Claude Code", "event": event,
+		"since": ts, "updated": ts, "project": "api", "place": "3fa9c2e1", "terminal": "Windows Terminal",
+		"folder": filepath.Join(m.home, "api"), "focus": focus,
+	})
+	dir := filepath.Join(m.dirs.State, "sessions")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, key+".json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (m *machine) sessionExists(key string) bool {
+	_, err := os.Stat(filepath.Join(m.dirs.State, "sessions", key+".json"))
+	return err == nil
+}
+
+func TestTrayInstance(t *testing.T) {
+	t.Run("SPEC-Tray-001-AC-01 one Tray, however often and however fast it is started", func(t *testing.T) {
+		m := newMachine(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		m.ctx = ctx
+		defer func() {
+			cancel()
+			time.Sleep(100 * time.Millisecond)
+		}()
+		first := m.run(t.Context(), "tray")
+		second := m.run(t.Context(), "tray")
+		if first.exit != 0 || first.stdout != "✓ The AgentBell tray is running.\n" {
+			t.Errorf("first tray: %d %q %q", first.exit, first.stdout, first.stderr)
+		}
+		if second.exit != 0 || second.stdout != "ℹ The AgentBell tray is already running.\n" {
+			t.Errorf("second tray: %d %q %q", second.exit, second.stdout, second.stderr)
+		}
+		// Two Trays starting at the same moment.
+		var both sync.WaitGroup
+		for range 2 {
+			both.Go(func() { m.run(ctx, "tray", "--foreground") })
+		}
+		both.Wait() // each returns at once: one is running already
+		if got := m.runs.Load(); got != 1 {
+			t.Errorf("%d Trays ran; want 1 (INV-01)", got)
+		}
+		b, err := os.ReadFile(filepath.Join(m.dirs.State, "tray", "tray.json"))
+		var f struct {
+			PID              int
+			Start, Heartbeat string
+		}
+		if err != nil || json.Unmarshal(b, &f) != nil || f.PID != os.Getpid() || f.Start == "" {
+			t.Fatalf("tray.json = %s, %v", b, err)
+		}
+		beat, _ := time.Parse(time.RFC3339Nano, f.Heartbeat)
+		if age := time.Since(beat); age > 5*time.Second {
+			t.Errorf("heartbeat %v old", age)
+		}
+	})
+
+	t.Run("SPEC-Tray-001-AC-01 two `tray` at the same moment start one Tray", func(t *testing.T) {
+		m := newMachine(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		m.ctx = ctx
+		defer func() {
+			cancel()
+			time.Sleep(100 * time.Millisecond)
+		}()
+		var both sync.WaitGroup
+		var outs [2]ran
+		for i := range 2 {
+			both.Go(func() { outs[i] = m.run(t.Context(), "tray") })
+		}
+		both.Wait()
+		for _, r := range outs {
+			if r.exit != 0 || !strings.Contains(r.stdout, "running") {
+				t.Errorf("tray: %d %q %q", r.exit, r.stdout, r.stderr)
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+		if got := m.runs.Load(); got != 1 {
+			t.Errorf("%d Trays ran; want 1 (EC-01)", got)
+		}
+	})
+
+	t.Run("SPEC-Tray-001-AC-02 a stale or foreign tray.json doesn't count; --stop stops the Tray", func(t *testing.T) {
+		self, _ := platform.ProcOf(os.Getpid())
+		for _, tc := range []struct {
+			name  string
+			start time.Time
+			beat  time.Duration
+		}{
+			{"a heartbeat 10 s old", self.Start, -10 * time.Second},
+			{"the pid with another start time", self.Start.Add(-time.Hour), 0},
+		} {
+			m := newMachine(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			m.ctx = ctx
+			dir := filepath.Join(m.dirs.State, "tray")
+			_ = os.MkdirAll(dir, 0o700)
+			b, _ := json.Marshal(map[string]any{"schemaVersion": 1, "pid": os.Getpid(),
+				"start": tc.start.UTC().Format(time.RFC3339Nano), "heartbeat": time.Now().Add(tc.beat).UTC().Format(time.RFC3339Nano), "version": "old"})
+			_ = os.WriteFile(filepath.Join(dir, "tray.json"), b, 0o600)
+			if r := m.run(t.Context(), "tray"); r.exit != 0 || !strings.HasPrefix(r.stdout, "✓") || m.started.Load() != 1 {
+				t.Errorf("%s: tray %d %q, %d started; want a new Tray (EC-02, EC-03)", tc.name, r.exit, r.stdout, m.started.Load())
+			}
+			start := time.Now()
+			if r := m.run(t.Context(), "tray", "--stop"); r.exit != 0 || r.stdout != "✓ The AgentBell tray stopped.\n" {
+				t.Errorf("%s: --stop %d %q %q", tc.name, r.exit, r.stdout, r.stderr)
+			}
+			if took := time.Since(start); took > 3*time.Second {
+				t.Errorf("--stop took %v", took)
+			}
+			for _, name := range []string{"tray.json", "stop"} {
+				if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+					t.Errorf("%s left after --stop", name)
+				}
+			}
+			if r := m.run(t.Context(), "tray", "--stop"); r.exit != 0 || r.stdout != "ℹ The AgentBell tray isn't running.\n" {
+				t.Errorf("--stop again: %d %q (EC-13)", r.exit, r.stdout)
+			}
+			cancel()
+		}
+	})
+
+	t.Run("SPEC-Tray-001-AC-02 a Tray that doesn't stop is E_TRAY_STOP", func(t *testing.T) {
+		m := newMachine(t)
+		self, _ := platform.ProcOf(os.Getpid())
+		dir := filepath.Join(m.dirs.State, "tray")
+		_ = os.MkdirAll(dir, 0o700)
+		// A tray.json kept fresh by nobody who reads the stop file.
+		write := func() {
+			b, _ := json.Marshal(map[string]any{"schemaVersion": 1, "pid": os.Getpid(),
+				"start": self.Start.UTC().Format(time.RFC3339Nano), "heartbeat": time.Now().UTC().Format(time.RFC3339Nano)})
+			_ = os.WriteFile(filepath.Join(dir, "tray.json"), b, 0o600)
+		}
+		write()
+		r := m.run(t.Context(), "tray", "--stop")
+		if r.exit != 1 || !strings.Contains(r.stderr, "(E_TRAY_STOP)") || !strings.Contains(r.stderr, fmt.Sprint(os.Getpid())) {
+			t.Errorf("--stop of a Tray that won't stop: %d %q", r.exit, r.stderr)
+		}
+	})
+}
+
+func TestTrayCard(t *testing.T) {
+	t.Run("SPEC-Tray-001-AC-07 a new Event shows within 2 s", func(t *testing.T) {
+		m := newMachine(t)
+		m.foreground(t)
+		c, _ := config.Load("")
+		c.Events.Waiting = false // the Session is written, no Alert is given
+		env := cli.Env{Dirs: m.dirs, Config: c, Getenv: m.getenv, Now: time.Now, Log: applog.Open(m.dirs.State)}
+		a := alert.New(alert.Deps{Players: func(cli.Env) []alert.Player { return nil }})
+		r := alert.Request{Agent: "claude-code", Session: "s1", Event: alert.EventRunning}
+		a.Dispatch(t.Context(), env, r)
+		m.waitFor(t, "running", func() bool { return strings.Contains(m.host.current().Tooltip, "1 running") })
+		r.Event = alert.EventWaiting
+		a.Dispatch(t.Context(), env, r)
+		start := time.Now()
+		m.waitFor(t, "waiting", func() bool { return m.host.current().Tooltip == "AgentBell · 0 running · 1 waiting" })
+		if took := time.Since(start); took > 2*time.Second {
+			t.Errorf("the change took %v", took)
+		}
+		size := 32
+		if runtime.GOOS == "darwin" {
+			if got := m.host.current().Title; got != "1" {
+				t.Errorf("title %q; want 1", got)
+			}
+			return
+		}
+		got := m.host.current().Icon(size)
+		want := icon.Image("waiting", false, size, "1")
+		if !bytes.Equal(got.Pix, want.Pix) {
+			t.Error("the icon isn't the amber one with badge 1")
+		}
+	})
+
+	t.Run("SPEC-Tray-001-AC-08 ended Sessions are dropped, bad files skipped, Clear done", func(t *testing.T) {
+		m := newMachine(t)
+		now := time.Now()
+		m.writeSession(t, keyOf(1), alert.EventDone, now.Add(-10*time.Minute), 0, 1)
+		m.writeSession(t, keyOf(2), alert.EventDone, now.Add(-40*time.Minute), 0, 1)
+		m.writeSession(t, keyOf(3), alert.EventRunning, now.Add(-time.Minute), 999999, 1)
+		m.writeSession(t, keyOf(4), alert.EventWaiting, now.Add(-13*time.Hour), 0, 1)
+		m.writeSession(t, keyOf(5), alert.EventWaiting, now, 0, 2)
+		_ = os.WriteFile(filepath.Join(m.dirs.State, "sessions", keyOf(6)+".json"), []byte("{broken"), 0o600)
+		m.foreground(t)
+		for key, want := range map[string]bool{keyOf(1): true, keyOf(2): false, keyOf(3): false, keyOf(4): false, keyOf(5): true, keyOf(6): true} {
+			if got := m.sessionExists(key); got != want {
+				t.Errorf("after the poll, %s exists %v; want %v", key, got, want)
+			}
+		}
+		if it, _ := m.host.item("Done ("); it.Label != "Done (1)" {
+			t.Errorf("Done header %q; want Done (1)", it.Label)
+		}
+		m.host.click(t, "Clear done")
+		if m.sessionExists(keyOf(1)) {
+			t.Error("Clear done left the 10-min done file")
+		}
+	})
+
+	t.Run("SPEC-Tray-001-AC-09 clicking a row is Go to, logged without the project", func(t *testing.T) {
+		m := newMachine(t)
+		now := time.Now()
+		m.writeSession(t, keyOf(1), alert.EventWaiting, now.Add(-3*time.Minute), 0, 1)
+		m.writeSession(t, keyOf(2), alert.EventWaiting, now.Add(-2*time.Minute), 0, 1)
+		m.writeSession(t, keyOf(3), alert.EventWaiting, now.Add(-time.Minute), 0, 1)
+		var asked []string
+		var mu sync.Mutex
+		m.goTo = func(s alert.Session) tray.Result {
+			mu.Lock()
+			asked = append(asked, s.Key)
+			mu.Unlock()
+			if s.Key == keyOf(2) {
+				return tray.Result{Level: tray.LevelNone}
+			}
+			return tray.Result{Level: tray.LevelWindow, Method: "fake"}
+		}
+		m.foreground(t)
+		rows := func() []host.Item {
+			items := m.host.current().Menu
+			var out []host.Item
+			for _, it := range items {
+				if strings.HasPrefix(it.Label, "Claude Code") {
+					out = append(out, it)
+				}
+			}
+			return out
+		}
+		if len(rows()) != 3 {
+			t.Fatalf("rows %v", labels(m.host.current().Menu))
+		}
+		click := func(i int) { m.host.ev.Clicked(rows()[i].ID) }
+		click(0)
+		click(1)
+		if row := rows()[1]; !strings.HasSuffix(row.Label, "(can't bring forward)") {
+			t.Errorf("row after go:none %q", row.Label)
+		}
+		_ = os.Remove(filepath.Join(m.dirs.State, "sessions", keyOf(3)+".json"))
+		click(2)
+		m.waitFor(t, "the gone row to leave", func() bool { return len(rows()) == 2 })
+		if want := []string{keyOf(1), keyOf(2)}; !slices.Equal(asked, want) {
+			t.Errorf("Go to asked for %v; want %v", asked, want)
+		}
+		log := m.log()
+		for _, want := range []string{"cmd=tray agent=claude-code event= outcome=go:window code=", "outcome=go:none code=E_GO_NONE", "code=E_SESSION_NOT_FOUND"} {
+			if !strings.Contains(log, want) {
+				t.Errorf("log has no %q:\n%s", want, log)
+			}
+		}
+		for _, private := range []string{"api", "Windows Terminal", m.home} {
+			if strings.Contains(log, private) {
+				t.Errorf("the log holds %q (INV-05)", private)
+			}
+		}
+	})
+
+	t.Run("SPEC-Tray-001-AC-10 the Mute items call SetMute and ClearMute", func(t *testing.T) {
+		m := newMachine(t)
+		type call struct {
+			place string
+			until time.Time
+		}
+		var calls []call
+		var mu sync.Mutex
+		restore := tray.SetSeams(nil, nil, nil, func(_ platform.Dirs, place, _ string, until time.Time) error {
+			mu.Lock()
+			calls = append(calls, call{place, until})
+			mu.Unlock()
+			return nil
+		}, func(_ platform.Dirs, place string) error {
+			mu.Lock()
+			calls = append(calls, call{place: "clear:" + place})
+			mu.Unlock()
+			return nil
+		})
+		defer restore()
+		m.writeSession(t, keyOf(1), alert.EventWaiting, time.Now(), 0, 1)
+		m.foreground(t)
+		m.host.click(t, "Mute 30 min")
+		m.host.click(t, "Mute until tomorrow")
+		m.host.click(t, "Projects", "api", "Mute 1 hour")
+		mu.Lock()
+		got := slices.Clone(calls)
+		mu.Unlock()
+		if len(got) != 3 || got[0].place != "" || got[1].place != "" || got[2].place != "3fa9c2e1" {
+			t.Fatalf("calls %+v", got)
+		}
+		now := time.Now()
+		if d := got[0].until.Sub(now); d < 29*time.Minute || d > 31*time.Minute {
+			t.Errorf("Mute 30 min until %v", got[0].until)
+		}
+		if h, m := got[1].until.Hour(), got[1].until.Minute(); h != 8 || m != 0 || !got[1].until.After(now) {
+			t.Errorf("Mute until tomorrow until %v", got[1].until)
+		}
+		// The muted variant shows while a Mute of everything holds.
+		restore()
+		if err := alert.SetMute(m.dirs, "", "", time.Now().Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		m.waitFor(t, "the muted icon", func() bool { return strings.Contains(m.host.current().Tooltip, "muted until") })
+		if runtime.GOOS != "darwin" {
+			if got, want := m.host.current().Icon(16), icon.Image("waiting", true, 16, "1"); !bytes.Equal(got.Pix, want.Pix) {
+				t.Error("the icon isn't the muted variant")
+			}
+		}
+		m.host.click(t, "Unmute")
+		m.waitFor(t, "unmuted", func() bool { return !strings.Contains(m.host.current().Tooltip, "muted") })
+	})
+
+	t.Run("SPEC-Tray-001-AC-11 quick settings change the config file as config set does", func(t *testing.T) {
+		m := newMachine(t)
+		folder := filepath.Join(m.home, "api")
+		if err := os.MkdirAll(folder, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		const text = "{\n  // mine\n  \"version\": 1,\n  \"sound\": { \"default\": \"bell\" }\n}\n"
+		if err := os.WriteFile(m.configFile, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		m.writeSession(t, keyOf(1), alert.EventWaiting, time.Now(), 0, 1)
+		m.foreground(t)
+		m.host.click(t, "Sound")
+		m.host.click(t, "Default Sound", "chime")
+		m.host.click(t, "Desktop notifications")
+		m.host.click(t, "Projects", "api", "Sound", "bell")
+		afterSet := readFile(t, m.configFile)
+		m.host.click(t, "Projects", "api", "Sound", "Default")
+		got := readFile(t, m.configFile)
+
+		want := filepath.Join(t.TempDir(), "config.json")
+		_ = os.WriteFile(want, []byte(text), 0o600)
+		for _, kv := range [][2]string{{"sound.enabled", "false"}, {"sound.default", "chime"}, {"desktopNotification.enabled", "true"}} {
+			if err := config.Set(want, kv[0], kv[1]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := config.SetProject(want, folder, "bell"); err != nil {
+			t.Fatal(err)
+		}
+		if w := readFile(t, want); afterSet != w {
+			t.Errorf("after the clicks:\n%s\nwant:\n%s", afterSet, w)
+		}
+		_ = config.UnsetProject(want, folder)
+		if w := readFile(t, want); got != w {
+			t.Errorf("after Sound ▸ Default:\n%s\nwant:\n%s", got, w)
+		}
+	})
+
+	t.Run("SPEC-Tray-001-AC-12 a quick setting on a broken config file shows its error", func(t *testing.T) {
+		m := newMachine(t)
+		_ = os.WriteFile(m.configFile, []byte("{broken"), 0o600)
+		m.foreground(t)
+		m.host.click(t, "Desktop notifications")
+		if got := readFile(t, m.configFile); got != "{broken" {
+			t.Errorf("the broken file changed: %q", got)
+		}
+		if it, ok := m.host.item("✗ "); !ok || !strings.Contains(it.Label, "(E_CONFIG_PARSE)") {
+			t.Errorf("menu %v; want the E_CONFIG_PARSE message in the header (EC-15)", labels(m.host.current().Menu))
+		}
+	})
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}

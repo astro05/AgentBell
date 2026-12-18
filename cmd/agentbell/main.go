@@ -24,6 +24,7 @@ import (
 	"github.com/astro05/AgentBell/internal/cli"
 	"github.com/astro05/AgentBell/internal/platform"
 	"github.com/astro05/AgentBell/internal/setup"
+	"github.com/astro05/AgentBell/internal/tray"
 	"github.com/astro05/AgentBell/internal/update"
 )
 
@@ -54,8 +55,10 @@ func main() {
 		RemoveAppRegistration: removeAppRegistration,
 		Dispatch:              dispatcher(alerter),
 	})
+	tr := tray.New(tray.Deps{})
 	commands := append(alerter.Commands(), installer.Commands()...)
-	commands = append(commands, cli.Doctor(alerter.DoctorSection, installer.DoctorSection), update.Command(update.Deps{}))
+	commands = append(commands, tr.Commands()...)
+	commands = append(commands, cli.Doctor(alerter.DoctorSection, installer.DoctorSection, tr.DoctorSection), update.Command(update.Deps{}))
 	code := cli.Run(ctx, commands, os.Args[1:], cli.Env{
 		Stdin:  os.Stdin,
 		Stdout: os.Stdout,

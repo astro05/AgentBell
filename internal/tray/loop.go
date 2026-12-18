@@ -1,0 +1,362 @@
+// SPDX-License-Identifier: MIT
+
+package tray
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"image"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/astro05/AgentBell/internal/alert"
+	"github.com/astro05/AgentBell/internal/cli"
+	"github.com/astro05/AgentBell/internal/config"
+	"github.com/astro05/AgentBell/internal/platform"
+	"github.com/astro05/AgentBell/internal/tray/host"
+	"github.com/astro05/AgentBell/internal/tray/icon"
+)
+
+// The times of the Tray's loop (D4, D6, §4.2).
+const (
+	pollEvery  = time.Second
+	doneFor    = 30 * time.Minute // a Done row shows this long after its Event
+	activeFor  = 12 * time.Hour   // a Running or Waiting Session with no Event for this long is dropped
+	flashFor   = 5 * time.Second  // a row's "(can't bring forward)", the header's error
+	claimFile  = "starting"
+	claimStale = 5 * time.Second
+)
+
+// runForeground is `tray --foreground`: the Tray itself, in this process, until it is stopped,
+// quit, or the user logs out.
+func (t *Tray) runForeground(ctx context.Context, env cli.Env) error {
+	dirs := env.Dirs
+	if dirs.State == "" {
+		return &cli.Error{Code: CodeUnavailable, Exit: 1, Message: host.ErrUnavailable.Error() + " (there is no state folder)"}
+	}
+	if Running(dirs) {
+		return nil // a second Tray exits at once (INV-01)
+	}
+	release, ok := claim(dirs)
+	if !ok {
+		return nil // another Tray is starting this moment (EC-01)
+	}
+	self, err := procOf(os.Getpid())
+	if err != nil {
+		self = platform.Proc{PID: os.Getpid(), Start: now().UTC().Truncate(time.Millisecond)}
+	}
+	version := env.Build.Version
+	if version == "" {
+		version = "dev"
+	}
+	if err := writeInstance(dirs, self, version); err != nil {
+		release()
+		return &cli.Error{Code: CodeUnavailable, Exit: 1, Message: host.ErrUnavailable.Error() + " (" + err.Error() + ")"}
+	}
+	release()
+	defer removeInstance(dirs, self)
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s := newState(t, env, cancel)
+	s.poll()
+	h := t.deps.Host()
+	s.host = h
+
+	var loops sync.WaitGroup
+	defer loops.Wait()
+	defer cancel()
+	loops.Go(func() {
+		tick := time.NewTicker(pollEvery)
+		defer tick.Stop()
+		beats := 0
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+			if stopAsked(dirs) {
+				cancel()
+				return
+			}
+			if beats++; beats%int(heartbeat/pollEvery) == 0 {
+				_ = writeInstance(dirs, self, version)
+			}
+			if s.poll() {
+				h.Show(s.look())
+			}
+		}
+	})
+
+	err = h.Run(ctx, s.look(), host.Events{Clicked: s.click, Opening: func() {
+		s.poll()
+		h.Show(s.look())
+	}}, func() {
+		logRecord(env, cmdTray, "", "started", "")
+		if n, ok := h.(host.Notifier); ok {
+			_ = n.ServeNotifications(func(key string) { s.goTo(key) })
+		}
+	})
+	var unavailable *host.Unavailable
+	if errors.As(err, &unavailable) {
+		logRecord(env, cmdTray, "", "failed", CodeUnavailable)
+		e := &cli.Error{Code: CodeUnavailable, Exit: 1, Message: unavailable.Error()}
+		if unavailable.Hint != "" {
+			_, _ = fmt.Fprintln(env.Stderr, env.ErrStyle().Error("agentbell: "+e.Error()))
+			_, _ = fmt.Fprintln(env.Stderr, env.ErrStyle().Dim(unavailable.Hint))
+			return cli.ExitCode(1)
+		}
+		return e
+	}
+	if err != nil {
+		logRecord(env, cmdTray, "", "failed", CodeUnavailable)
+		return &cli.Error{Code: CodeUnavailable, Exit: 1, Message: host.ErrUnavailable.Error() + " (" + err.Error() + ")"}
+	}
+	logRecord(env, cmdTray, "", "stopped", "")
+	return nil
+}
+
+// claim makes the file that says a Tray is starting; false when another holds a fresh one. The
+// release removes it.
+func claim(dirs platform.Dirs) (release func(), ok bool) {
+	dir := dirOf(dirs)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return func() {}, true // no claim possible: tray.json still decides
+	}
+	path := filepath.Join(dir, claimFile)
+	for range 2 {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			_ = f.Close()
+			return func() { _ = os.Remove(path) }, true
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return func() {}, true
+		}
+		info, err := os.Stat(path)
+		if err != nil || time.Since(info.ModTime()) < claimStale {
+			return nil, false
+		}
+		_ = os.Remove(path) // left by a Tray that died starting
+	}
+	return nil, false
+}
+
+// state is what the running Tray knows: the Sessions as last read, and what the menu shows.
+type state struct {
+	t    *Tray
+	env  cli.Env
+	quit func()
+	host host.Host
+	ctx  context.Context
+
+	mu        sync.Mutex
+	files     map[string]fileStamp // the Session files as last listed, by key
+	sessions  map[string]alert.Session
+	mute      alert.Mute
+	config    config.Config
+	confAt    fileStamp
+	view      View
+	flash     map[string]time.Time // rows showing "(can't bring forward)" until then
+	errText   string               // the menu header's error
+	errUntil  time.Time
+	ids       map[string]int // stable menu ids, by action name
+	actions   map[int]func()
+	shown     string // what the host shows, to tell a change
+	autostart bool
+}
+
+// fileStamp tells a file's change: its size and modification time.
+type fileStamp struct {
+	size int64
+	mod  time.Time
+}
+
+func newState(t *Tray, env cli.Env, quit func()) *state {
+	return &state{
+		t: t, env: env, quit: quit, ctx: context.Background(),
+		files: map[string]fileStamp{}, sessions: map[string]alert.Session{},
+		flash: map[string]time.Time{}, ids: map[string]int{}, actions: map[int]func(){},
+		config: env.Config,
+	}
+}
+
+// poll reads what changed (D4), drops the Sessions that ended (D6), and reports whether the
+// look changed.
+func (s *state) poll() bool {
+	dirs := s.env.Dirs
+	nowAt := s.env.Now()
+	dir := filepath.Join(dirs.State, "sessions")
+	entries, _ := os.ReadDir(dir)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	seen := map[string]bool{}
+	for _, e := range entries {
+		key, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok || !alert.IsSessionKey(key) {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		seen[key] = true
+		stamp := fileStamp{info.Size(), info.ModTime()}
+		if old, ok := s.files[key]; ok && old == stamp {
+			continue
+		}
+		s.files[key] = stamp
+		if session, ok := alert.ReadSession(dirs, key); ok {
+			s.sessions[key] = session
+		} else {
+			delete(s.sessions, key) // unreadable or of another schemaVersion: skipped, kept (EC-06)
+		}
+	}
+	for key := range s.files {
+		if !seen[key] {
+			delete(s.files, key)
+			delete(s.sessions, key)
+		}
+	}
+	// D6: the Sessions that ended.
+	for key, session := range s.sessions {
+		if ended(session, nowAt) {
+			_ = alert.RemoveSession(dirs, key)
+			delete(s.sessions, key)
+			delete(s.files, key)
+		}
+	}
+	s.mute = alert.ReadMute(dirs, nowAt)
+	if info, err := os.Stat(dirs.ConfigFile); err == nil {
+		if stamp := (fileStamp{info.Size(), info.ModTime()}); stamp != s.confAt {
+			s.confAt = stamp
+			s.config, _ = config.Load(dirs.ConfigFile)
+		}
+	}
+	s.autostart = autostartFor(s.t.deps.GOOS, s.env).exists()
+
+	list := make([]alert.Session, 0, len(s.sessions))
+	for _, session := range s.sessions {
+		list = append(list, session)
+	}
+	s.view = BuildView(list, s.mute, nowAt, s.t.deps.GOOS)
+	sig := s.signature(nowAt)
+	changed := sig != s.shown
+	s.shown = sig
+	return changed
+}
+
+// ended reports whether the Card drops s now (D6): Done and Error 30 min after their Event;
+// Running and Waiting when the Agent process is gone, or 12 h after their last Event.
+func ended(s alert.Session, at time.Time) bool {
+	age := at.Sub(s.Updated)
+	switch s.Event {
+	case alert.EventDone, alert.EventError:
+		return age >= doneFor
+	}
+	if age >= activeFor {
+		return true
+	}
+	agent := s.Focus.Agent
+	return agent.PID > 0 && !agent.Start.IsZero() && !alive(agent)
+}
+
+// signature is what the host shows, as text, to tell a change.
+func (s *state) signature(at time.Time) string {
+	var b strings.Builder
+	v := s.view
+	fmt.Fprintf(&b, "%s|%t|%s|%s|%v|%t|", v.Icon, v.Muted, v.Badge, v.Tooltip, v.More, s.autostart)
+	for _, rows := range [][]Row{v.Running, v.Waiting, v.Done} {
+		for _, r := range rows {
+			fmt.Fprintf(&b, "%s/%s/%s;", r.Key, r.label(), s.flashOf(r.Key, at))
+		}
+	}
+	if at.Before(s.errUntil) {
+		b.WriteString(s.errText)
+	}
+	fmt.Fprintf(&b, "|%v|%v", s.config.Sound, s.config.DesktopNotification)
+	for _, p := range s.config.Projects {
+		fmt.Fprintf(&b, "%s=%s;", p.Folder, p.Sound)
+	}
+	for _, p := range s.mute.Projects {
+		fmt.Fprintf(&b, "%s<%s;", p.Place, p.Until)
+	}
+	return b.String()
+}
+
+func (s *state) flashOf(key string, at time.Time) string {
+	if at.Before(s.flash[key]) {
+		return "(can't bring forward)"
+	}
+	return ""
+}
+
+// look is what the host shows now.
+func (s *state) look() host.Look {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.view
+	st, muted, badge := string(v.Icon), v.Muted, v.Badge
+	title := ""
+	if s.t.deps.GOOS == "darwin" {
+		title, badge = v.Badge, "" // on macOS the waiting count is the title (D12)
+	}
+	return host.Look{
+		Icon: func(size int) *image.NRGBA {
+			return icon.Image(st, muted, min(max(size, 8), 256), badge) // drawn in the size asked for
+		},
+		Title:   title,
+		Tooltip: v.Tooltip,
+		Menu:    s.menu(s.env.Now()),
+	}
+}
+
+// click runs the action of a menu item; the host calls it off its own thread.
+func (s *state) click(id int) {
+	s.mu.Lock()
+	action := s.actions[id]
+	s.mu.Unlock()
+	if action != nil {
+		action()
+	}
+	s.poll()
+	if s.host != nil {
+		s.host.Show(s.look())
+	}
+}
+
+// setError shows message in the menu header for 5 s.
+func (s *state) setError(message string) {
+	s.mu.Lock()
+	s.errText, s.errUntil = message, s.env.Now().Add(flashFor)
+	s.mu.Unlock()
+}
+
+// goTo is Go to for a row or a clicked notification (D7, D9).
+func (s *state) goTo(key string) {
+	session, ok := alert.ReadSession(s.env.Dirs, key)
+	if !ok {
+		logRecord(s.env, cmdTray, "", "error", CodeNotFound)
+		s.mu.Lock()
+		delete(s.sessions, key)
+		delete(s.files, key)
+		s.mu.Unlock()
+		return
+	}
+	r := s.t.deps.GoTo(s.ctx, s.env, session)
+	code := ""
+	if r.Level == LevelNone {
+		code = CodeGoNone
+		s.mu.Lock()
+		s.flash[key] = s.env.Now().Add(flashFor)
+		s.mu.Unlock()
+	}
+	logRecord(s.env, cmdTray, session.Agent, "go:"+string(r.Level), code)
+}

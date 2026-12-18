@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: MIT
+
+package tray
+
+import (
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/astro05/AgentBell/internal/alert"
+	"github.com/astro05/AgentBell/internal/config"
+	"github.com/astro05/AgentBell/internal/tray/host"
+)
+
+// The labels of the menu (§3.1 "Menu").
+const (
+	labelClearDone = "Clear done"
+	labelProjects  = "Projects"
+	labelMute30    = "Mute 30 min"
+	labelMute1h    = "Mute 1 hour"
+	labelMuteTmrw  = "Mute until tomorrow"
+	labelUnmute    = "Unmute"
+	labelSound     = "Sound"
+	labelSoundMenu = "Default Sound"
+	labelDefault   = "Default"
+	labelDesktop   = "Desktop notifications"
+	labelDoctor    = "Run doctor"
+	labelLogin     = "Start with login"
+	labelQuit      = "Quit"
+)
+
+// id is the stable menu id of an action: the same action keeps its id while the menu changes
+// around it, so a click always means what was shown.
+func (s *state) id(name string, action func()) int {
+	n, ok := s.ids[name]
+	if !ok {
+		n = len(s.ids) + 1
+		s.ids[name] = n
+	}
+	s.actions[n] = action
+	return n
+}
+
+// menu is the Card and the tray menu (D5), from the state as last polled. s.mu is held.
+func (s *state) menu(at time.Time) []host.Item {
+	v := s.view
+	sep := host.Item{Separator: true}
+	items := []host.Item{{Label: "AgentBell", Disabled: true}}
+	if v.Muted {
+		items = append(items, host.Item{Label: "🔕 muted until " + v.MutedUntil, Disabled: true})
+	}
+	if at.Before(s.errUntil) {
+		items = append(items, host.Item{Label: "✗ " + s.errText, Disabled: true})
+	}
+	items = append(items, sep)
+
+	groups := []struct {
+		name string
+		rows []Row
+		more int
+	}{{"Running", v.Running, v.More[0]}, {"Waiting", v.Waiting, v.More[1]}, {"Done", v.Done, v.More[2]}}
+	for _, g := range groups {
+		items = append(items, host.Item{Label: fmt.Sprintf("%s (%d)", g.name, len(g.rows)+g.more), Disabled: true})
+		for _, r := range g.rows {
+			label := r.label()
+			if f := s.flashOf(r.Key, at); f != "" {
+				label = strings.TrimSuffix(label, " "+r.Hint) + " " + f
+			}
+			key := r.Key
+			items = append(items, host.Item{ID: s.id("row:"+key, func() { s.goTo(key) }), Label: label})
+		}
+		if g.more > 0 {
+			items = append(items, host.Item{Label: fmt.Sprintf("… and %d more", g.more), Disabled: true})
+		}
+	}
+	items = append(items, host.Item{ID: s.id("clear-done", s.clearDone), Label: labelClearDone, Disabled: len(v.Done) == 0}, sep)
+
+	if projects := s.projectsMenu(at); len(projects) > 0 {
+		items = append(items, host.Item{Label: labelProjects, Children: projects}, sep)
+	}
+
+	items = append(items,
+		host.Item{ID: s.id("mute:30m", func() { s.muteFor("", "", alert.Mute30m) }), Label: labelMute30},
+		host.Item{ID: s.id("mute:1h", func() { s.muteFor("", "", alert.Mute1h) }), Label: labelMute1h},
+		host.Item{ID: s.id("mute:tomorrow", func() { s.muteFor("", "", alert.MuteTomorrow) }), Label: labelMuteTmrw},
+		host.Item{ID: s.id("unmute", func() { s.unmute("") }), Label: labelUnmute, Disabled: s.mute.Until.IsZero()},
+		sep,
+	)
+
+	c := s.config
+	items = append(items, host.Item{ID: s.id("sound.enabled", func() {
+		s.setting("sound.enabled", fmt.Sprint(!s.configNow().Sound.Enabled))
+	}), Label: labelSound, Checkable: true, Checked: c.Sound.Enabled})
+	var sounds []host.Item
+	for _, ref := range s.soundChoices(false) {
+		sounds = append(sounds, host.Item{
+			ID:    s.id("sound.default:"+ref, func() { s.setting("sound.default", ref) }),
+			Label: soundLabel(ref), Checkable: true, Checked: string(c.Sound.Default) == ref,
+		})
+	}
+	items = append(items,
+		host.Item{Label: labelSoundMenu, Children: sounds},
+		host.Item{ID: s.id("desktop", func() {
+			s.setting("desktopNotification.enabled", fmt.Sprint(!s.configNow().DesktopNotification.Enabled))
+		}), Label: labelDesktop, Checkable: true, Checked: c.DesktopNotification.Enabled},
+		sep,
+		host.Item{ID: s.id("doctor", s.runDoctor), Label: labelDoctor},
+		host.Item{ID: s.id("login", s.toggleLogin), Label: labelLogin, Checkable: true, Checked: s.autostart},
+		host.Item{ID: s.id("quit", s.quit), Label: labelQuit},
+	)
+	return items
+}
+
+// projectsMenu is a submenu per project of the listed Sessions, by place.
+func (s *state) projectsMenu(at time.Time) []host.Item {
+	type project struct{ name, place, folder string }
+	var list []project
+	for _, session := range s.sessions {
+		if session.Place == "" || slices.ContainsFunc(list, func(p project) bool { return p.place == session.Place }) {
+			continue
+		}
+		list = append(list, project{session.Project, session.Place, session.Folder})
+	}
+	slices.SortFunc(list, func(a, b project) int { return strings.Compare(a.name+a.place, b.name+b.place) })
+	var items []host.Item
+	for _, p := range list {
+		var until time.Time
+		for _, m := range s.mute.Projects {
+			if m.Place == p.place && at.Before(m.Until) {
+				until = m.Until
+			}
+		}
+		children := []host.Item{
+			{ID: s.id("project:"+p.place+":mute:30m", func() { s.muteFor(p.place, p.name, alert.Mute30m) }), Label: labelMute30},
+			{ID: s.id("project:"+p.place+":mute:1h", func() { s.muteFor(p.place, p.name, alert.Mute1h) }), Label: labelMute1h},
+			{ID: s.id("project:"+p.place+":mute:tomorrow", func() { s.muteFor(p.place, p.name, alert.MuteTomorrow) }), Label: labelMuteTmrw},
+			{ID: s.id("project:"+p.place+":unmute", func() { s.unmute(p.place) }), Label: labelUnmute, Disabled: until.IsZero()},
+		}
+		if !until.IsZero() {
+			children = append([]host.Item{{Label: "muted until " + alert.ClockTime(until, at), Checkable: true, Checked: true, Disabled: true}}, children...)
+		}
+		if p.folder != "" {
+			current, has := s.config.ProjectSound(p.folder)
+			sounds := []host.Item{{
+				ID:    s.id("project:"+p.place+":sound:default", func() { s.projectSound(p.folder, "") }),
+				Label: labelDefault, Checkable: true, Checked: !has,
+			}}
+			for _, ref := range s.soundChoices(true) {
+				sounds = append(sounds, host.Item{
+					ID:    s.id("project:"+p.place+":sound:"+ref, func() { s.projectSound(p.folder, ref) }),
+					Label: soundLabel(ref), Checkable: true, Checked: has && string(current) == ref,
+				})
+			}
+			children = append(children, host.Item{Separator: true}, host.Item{Label: labelSound, Children: sounds})
+		}
+		name := p.name
+		if !until.IsZero() {
+			name += " 🔕"
+		}
+		items = append(items, host.Item{Label: name, Children: children})
+	}
+	return items
+}
+
+// soundChoices are the Sounds a menu offers: chime, bell, and the user's own WAV files the
+// config names.
+func (s *state) soundChoices(withProjects bool) []string {
+	out := []string{"chime", "bell"}
+	add := func(ref string) {
+		if ref != "" && !slices.Contains(out, ref) {
+			out = append(out, ref)
+		}
+	}
+	c := s.config
+	add(string(c.Sound.Default))
+	if withProjects {
+		for _, r := range []*config.SoundRef{c.Sound.Done, c.Sound.Waiting, c.Sound.Error} {
+			if r != nil {
+				add(string(*r))
+			}
+		}
+		for _, p := range c.Projects {
+			add(string(p.Sound))
+		}
+	}
+	return out
+}
+
+// soundLabel is a Sound as the menu names it: a file by its name.
+func soundLabel(ref string) string {
+	if ref == "chime" || ref == "bell" {
+		return ref
+	}
+	return filepath.Base(ref)
+}
+
+// configNow reads the config file again: a click acts on what the file holds now.
+func (s *state) configNow() config.Config {
+	c, _ := config.Load(s.env.Dirs.ConfigFile)
+	return c
+}
+
+// setting is a quick setting through config.Set (D10).
+func (s *state) setting(key, value string) {
+	if err := config.Set(s.env.Dirs.ConfigFile, key, value); err != nil {
+		s.setError(err.Error())
+	}
+	s.mu.Lock()
+	s.confAt = fileStamp{}
+	s.mu.Unlock()
+}
+
+// projectSound sets or, with ref "", removes a project's Project Sound.
+func (s *state) projectSound(folder, ref string) {
+	var err error
+	if ref == "" {
+		err = config.UnsetProject(s.env.Dirs.ConfigFile, folder)
+	} else {
+		err = config.SetProject(s.env.Dirs.ConfigFile, folder, ref)
+	}
+	if err != nil {
+		s.setError(err.Error())
+	}
+	s.mu.Lock()
+	s.confAt = fileStamp{}
+	s.mu.Unlock()
+}
+
+// Seams for tests of the Mute clicks (AC-10).
+var (
+	setMute   = alert.SetMute
+	clearMute = alert.ClearMute
+)
+
+func (s *state) muteFor(place, project string, d alert.MuteFor) {
+	if err := setMute(s.env.Dirs, place, project, alert.MuteEnd(d, s.env.Now())); err != nil {
+		s.setError(err.Error())
+	}
+}
+
+func (s *state) unmute(place string) {
+	if err := clearMute(s.env.Dirs, place); err != nil {
+		s.setError(err.Error())
+	}
+}
+
+// clearDone deletes the Done and Error Sessions' files (D6).
+func (s *state) clearDone() {
+	s.mu.Lock()
+	var keys []string
+	for key, session := range s.sessions {
+		if session.Event == alert.EventDone || session.Event == alert.EventError {
+			keys = append(keys, key)
+		}
+	}
+	s.mu.Unlock()
+	for _, key := range keys {
+		_ = alert.RemoveSession(s.env.Dirs, key)
+	}
+}
+
+func (s *state) runDoctor() {
+	exe, err := s.t.deps.Exe()
+	if err == nil {
+		err = s.t.deps.Doctor(s.env, exe)
+	}
+	if err != nil {
+		s.setError(err.Error())
+	}
+}
+
+func (s *state) toggleLogin() {
+	entry := autostartFor(s.t.deps.GOOS, s.env)
+	var err error
+	if entry.exists() {
+		err = entry.remove()
+	} else {
+		var exe string
+		if exe, err = s.t.deps.Exe(); err == nil {
+			err = entry.set(exe)
+		}
+	}
+	if err != nil {
+		s.setError(autostartError(err).Error())
+	}
+}
