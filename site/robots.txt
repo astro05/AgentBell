@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://astro05.github.io/AgentBell/sitemap.xml

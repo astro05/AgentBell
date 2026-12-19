@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentBell: notifications for Claude Code, Codex and other AI coding agents</title>
+<meta name="description" content="Get a sound and a desktop notification when Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI and 12 more AI coding agents finish, need your input or hit an error. Free and open source, for Windows, macOS and Linux.">
+<link rel="canonical" href="https://astro05.github.io/AgentBell/">
+<meta name="theme-color" content="#1f2430">
+
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="AgentBell">
+<meta property="og:title" content="AgentBell: notifications for Claude Code, Codex and other AI coding agents">
+<meta property="og:description" content="A sound and a desktop notification when your AI coding agent finishes, needs you, or stops on an error. Windows, macOS, Linux.">
+<meta property="og:url" content="https://astro05.github.io/AgentBell/">
+<meta property="og:image" content="https://astro05.github.io/AgentBell/images/og.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="AgentBell: three desktop notifications, for done, needs your input and error">
+<meta name="twitter:card" content="summary_large_image">
+
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%94%94%3C/text%3E%3C/svg%3E">
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "AgentBell",
+  "description": "Plays a sound and shows a desktop notification when an AI coding agent such as Claude Code, Codex CLI, Gemini CLI or GitHub Copilot CLI finishes, needs your input, or stops on an error.",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Windows, macOS, Linux",
+  "url": "https://astro05.github.io/AgentBell/",
+  "downloadUrl": "https://github.com/astro05/AgentBell/releases/latest",
+  "codeRepository": "https://github.com/astro05/AgentBell",
+  "license": "https://opensource.org/licenses/MIT",
+  "image": "https://astro05.github.io/AgentBell/images/og.png",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+}
+</script>
+
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1f2430; --muted: #5b6270; --card: #f5f6f8; --border: #e2e5ea;
+    --accent: #c77d00; --code-bg: #1f2430; --code-fg: #e8eaf0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14171d; --fg: #e8eaf0; --muted: #a3a9b5; --card: #1d2129; --border: #2c313b; --accent: #f0a72a; --code-bg: #0c0e12; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main, header, footer { max-width: 920px; margin: 0 auto; padding: 0 20px; }
+  header { padding-top: 64px; text-align: center; }
+  h1 { font-size: 2.6rem; line-height: 1.15; margin: 0 0 12px; }
+  h1 .bell { display: block; font-size: 3rem; }
+  .lead { font-size: 1.2rem; color: var(--muted); max-width: 700px; margin: 0 auto 28px; }
+  h2 { font-size: 1.7rem; margin: 64px 0 16px; }
+  h3 { font-size: 1.1rem; margin: 28px 0 6px; }
+  a { color: var(--accent); }
+  .buttons { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+  .btn { display: inline-block; padding: 10px 20px; border-radius: 8px; font-weight: 600; text-decoration: none; border: 1px solid var(--border); color: var(--fg); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #14171d; }
+  .shots { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin: 40px 0 0; }
+  .shots img { width: 280px; max-width: 100%; height: auto; border-radius: 8px; }
+  .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; padding: 0; list-style: none; }
+  .features li { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; }
+  .features strong { display: block; margin-bottom: 4px; }
+  .install h3 { margin-top: 20px; }
+  .code { position: relative; }
+  pre { background: var(--code-bg); color: var(--code-fg); padding: 14px 16px; border-radius: 8px; overflow-x: auto; font: 14px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; margin: 0; }
+  .copy { position: absolute; top: 8px; right: 8px; font: 12px system-ui, sans-serif; padding: 4px 10px; border-radius: 6px; border: 1px solid #3a404c; background: #2a2f3a; color: #e8eaf0; cursor: pointer; }
+  code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .92em; }
+  :not(pre) > code { background: var(--card); border: 1px solid var(--border); padding: 1px 5px; border-radius: 4px; }
+  figure { margin: 24px 0; text-align: center; }
+  figure img { max-width: 100%; height: auto; border-radius: 8px; }
+  figcaption { color: var(--muted); font-size: .9rem; margin-top: 6px; }
+  .agents { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; list-style: none; }
+  .agents li { background: var(--card); border: 1px solid var(--border); border-radius: 999px; padding: 4px 14px; font-size: .95rem; }
+  footer { margin-top: 80px; padding-top: 24px; padding-bottom: 48px; border-top: 1px solid var(--border); color: var(--muted); font-size: .9rem; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1><span class="bell" aria-hidden="true">🔔</span>Notifications for Claude Code, Codex and other AI coding agents</h1>
+  <p class="lead">AgentBell plays a sound and shows a desktop notification when your AI coding agent <strong>finishes</strong>, <strong>needs your input</strong>, or <strong>stops on an error</strong>. One small, free program for Windows, macOS and Linux.</p>
+  <div class="buttons">
+    <a class="btn primary" href="#install">Install</a>
+    <a class="btn" href="https://github.com/astro05/AgentBell">View on GitHub</a>
+  </div>
+  <div class="shots">
+    <img src="images/notify-done.png" width="455" height="137" alt="Notification: Claude Code · my-app: finished. The agent finished its turn.">
+    <img src="images/notify-waiting.png" width="455" height="137" alt="Notification: Claude Code · my-app: needs your input. The agent is waiting for your input or permission.">
+    <img src="images/notify-error.png" width="455" height="137" alt="Notification: Claude Code · my-app: error. The agent stopped with an error.">
+  </div>
+</header>
+
+<main>
+
+<h2>Why AgentBell</h2>
+<ul class="features">
+  <li><strong>Three clear alerts</strong>Done, waiting and error, each with its own sound, so you know without looking.</li>
+  <li><strong>16 AI coding agents</strong><code>agentbell setup</code> finds them and adds a small hook; <code>agentbell uninstall</code> removes exactly that.</li>
+  <li><strong>A tray that shows them all</strong>Who is running, who waits for you, and one click to go there.</li>
+  <li><strong>Never slows your agent</strong>The hook returns in milliseconds.</li>
+  <li><strong>Light and private</strong>One file under 10 MB. No telemetry, no account.</li>
+  <li><strong>Any command too</strong><code>agentbell run -- npm test</code> alerts you when a build or test run ends.</li>
+</ul>
+
+<section class="install" id="install">
+<h2>Install</h2>
+<p>One command. Nothing to install first, and no admin rights. The installer then offers to run <code>agentbell setup</code>, which picks the agents it finds.</p>
+
+<h3>macOS and Linux</h3>
+<div class="code"><pre><code>curl -fsSL https://raw.githubusercontent.com/astro05/AgentBell/main/install/install.sh | sh</code></pre></div>
+
+<h3>Windows (PowerShell)</h3>
+<div class="code"><pre><code>irm https://raw.githubusercontent.com/astro05/AgentBell/main/install/install.ps1 | iex</code></pre></div>
+
+<p>Then run <code>agentbell test</code> to hear the sounds, and work as usual. More options, updates and uninstalling are in the <a href="https://github.com/astro05/AgentBell#install">README</a>.</p>
+
+<figure>
+  <img src="images/setup.png" alt="agentbell setup lists the supported agents, with the ones found on this machine ticked" width="1233" height="586" loading="lazy">
+  <figcaption><code>agentbell setup</code> ticks the agents it finds on your machine.</figcaption>
+</figure>
+</section>
+
+<h2 id="agents">Supported AI coding agents</h2>
+<ul class="agents">
+  <li>Claude Code</li><li>Codex CLI</li><li>Gemini CLI</li><li>Antigravity CLI</li><li>GitHub Copilot CLI</li><li>OpenCode</li><li>Grok Build</li><li>Qwen Code</li><li>Kimi Code CLI</li><li>Augment Auggie</li><li>Devin</li><li>Kiro</li><li>Mistral Vibe</li><li>Aider</li><li>Cline</li><li>Amp</li>
+</ul>
+<p>Anything else: <code>agentbell run -- &lt;command&gt;</code> alerts you when the command exits.</p>
+
+<h2 id="tray">See every agent at a glance</h2>
+<p><code>agentbell tray</code> puts a bell in the Windows taskbar, the macOS menu bar or the Linux panel. It shows your agents as <strong>running</strong>, <strong>waiting</strong> for you, or <strong>done</strong>. Click one to bring its terminal tab or editor window forward.</p>
+<figure>
+  <img src="images/tray-menu.png" alt="The tray menu: AgentBell · 1 running · 1 waiting; Codex CLI · api-server waiting, Claude Code · my-app running, Gemini CLI · docs-site done; Clear done, Mute, Projects, Settings and Quit" width="494" height="279" loading="lazy">
+</figure>
+
+<h2 id="faq">FAQ</h2>
+
+<h3>How do I get a notification when Claude Code finishes?</h3>
+<p><a href="#install">Install AgentBell</a>, then run <code>agentbell setup</code> and keep <strong>Claude Code</strong> ticked. AgentBell adds a small hook to Claude Code's settings, and from then on you hear a sound and see a desktop notification each time Claude Code finishes its turn. <code>agentbell test</code> lets you hear it right away.</p>
+
+<h3>Can it tell me when Claude Code is waiting for permission or input?</h3>
+<p>Yes. AgentBell has three alerts, each with its own sound: <strong>done</strong> when the agent finishes, <strong>waiting</strong> when it needs your input or permission, and <strong>error</strong> when it stops on an error. So you can leave a long task running and come back only when it needs you.</p>
+
+<h3>Does it work with Codex CLI, Gemini CLI, GitHub Copilot CLI and other agents?</h3>
+<p>Yes, AgentBell works with <a href="#agents">16 AI coding agents</a>, and <code>agentbell setup</code> finds the ones on your machine. For any other tool, <code>agentbell run -- &lt;command&gt;</code> alerts you when the command exits.</p>
+
+<h3>Can I get an alert when any long command is done, like a build or tests?</h3>
+<p>Yes: put <code>agentbell run --</code> in front of it, for example <code>agentbell run -- npm test</code>. You get the alert when the command exits.</p>
+
+<h3>Does it work in the VS Code terminal and in WSL?</h3>
+<p>Yes. In VS Code, the tray can bring forward the exact terminal tab or Claude Code session (turn on tray › Settings › VS Code terminal tabs). In WSL, the alerts play and show on the Windows desktop.</p>
+
+<h3>Can I change or mute the sound?</h3>
+<p>Yes. From the tray menu you can mute for a while, mute one project, give a project its own sound, or pick the default sound. <code>agentbell test --sound ping</code> plays one sound so you can choose.</p>
+
+<h3>Does it slow down my agent or send my data anywhere?</h3>
+<p>No. The hook returns in milliseconds, AgentBell has no telemetry and no account, and it is a single program under 10 MB.</p>
+
+<h3>Is it free?</h3>
+<p>Yes. AgentBell is open source under the <a href="https://github.com/astro05/AgentBell/blob/main/LICENSE">MIT license</a>.</p>
+
+</main>
+
+<footer>
+  <p><a href="https://github.com/astro05/AgentBell">AgentBell on GitHub</a> · <a href="https://github.com/astro05/AgentBell/releases/latest">Latest release</a> · MIT license</p>
+  <p>AgentBell is an independent project. Agent names are trademarks of their owners and are used only to say which tools it works with.</p>
+</footer>
+
+<script>
+  document.querySelectorAll('.code').forEach(function (box) {
+    var button = document.createElement('button');
+    button.className = 'copy';
+    button.type = 'button';
+    button.textContent = 'Copy';
+    button.addEventListener('click', function () {
+      navigator.clipboard.writeText(box.querySelector('code').textContent).then(function () {
+        button.textContent = 'Copied';
+        setTimeout(function () { button.textContent = 'Copy'; }, 1500);
+      });
+    });
+    box.appendChild(button);
+  });
+</script>
+</body>
+</html>
