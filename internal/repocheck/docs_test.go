@@ -68,8 +68,8 @@ func TestDocs(t *testing.T) {
 		}
 	})
 
-	t.Run("SPEC-Distribution-001-AC-47 the first setup's defaults: README Quick start says so, and the v1.3.0 notes say how to keep each off", func(t *testing.T) {
-		if m := lacking(readme["Quick start"], "desktop notifications and the tray", "`n`"); len(m) > 0 {
+	t.Run("SPEC-Distribution-001-AC-47 the first setup's defaults: README Quick start says so, and the v1.3.0 notes say how to turn each off", func(t *testing.T) {
+		if m := lacking(readme["Quick start"], "desktop notifications and the tray"); len(m) > 0 {
 			t.Errorf("README.md Quick start lacks %q", m)
 		}
 		if m := lacking(readFile(t, ".github/release-notes/v1.3.0.md"), "`agentbell setup`", "desktop notifications", "tray", "desktopNotification.enabled false", "agentbell tray --autostart off", "Nothing changes"); len(m) > 0 {

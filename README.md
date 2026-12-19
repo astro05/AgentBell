@@ -77,7 +77,7 @@ The script downloads the right build, checks its checksum and puts `agentbell` o
 
 ## Quick start
 
-**1. Pick your agents.** The installer offers to run `agentbell setup`, which ticks the agents it finds. The first time, it also turns on desktop notifications and the tray; press Enter for yes, or type `n` to keep either off:
+**1. Pick your agents.** The installer offers to run `agentbell setup`, which ticks the agents it finds. The first time, it also turns on desktop notifications and the tray:
 
 <p align="center">
   <img src="docs/images/setup.png" alt="agentbell setup lists the supported agents, with the ones found on this machine ticked" width="720">

@@ -17,7 +17,7 @@ func TestFirstSetup(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := m.run(t, "setup", "--agents", "fake-json", "--yes")
-		want := "✓ Desktop notifications are on.\n✓ The AgentBell tray is running, and starts when you sign in.\n"
+		want := "✓ Desktop notifications are on (to turn them off: agentbell config set desktopNotification.enabled false).\n✓ The AgentBell tray is running, and starts when you sign in (to stop that: agentbell tray --autostart off).\n"
 		if got.code != 0 || got.stderr != "" || !strings.HasSuffix(got.stdout, want) {
 			t.Errorf("first setup: exit %d, stderr %q, stdout\n%s\nwant it to end with\n%s", got.code, got.stderr, got.stdout, want)
 		}

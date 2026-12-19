@@ -23,10 +23,10 @@ var ErrNoTray = errors.New("there is no system tray on this desktop")
 const keyDesktopOn = "desktopNotification.enabled"
 
 // firstSetup turns on Desktop notifications and the Tray at the First setup: a setup that finds no
-// config file (REQ-Setup-001 D1). It asks first, Enter being yes; --yes, or no terminal to ask
-// on, is yes to both (D2). Each answer is written, so later setups don't ask again. With --json
-// it prints nothing. It fails only when the person cancels at a question.
-func (s *Setup) firstSetup(ctx context.Context, env cli.Env, yes, asJSON bool) error {
+// config file (REQ-Setup-001 D1). It asks nothing: both are on by default (D2). Writing the config
+// file means later setups leave both as the user has them. With --json it prints nothing. It fails
+// only when the run is cancelled.
+func (s *Setup) firstSetup(ctx context.Context, env cli.Env, asJSON bool) error {
 	if _, err := os.Stat(env.Dirs.ConfigFile); !errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -34,37 +34,14 @@ func (s *Setup) firstSetup(ctx context.Context, env cli.Env, yes, asJSON bool) e
 	if asJSON {
 		out = io.Discard
 	}
-	ask := func(question string) (bool, error) {
-		if yes {
-			return true, nil
-		}
-		return env.Ask(question)
-	}
 
-	on, err := ask("Show a desktop notification too, when an agent finishes or needs you?")
-	if err != nil {
-		return err
-	}
-	value := "false"
-	if on {
-		value = "true"
-	}
-	if err := config.Set(env.Dirs.ConfigFile, keyDesktopOn, value); err != nil {
+	if err := config.Set(env.Dirs.ConfigFile, keyDesktopOn, "true"); err != nil {
 		fmt.Fprintf(env.Stderr, "agentbell: warning: desktop notifications can't be turned on: %v\n", err)
-	} else if on {
-		fmt.Fprintln(out, st.Mark(ui.MarkOK)+" Desktop notifications are on.")
 	} else {
-		fmt.Fprintln(out, st.Mark(ui.MarkInfo)+" Desktop notifications are off; turn them on with: agentbell config set "+keyDesktopOn+" true")
+		fmt.Fprintln(out, st.Mark(ui.MarkOK)+" Desktop notifications are on (to turn them off: agentbell config set "+keyDesktopOn+" false).")
 	}
 
 	if s.deps.TurnOnTray == nil {
-		return nil
-	}
-	if on, err = ask("Show AgentBell in the system tray, and start it when you sign in?"); err != nil {
-		return err
-	}
-	if !on {
-		fmt.Fprintln(out, st.Mark(ui.MarkInfo)+" The AgentBell tray is off; start it with: agentbell tray")
 		return nil
 	}
 	switch err := s.deps.TurnOnTray(ctx, env); {
@@ -75,7 +52,7 @@ func (s *Setup) firstSetup(ctx context.Context, env cli.Env, yes, asJSON bool) e
 	case err != nil:
 		fmt.Fprintf(env.Stderr, "agentbell: warning: the AgentBell tray can't be turned on: %v\n", err)
 	default:
-		fmt.Fprintln(out, st.Mark(ui.MarkOK)+" The AgentBell tray is running, and starts when you sign in.")
+		fmt.Fprintln(out, st.Mark(ui.MarkOK)+" The AgentBell tray is running, and starts when you sign in (to stop that: agentbell tray --autostart off).")
 	}
 	return nil
 }
