@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -25,6 +26,8 @@ var (
 	pGetDpiForWindow            = user32.NewProc("GetDpiForWindow")
 	pShowWindow                 = user32.NewProc("ShowWindow")
 	pSetTimer                   = user32.NewProc("SetTimer")
+	pKillTimer                  = user32.NewProc("KillTimer")
+	pSystemParametersInfo       = user32.NewProc("SystemParametersInfoW")
 	pUpdateLayeredWindow        = user32.NewProc("UpdateLayeredWindow")
 	pTrackMouseEvent            = user32.NewProc("TrackMouseEvent")
 	pGetDC                      = user32.NewProc("GetDC")
@@ -69,6 +72,9 @@ const (
 	acSrcAlpha      = 0x01
 	monitorNearest  = 2
 	stripTimer      = 1
+	revealTimer     = 2      // a frame of the reveal (D16)
+	revealFrame     = 10     // ms between the reveal's frames: Windows rounds it up to its tick
+	spiGetAnim      = 0x1042 // SPI_GETCLIENTAREAANIMATION
 	fwSemibold      = 600
 	fwNormal        = 400
 	quality         = 4 // ANTIALIASED_QUALITY: grey edges, which make an alpha mask
@@ -121,6 +127,12 @@ type strip struct {
 	visible bool
 	drawn   string // what is drawn, to skip a redraw that changes nothing
 	img     *image.NRGBA
+	onTB    bool      // the taskbar was on its monitor at the last update
+	reveal  time.Time // when the strip began to slide in; zero when it isn't
+	btnList box       // the task list the cached button edge was read for
+	btnR    int       // the rightmost task button's right edge (Windows 10), read through MSAA
+	btnOK   bool
+	btnAt   time.Time
 }
 
 var (
@@ -188,7 +200,7 @@ func (s *strip) destroy() {
 	if s.hwnd != 0 {
 		_, _, _ = pDestroyWindow.Call(uintptr(s.hwnd))
 	}
-	s.hwnd, s.owner, s.visible = 0, 0, false
+	s.hwnd, s.owner, s.visible, s.onTB, s.reveal, s.btnAt = 0, 0, false, false, time.Time{}, time.Time{}
 }
 
 // update places and draws the strip where the taskbar is now, or hides it (D16): no taskbar,
@@ -203,10 +215,21 @@ func (s *strip) update() {
 		return
 	}
 	tb := windowBox(taskbar)
-	if !stripVisibleOnMonitor(tb, monitorBox(taskbar)) {
+	mon := monitorBox(taskbar)
+	if !stripVisibleOnMonitor(tb, mon) {
+		s.onTB = false
+		s.endReveal()
 		s.hide()
 		return
 	}
+	// Windows 11's auto-hide moves the taskbar onto the screen in one step, then slides its
+	// content in: the strip slides in with it. Windows 10 slides the window itself, and the strip
+	// follows each move.
+	if !s.onTB && inside(tb, mon) && animations() {
+		s.reveal = time.Now()
+		_, _, _ = pSetTimer.Call(uintptr(s.hwnd), revealTimer, revealFrame, 0)
+	}
+	s.onTB = true
 	// An auto-hidden taskbar only slides onto the monitor when the user reveals it, so show the
 	// strip immediately even if a fullscreen window (such as RDP) still holds foreground.
 	if !taskbarAutoHidden() && fullScreenInFront(taskbar) {
@@ -234,7 +257,7 @@ func (s *strip) update() {
 	if tasks.w() > 0 && tasks.R >= notify.L-margin {
 		// On Windows 10 MSTaskListWClass spans the whole gap up to TrayNotifyWnd; read the
 		// rightmost visible task button via MSAA so the strip can sit in the empty space.
-		if r, ok := rightmostTaskButton(taskList); ok {
+		if r, ok := s.taskButtonEdge(taskList, tasks); ok {
 			tasks.R = r
 		}
 	}
@@ -249,7 +272,18 @@ func (s *strip) update() {
 			return
 		}
 	}
-	layered(s.hwnd, img, x, y)
+	p := 1.0
+	if !s.reveal.IsZero() {
+		if p = float64(time.Since(s.reveal)) / float64(revealTime); p >= 1 {
+			s.endReveal()
+		}
+	}
+	r, srcY, alpha, ok := stripFrame(x, y, img.Bounds().Dx(), img.Bounds().Dy(), mon, tb.h(), tb.T+tb.h()/2 > mon.T+mon.h()/2, p)
+	if !ok {
+		s.hide()
+		return
+	}
+	layered(s.hwnd, img, r, srcY, alpha)
 	if !s.visible {
 		_, _, _ = pShowWindow.Call(uintptr(s.hwnd), swShowNA)
 		s.visible = true
@@ -281,6 +315,40 @@ func boolByte(v bool) byte {
 	return 0
 }
 
+// endReveal stops the reveal's frames.
+func (s *strip) endReveal() {
+	if !s.reveal.IsZero() {
+		_, _, _ = pKillTimer.Call(uintptr(s.hwnd), revealTimer)
+		s.reveal = time.Time{}
+	}
+}
+
+// taskButtonEdge is rightmostTaskButton, read again only when the task list changed size or a
+// second has passed: MSAA asks Explorer, and Windows 10's sliding taskbar moves every frame.
+func (s *strip) taskButtonEdge(taskList uintptr, tasks box) (int, bool) {
+	key := box{tasks.L, 0, tasks.R, tasks.h()}
+	if key != s.btnList || time.Since(s.btnAt) > time.Second {
+		s.btnR, s.btnOK = rightmostTaskButton(taskList)
+		s.btnList, s.btnAt = key, time.Now()
+	}
+	return s.btnR, s.btnOK
+}
+
+// animations reports whether Windows animates its controls (Settings › Accessibility › Visual
+// effects › Animation effects): without them the taskbar appears at once, and so does the strip.
+func animations() bool {
+	var on int32 = 1
+	if r, _, _ := pSystemParametersInfo.Call(spiGetAnim, 0, uintptr(unsafe.Pointer(&on)), 0); r == 0 {
+		return true
+	}
+	return on != 0
+}
+
+// inside reports whether b lies wholly within outer.
+func inside(b, outer box) bool {
+	return b.L >= outer.L && b.T >= outer.T && b.R <= outer.R && b.B <= outer.B
+}
+
 func (s *strip) hide() {
 	if s.visible {
 		_, _, _ = pShowWindow.Call(uintptr(s.hwnd), swHide)
@@ -310,9 +378,9 @@ func (s *strip) mouse(h *winHost, message uintptr) bool {
 	return true
 }
 
-// layered shows img as the window's pixels at (x, y): premultiplied BGRA, blended by alpha.
-func layered(hwnd windows.HWND, img *image.NRGBA, x, y int) {
-	w, hgt := img.Bounds().Dx(), img.Bounds().Dy()
+// layered shows img's rows from srcY as the window's pixels in r, at opacity alpha: premultiplied
+// BGRA, blended by per-pixel alpha.
+func layered(hwnd windows.HWND, img *image.NRGBA, r box, srcY int, alpha byte) {
 	screen, _, _ := pGetDC.Call(0)
 	defer func() { _, _, _ = pReleaseDC.Call(0, screen) }()
 	dc, _, _ := pCreateCompatibleDC.Call(screen)
@@ -327,10 +395,10 @@ func layered(hwnd windows.HWND, img *image.NRGBA, x, y int) {
 	defer func() { _, _, _ = pDeleteObject.Call(bmp) }()
 	old, _, _ := pSelectObject.Call(dc, bmp)
 	defer func() { _, _, _ = pSelectObject.Call(dc, old) }()
-	pos := point{int32(x), int32(y)}
-	size := sizeW{int32(w), int32(hgt)}
-	src := point{}
-	blend := blendFunction{Alpha: 255, Format: acSrcAlpha}
+	pos := point{int32(r.L), int32(r.T)}
+	size := sizeW{int32(r.w()), int32(r.h())}
+	src := point{0, int32(srcY)}
+	blend := blendFunction{Alpha: alpha, Format: acSrcAlpha}
 	_, _, _ = pUpdateLayeredWindow.Call(uintptr(hwnd), screen, uintptr(unsafe.Pointer(&pos)), uintptr(unsafe.Pointer(&size)),
 		dc, uintptr(unsafe.Pointer(&src)), 0, uintptr(unsafe.Pointer(&blend)), ulwAlpha)
 }
