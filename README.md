@@ -1,7 +1,8 @@
 <h1 align="center">🔔 AgentBell</h1>
 
 <p align="center">
-  <strong>Never miss the moment your AI coding agent is done, or waiting for you.</strong>
+  <strong>Desktop notifications and sounds for Claude Code, Codex, Gemini CLI, Copilot CLI and other AI coding agents.</strong><br>
+  Never miss the moment your agent is done, or waiting for you.
 </p>
 
 <p align="center">
@@ -26,7 +27,7 @@
   <img src="docs/images/notify-error.png" alt="Notification: Claude Code · my-app: error. The agent stopped with an error." width="32%">
 </p>
 
-AgentBell plays a sound and shows a desktop notification when your AI coding agent **finishes**, **needs you**, or **stops on an error**. One small program for Windows, macOS and Linux that works with the agents you already use.
+AgentBell plays a sound and shows a desktop notification when your AI coding agent (Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI and [12 more](#agents)) **finishes**, **needs you**, or **stops on an error**. One small program for Windows, macOS and Linux that works with the agents you already use.
 
 ## Why AgentBell
 
