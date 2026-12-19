@@ -16,7 +16,8 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#tray">Tray</a> ·
   <a href="#agents">Agents</a> ·
-  <a href="#troubleshooting">Troubleshooting</a>
+  <a href="#troubleshooting">Troubleshooting</a> ·
+  <a href="#faq">FAQ</a>
 </p>
 
 <p align="center">
@@ -236,6 +237,44 @@ gh attestation verify agentbell_linux_amd64.tar.gz --repo astro05/AgentBell
 ## Platforms
 
 Windows 10 and 11, macOS, and Linux (PipeWire, PulseAudio or ALSA; X11 or Wayland), on x64 and arm64. WSL works too.
+
+## FAQ
+
+### How do I get a notification when Claude Code finishes?
+
+[Install AgentBell](#install), then run `agentbell setup` and keep **Claude Code** ticked. AgentBell adds a small hook to Claude Code's settings, and from then on you hear a sound and see a desktop notification each time Claude Code finishes its turn. `agentbell test` lets you hear it right away.
+
+### Can it tell me when Claude Code is waiting for permission or input?
+
+Yes. AgentBell has three alerts, each with its own sound: **done** when the agent finishes, **waiting** when it needs your input or permission, and **error** when it stops on an error. So you can leave a long task running and come back only when it needs you.
+
+### Does it work with Codex CLI, Gemini CLI, GitHub Copilot CLI and other agents?
+
+Yes, AgentBell works with 16 AI coding agents: Claude Code, Codex CLI, Gemini CLI, Antigravity CLI, GitHub Copilot CLI, OpenCode, Grok Build, Qwen Code, Kimi Code CLI, Augment Auggie, Devin, Kiro, Mistral Vibe, Aider, Cline and Amp. `agentbell setup` finds the ones on your machine. For any other tool, `agentbell run -- <command>` alerts you when the command exits.
+
+### Can I get an alert when any long command is done, like a build or tests?
+
+Yes: put `agentbell run --` in front of it, for example `agentbell run -- npm test`. You get the alert when the command exits.
+
+### How do I see which agents are running or waiting for me?
+
+Run `agentbell tray`. A bell in the Windows taskbar, macOS menu bar or Linux panel shows each agent as running, waiting or done. Click it and pick an agent to bring its terminal tab or editor window forward.
+
+### Does it work in the VS Code terminal and in WSL?
+
+Yes. In VS Code, the tray can bring forward the exact terminal tab or Claude Code session (turn on tray › Settings › VS Code terminal tabs). In WSL, the alerts play and show on the Windows desktop.
+
+### Can I change or mute the sound?
+
+Yes. From the tray menu you can mute for a while, mute one project, give a project its own sound, or pick the default sound. `agentbell test --sound ping` plays one sound so you can choose.
+
+### Does it slow down my agent or send my data anywhere?
+
+No. The hook returns in milliseconds, AgentBell has no telemetry and no account, and it is a single program under 10 MB.
+
+### How do I remove it?
+
+`agentbell uninstall` removes exactly the hooks it added. To remove the whole program, see [Uninstall](#uninstall).
 
 ## License
 
