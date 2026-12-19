@@ -62,6 +62,7 @@ type machine struct {
 	home    string
 	environ []string
 	record  string // what the test build did outside HOME, a line each
+	config  string // the config file (AGENTBELL_CONFIG)
 }
 
 // The fake Agents most tests use.
@@ -82,8 +83,12 @@ func newMachine(t *testing.T, fakes []*setuptest.Fake, absent ...string) machine
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := machine{home: home, record: filepath.Join(t.TempDir(), "record")}
-	m.environ = with(isolatedEnv(home), map[string]string{fakeAgentsVar: string(list), fakeRecordVar: m.record})
+	m := machine{home: home, record: filepath.Join(t.TempDir(), "record"), config: filepath.Join(t.TempDir(), "config.json")}
+	// A config file: setup on this machine is not the First setup, unless a test removes it.
+	if err := os.WriteFile(m.config, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.environ = with(isolatedEnv(home), map[string]string{fakeAgentsVar: string(list), fakeRecordVar: m.record, configVar: m.config})
 	for _, f := range fakes {
 		gone := false
 		for _, id := range absent {

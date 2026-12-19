@@ -49,7 +49,7 @@ func TestDocs(t *testing.T) {
 	readme := readDoc(t, "README.md")
 
 	t.Run("SPEC-Distribution-001-AC-44 README has Tray, Uninstall says the tray closes, Update says how to go back; the first tray release says so too", func(t *testing.T) {
-		if m := lacking(readme["Tray"], "agentbell tray", "opt-in", "--autostart on", "--stop", "Go to", "VS Code", "Windows Terminal", "GNOME on Wayland", "macOS", "Automation"); len(m) > 0 {
+		if m := lacking(readme["Tray"], "agentbell tray", "agentbell setup", "--autostart off", "--autostart on", "--stop", "Go to", "VS Code", "Windows Terminal", "GNOME on Wayland", "macOS", "Automation"); len(m) > 0 {
 			t.Errorf("README.md Tray lacks %q", m)
 		}
 		if m := lacking(readme["Uninstall"], "closes the tray"); len(m) > 0 {
@@ -65,6 +65,15 @@ func TestDocs(t *testing.T) {
 		}
 		if m := lacking(readFile(t, ".github/workflows/release.yml"), `header=".github/release-notes/${TAG%%-*}.md"`, `cat "$header"`, "cat dist/CHANGELOG.md", "--notes-file"); len(m) > 0 {
 			t.Errorf("release.yml doesn't put the release's header above the changelog: lacks %q", m)
+		}
+	})
+
+	t.Run("SPEC-Distribution-001-AC-47 the first setup's defaults: README Quick start says so, and the v1.3.0 notes say how to keep each off", func(t *testing.T) {
+		if m := lacking(readme["Quick start"], "desktop notifications and the tray", "`n`"); len(m) > 0 {
+			t.Errorf("README.md Quick start lacks %q", m)
+		}
+		if m := lacking(readFile(t, ".github/release-notes/v1.3.0.md"), "`agentbell setup`", "desktop notifications", "tray", "desktopNotification.enabled false", "agentbell tray --autostart off", "Nothing changes"); len(m) > 0 {
+			t.Errorf(".github/release-notes/v1.3.0.md lacks %q", m)
 		}
 	})
 

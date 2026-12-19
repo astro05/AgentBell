@@ -408,12 +408,13 @@ func TestSetup(t *testing.T) {
 	t.Run("SPEC-Setup-001-AC-25 uninstall keeps AgentBell's own files, and --purge deletes them", func(t *testing.T) {
 		one, two := fakeJSON(), fakeTOML()
 		m := newMachine(t, []*setuptest.Fake{one, two})
+		m.environ = with(m.environ, map[string]string{configVar: ""}) // the config file where it is by default
 		writeFile(t, m.path(one.File), userSettings)
+		config, state, cache := ownFiles(m.home)
+		writeFile(t, config, "{\n  \"cooldownSeconds\": 5\n}\n") // so not the First setup
 		if got := m.run(t, "setup", "--all", "--yes"); got.code != 0 {
 			t.Fatalf("setup: exit %d, stderr %q", got.code, got.stderr)
 		}
-		config, state, cache := ownFiles(m.home)
-		writeFile(t, config, "{\n  \"cooldownSeconds\": 5\n}\n")
 		writeFile(t, filepath.Join(cache, "sounds", "done.wav"), "RIFF")
 		if readFile(t, filepath.Join(state, "agentbell.log")) == "" {
 			t.Fatal("setup left no log")

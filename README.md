@@ -25,7 +25,7 @@
   <img src="docs/images/notify-error.png" alt="Notification: Claude Code · my-app: error. The agent stopped with an error." width="32%">
 </p>
 
-AgentBell plays a sound, and can show a desktop notification, when your AI coding agent **finishes**, **needs you**, or **stops on an error**. One small program for Windows, macOS and Linux that works with the agents you already use.
+AgentBell plays a sound and shows a desktop notification when your AI coding agent **finishes**, **needs you**, or **stops on an error**. One small program for Windows, macOS and Linux that works with the agents you already use.
 
 ## Why AgentBell
 
@@ -77,7 +77,7 @@ The script downloads the right build, checks its checksum and puts `agentbell` o
 
 ## Quick start
 
-**1. Pick your agents.** The installer offers to run `agentbell setup`, which ticks the agents it finds:
+**1. Pick your agents.** The installer offers to run `agentbell setup`, which ticks the agents it finds. The first time, it also turns on desktop notifications and the tray; press Enter for yes, or type `n` to keep either off:
 
 <p align="center">
   <img src="docs/images/setup.png" alt="agentbell setup lists the supported agents, with the ones found on this machine ticked" width="720">
@@ -119,7 +119,7 @@ A bell in the taskbar (Windows), the menu bar (macOS) or the panel (Linux) that 
   <img src="docs/images/tray-taskbar.png" alt="Windows taskbar showing Agents: 1 running in green, 0 waiting in amber, 1 done in grey, next to the AgentBell bell with a green dot" width="375">
 </p>
 
-- **It is opt-in:** nothing runs until you start it. `agentbell tray --autostart on` starts it when you sign in; `agentbell tray --stop` closes it.
+- **On from the first setup:** `agentbell setup` starts it and has it start when you sign in. Untick *Start with login* in its menu, or run `agentbell tray --autostart off`, to stop that; `agentbell tray --stop` closes it, and `agentbell tray` starts it again (`--autostart on` brings back the start at sign-in).
 - **Click it** for a list of your agents, those waiting first. Pick one and **Go to** brings it forward.
 - **From the menu:** mute for a while, mute a project or give it its own sound, pick the default sound, connect more agents, update, or run `agentbell doctor`.
 

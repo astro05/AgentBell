@@ -27,6 +27,10 @@ type Deps struct {
 	// before it deletes any folder (D26). nil: nothing to do.
 	StopTray        func(ctx context.Context, env cli.Env) error
 	RemoveAutostart func(env cli.Env) error
+	// TurnOnTray turns the Tray on at the First setup (SPEC-Tray-001 TurnOn): its entry that starts
+	// it at sign-in, and the Tray started; ErrNoTray when this desktop has no tray. nil: setup
+	// doesn't offer the Tray (REQ-Setup-001 D3, D4).
+	TurnOnTray func(ctx context.Context, env cli.Env) error
 	// Dispatch is Alerter.Dispatch: how the Wrapper gives its Alert (D12).
 	Dispatch func(ctx context.Context, env cli.Env, r alert.Request) alert.Outcome
 }

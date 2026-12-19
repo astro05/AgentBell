@@ -19,6 +19,7 @@ import (
 	"github.com/astro05/AgentBell/internal/cli"
 	"github.com/astro05/AgentBell/internal/setup"
 	"github.com/astro05/AgentBell/internal/setup/setuptest"
+	"github.com/astro05/AgentBell/internal/tray"
 )
 
 // The variables of the test build. Not AGENTBELL_*: those are the user's settings.
@@ -30,6 +31,8 @@ const (
 	// fakeRunningVar is what Dispatch does with a running Request: "fail" records it and fails,
 	// "block" waits 5 s first; unset: records it.
 	fakeRunningVar = "E2EFAKE_RUNNING"
+	// fakeTrayVar "none" makes the First setup's Tray find no tray on the desktop.
+	fakeTrayVar = "E2EFAKE_TRAY"
 )
 
 // agents returns the fake Agents the test asked for.
@@ -54,6 +57,20 @@ func removeAppRegistration() error { return record("RemoveAppRegistration") }
 func stopTray(context.Context, cli.Env) error { return record("StopTray") }
 
 func removeAutostart(cli.Env) error { return record("RemoveAutostart") }
+
+// turnOnTray records that the First setup turned the Tray on, and starts none; with
+// E2EFAKE_TRAY=none it answers that this desktop has no tray.
+func turnOnTray(*tray.Tray) func(context.Context, cli.Env) error {
+	return func(context.Context, cli.Env) error {
+		if err := record("TurnOnTray"); err != nil {
+			return err
+		}
+		if os.Getenv(fakeTrayVar) == "none" {
+			return setup.ErrNoTray
+		}
+		return nil
+	}
+}
 
 // dispatcher records each Request the Wrapper gives, and gives no Alert.
 func dispatcher(*alert.Alerter) func(context.Context, cli.Env, alert.Request) alert.Outcome {

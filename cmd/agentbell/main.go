@@ -48,6 +48,7 @@ func main() {
 		mappers[i] = in
 	}
 	alerter := alert.New(alert.Deps{Mappers: mappers, Players: players, Notifiers: notifiers, Host: host})
+	tr := tray.New(tray.Deps{})
 	installer := setup.New(setup.Deps{
 		Integrations:          known,
 		System:                system,
@@ -55,9 +56,9 @@ func main() {
 		RemoveAppRegistration: removeAppRegistration,
 		StopTray:              stopTray,
 		RemoveAutostart:       removeAutostart,
+		TurnOnTray:            turnOnTray(tr),
 		Dispatch:              dispatcher(alerter),
 	})
-	tr := tray.New(tray.Deps{})
 	commands := append(alerter.Commands(), installer.Commands()...)
 	commands = append(commands, tr.Commands()...)
 	commands = append(commands, cli.Doctor(alerter.DoctorSection, installer.DoctorSection, tr.DoctorSection), update.Command(update.Deps{

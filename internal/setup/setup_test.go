@@ -283,7 +283,7 @@ func TestSetup(t *testing.T) {
 		for i := range outputs {
 			both.Go(func() {
 				cmd := exec.CommandContext(ctx, os.Args[0])
-				cmd.Env = append(os.Environ(), helperVar+"=setup", homeVar+"="+b.home, meetVar+"="+meet)
+				cmd.Env = append(os.Environ(), helperVar+"=setup", homeVar+"="+b.home, meetVar+"="+meet, configVar+"="+b.config)
 				out, err := cmd.Output()
 				if err != nil {
 					t.Errorf("setup %d: %v", i+1, err)

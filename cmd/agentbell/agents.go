@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/astro05/AgentBell/internal/alert"
@@ -13,6 +14,7 @@ import (
 	"github.com/astro05/AgentBell/internal/integrations"
 	"github.com/astro05/AgentBell/internal/setup"
 	"github.com/astro05/AgentBell/internal/tray"
+	trayhost "github.com/astro05/AgentBell/internal/tray/host"
 )
 
 // agents returns the Agents this program knows.
@@ -31,6 +33,18 @@ func removeAppRegistration() error { return alert.RemoveAppRegistration() }
 func stopTray(ctx context.Context, env cli.Env) error { return tray.Stop(ctx, env.Dirs) }
 
 func removeAutostart(env cli.Env) error { return tray.RemoveAutostart(env) }
+
+// turnOnTray is how the First setup turns the Tray on: tr's TurnOn, with no tray on the desktop
+// told as setup.ErrNoTray (REQ-Setup-001 D3).
+func turnOnTray(tr *tray.Tray) func(context.Context, cli.Env) error {
+	return func(ctx context.Context, env cli.Env) error {
+		if err := tr.TurnOn(ctx, env); errors.Is(err, trayhost.ErrUnavailable) {
+			return setup.ErrNoTray
+		} else {
+			return err
+		}
+	}
+}
 
 // clock is the clock of the run: nil, the machine's (cli.Run uses time.Now).
 func clock() func() time.Time { return nil }

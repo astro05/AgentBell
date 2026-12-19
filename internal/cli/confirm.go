@@ -61,6 +61,33 @@ func (e Env) Confirm(question, flag string) (bool, error) {
 	}
 }
 
+// Ask asks a question whose answer is yes unless the person says no, as `? <question> [Y/n] ` on
+// Stderr: Enter, y or yes is yes; n or no is no; anything else is asked once more, then yes. When
+// no person can answer (TerminalNone) it asks nothing and returns yes (REQ-Setup-001 D2). Ctrl+C
+// while waiting returns context.Canceled, which Run turns into 130.
+func (e Env) Ask(question string) (bool, error) {
+	if e.Terminal == platform.TerminalNone {
+		return true, nil
+	}
+	for range 2 {
+		fmt.Fprintf(e.Stderr, "%s %s [Y/n] ", e.ErrStyle().Mark(ui.MarkAsk), question)
+		answer := make(chan string, 1)
+		go func() { answer <- readLine(e.Stdin) }()
+		select {
+		case <-e.interrupted:
+			return false, context.Canceled
+		case line := <-answer:
+			switch strings.ToLower(strings.TrimSpace(line)) {
+			case "", "y", "yes":
+				return true, nil
+			case "n", "no":
+				return false, nil
+			}
+		}
+	}
+	return true, nil
+}
+
 // readLine reads one line from r a byte at a time, so that nothing after the newline is taken
 // from r: a buffered reader would swallow input meant for the next question.
 func readLine(r io.Reader) string {

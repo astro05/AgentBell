@@ -45,7 +45,8 @@ them calls AgentBell when it finishes, needs you, or stops on an error. Without
 installed or have the hook ticked; an agent you untick has its hook taken out.
 Run again, it changes only what is out of date. Each file is backed up once, as
 <file>.agentbell.bak, before its first change. 'agentbell status' lists the
-agents and their IDs; 'agentbell uninstall' takes the hooks out again.
+agents and their IDs; 'agentbell uninstall' takes the hooks out again. The
+first time, it also offers to turn on desktop notifications and the tray.
 
 Flags:
   --agents <id,…>      the agents to set up, e.g. --agents claude-code,codex
@@ -68,6 +69,7 @@ Flags:
 			if err := o.sel.check(); err != nil {
 				return err
 			}
+			yes := o.yes // the flag itself: the picker's Enter below answers only for the Hooks
 			sys := s.deps.System(env)
 			hook := s.deps.Hook(env, sys)
 			var todo []*work
@@ -94,7 +96,7 @@ Flags:
 					fmt.Fprintln(env.Stdout, "Nothing to set up: none of the agents AgentBell supports is installed here.")
 				}
 			}
-			_, err := s.carryOut(ctx, env, "setup", o, todo, touched, "", func() {
+			applied, err := s.carryOut(ctx, env, "setup", o, todo, touched, "", func() {
 				// What the Agent itself says about its Hooks now, e.g. that one must be trusted.
 				for _, w := range todo {
 					if w.result == resultInstalled || w.result == resultUpdated || w.result == resultUpToDate {
@@ -105,6 +107,11 @@ Flags:
 				}
 				warnNotOnPath(env, sys, hook, todo)
 			})
+			if applied {
+				if ferr := s.firstSetup(ctx, env, yes, o.asJSON); ferr != nil {
+					return ferr
+				}
+			}
 			return err
 		},
 	}

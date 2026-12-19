@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 
 // Package tray is the Tray: an icon in the OS tray whose colour and badge show the Agents, and
-// whose menu, the Card, lists their Sessions and leads to them (SPEC-Tray-001). It runs only when
-// the user starts it (`agentbell tray`), as a process of its own, and reads what `notify` writes.
+// whose menu, the Card, lists their Sessions and leads to them (SPEC-Tray-001). It runs as a
+// process of its own, started by `agentbell tray`, at sign-in, or by the First setup (TurnOn), and
+// reads what `notify` writes.
 package tray
 
 import (
@@ -185,10 +186,23 @@ func (t *Tray) startCommand(ctx context.Context, env cli.Env) error {
 	if err != nil {
 		return &cli.Error{Code: platform.CodeProcessStart, Exit: 1, Message: "the AgentBell tray can't be started: " + err.Error()}
 	}
+	switch err := waitStarted(ctx, env); {
+	case errors.Is(err, host.ErrUnavailable):
+		return &cli.Error{Code: CodeUnavailable, Exit: 1,
+			Message: host.ErrUnavailable.Error() + " (the tray didn't start; run 'agentbell tray --foreground' to see why)"}
+	case err != nil:
+		return err
+	}
+	_, _ = fmt.Fprintln(env.Stdout, st.Mark(ui.MarkOK)+" The AgentBell tray is running.")
+	return nil
+}
+
+// waitStarted waits up to startWait for the heartbeat of a Tray just started: nil once it beats,
+// host.ErrUnavailable when none came (no tray on this desktop), or the context's error.
+func waitStarted(ctx context.Context, env cli.Env) error {
 	deadline := time.Now().Add(startWait)
 	for time.Now().Before(deadline) && ctx.Err() == nil {
 		if Running(env.Dirs) {
-			_, _ = fmt.Fprintln(env.Stdout, st.Mark(ui.MarkOK)+" The AgentBell tray is running.")
 			return nil
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -196,8 +210,34 @@ func (t *Tray) startCommand(ctx context.Context, env cli.Env) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return &cli.Error{Code: CodeUnavailable, Exit: 1,
-		Message: host.ErrUnavailable.Error() + " (the tray didn't start; run 'agentbell tray --foreground' to see why)"}
+	return host.ErrUnavailable
+}
+
+// TurnOn turns the Tray on, as the first setup does (REQ-Setup-001 D3): it writes the entry that
+// starts the Tray at sign-in (D13) and starts the Tray now, unless one runs. When the Tray can't
+// start, for there is no tray on this desktop (host.ErrUnavailable) or the start failed, the entry
+// is removed again and that error returned; an entry that can't be written is an AutostartError.
+func (t *Tray) TurnOn(ctx context.Context, env cli.Env) error {
+	exe, err := t.deps.Exe()
+	if err != nil {
+		return err
+	}
+	entry := autostartFor(t.deps.GOOS, env)
+	if err := entry.set(exe); err != nil {
+		return autostartError(err)
+	}
+	if Running(env.Dirs) {
+		return nil
+	}
+	err = t.deps.Start([]string{exe, "tray", "--foreground"})
+	if err == nil {
+		err = waitStarted(ctx, env)
+	}
+	if err != nil {
+		_ = entry.remove()
+		return err
+	}
+	return nil
 }
 
 // Restart stops the running Tray and starts the one of exe, detached, waiting for its heartbeat:

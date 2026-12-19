@@ -28,7 +28,8 @@ import (
 const (
 	helperVar = "AGENTBELL_TEST_HELPER"
 	homeVar   = "AGENTBELL_TEST_HOME"
-	meetVar   = "AGENTBELL_TEST_MEET" // a folder in which the two tell that they are ready, and are told to go on
+	meetVar   = "AGENTBELL_TEST_MEET"   // a folder in which the two tell that they are ready, and are told to go on
+	configVar = "AGENTBELL_TEST_CONFIG" // the box's config file
 )
 
 // How long one of the two waits for the other before it gives up.
@@ -48,7 +49,7 @@ func TestMain(m *testing.M) {
 				time.Sleep(5 * time.Millisecond)
 			}
 		}}
-		b := box{home: os.Getenv(homeVar), fakes: []setup.Integration{planned}}
+		b := box{home: os.Getenv(homeVar), fakes: []setup.Integration{planned}, config: os.Getenv(configVar)}
 		got := b.exec(nil, "setup", "--agents", "fake-json", "--yes")
 		fmt.Printf("%d\n%s%s", got.exit, got.stdout, got.stderr)
 		// Closed here, not left to the exit: a test binary built with -race sleeps before it exits.
@@ -85,6 +86,11 @@ type box struct {
 	// What stdout is: a terminal of width columns, showing colour when color. 0, false: no terminal.
 	width int
 	color bool
+	// config is the config file (AGENTBELL_CONFIG). newBox writes it, so a setup is not the First
+	// setup; a test of the First setup removes it.
+	config string
+	// turnOnTray is Deps.TurnOnTray; nil: setup doesn't offer the Tray.
+	turnOnTray func(ctx context.Context, env cli.Env) error
 }
 
 // ran is what one command did, as far as anyone outside can tell.
@@ -97,7 +103,10 @@ type ran struct {
 // newBox makes a home folder in which each of the fakes is installed.
 func newBox(t *testing.T, fakes ...setup.Integration) box {
 	t.Helper()
-	b := box{home: t.TempDir(), fakes: fakes}
+	b := box{home: t.TempDir(), fakes: fakes, config: filepath.Join(t.TempDir(), "config.json")}
+	if err := os.WriteFile(b.config, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, in := range fakes {
 		if f, ok := in.(*setuptest.Fake); ok {
 			b.write(t, f.File, nil)
@@ -195,6 +204,7 @@ func (b box) exec(wrap func(io.Writer) io.Writer, args ...string) ran {
 			b.trayCall("RemoveAutostart")
 			return b.autostartErr
 		},
+		TurnOnTray: b.turnOnTray,
 	})
 	var got ran
 	var stdout, stderr bytes.Buffer
@@ -222,6 +232,8 @@ func (b box) exec(wrap func(io.Writer) io.Writer, args ...string) ran {
 			switch name {
 			case "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "LOCALAPPDATA", "APPDATA":
 				return state
+			case "AGENTBELL_CONFIG":
+				return b.config
 			}
 			return ""
 		},
