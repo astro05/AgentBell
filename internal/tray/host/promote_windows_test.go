@@ -3,9 +3,11 @@
 package host
 
 import (
+	"encoding/binary"
 	"fmt"
 	"os"
 	"testing"
+	"unicode/utf16"
 
 	"golang.org/x/sys/windows/registry"
 )
@@ -65,6 +67,106 @@ func TestPromote(t *testing.T) {
 			t.Errorf("IsPromoted %d; want the user's 0 kept", v)
 		}
 	})
+
+	t.Run("SPEC-Tray-001-AC-46 Windows 10 IconStreams promotes state 0 to 2 only", func(t *testing.T) {
+		base := fmt.Sprintf(`Software\AgentBellIconStreamsTest-%d`, os.Getpid())
+		t.Cleanup(func() { deleteTree(registry.CURRENT_USER, base) })
+		exe := `C:\Users\a\AppData\Local\Programs\agentbell\agentbell.exe`
+		makeBlob := func(entries ...struct {
+			path  string
+			state uint32
+		}) []byte {
+			buf := make([]byte, iconStreamsHeader+len(entries)*iconStreamsEntry)
+			for i, e := range entries {
+				off := iconStreamsHeader + i*iconStreamsEntry
+				enc := utf16.Encode([]rune(rot13String(e.path)))
+				for j, u := range enc {
+					if j*2+1 >= iconStreamsPathBytes {
+						break
+					}
+					binary.LittleEndian.PutUint16(buf[off+j*2:], u)
+				}
+				binary.LittleEndian.PutUint32(buf[off+iconStreamsStateOff:], e.state)
+			}
+			return buf
+		}
+		writeBlob := func(b []byte) {
+			k, _, err := registry.CreateKey(registry.CURRENT_USER, base, registry.ALL_ACCESS)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer k.Close()
+			if err := k.SetBinaryValue(iconStreamsValue, b); err != nil {
+				t.Fatal(err)
+			}
+		}
+		readState := func(idx int) uint32 {
+			k, err := registry.OpenKey(registry.CURRENT_USER, base, registry.QUERY_VALUE)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer k.Close()
+			b, _, err := k.GetBinaryValue(iconStreamsValue)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return binary.LittleEndian.Uint32(b[iconStreamsHeader+idx*iconStreamsEntry+iconStreamsStateOff:])
+		}
+		type ent = struct {
+			path  string
+			state uint32
+		}
+
+		// Case 1: promote state 0 to 2, leave other app alone.
+		writeBlob(makeBlob(ent{`C:\Tools\other.exe`, 0}, ent{`C:\USERS\A\AppData\Local\Programs\agentbell\AGENTBELL.exe`, 0}))
+		changed, found := promoteIconStreams(registry.CURRENT_USER, base, exe)
+		if !found || !changed {
+			t.Fatalf("got changed=%v found=%v; want true, true", changed, found)
+		}
+		if got := readState(0); got != 0 {
+			t.Errorf("other app state=%d; want 0", got)
+		}
+		if got := readState(1); got != 2 {
+			t.Errorf("agentbell state=%d; want 2", got)
+		}
+
+		// Case 2: already 2 -> found, no write.
+		changed, found = promoteIconStreams(registry.CURRENT_USER, base, exe)
+		if !found || changed {
+			t.Errorf("already promoted: got changed=%v found=%v; want false, true", changed, found)
+		}
+
+		// Case 3: explicit user hide (1) is respected.
+		writeBlob(makeBlob(ent{exe, 1}))
+		changed, found = promoteIconStreams(registry.CURRENT_USER, base, exe)
+		if !found || changed {
+			t.Errorf("explicit hide: got changed=%v found=%v; want false, true", changed, found)
+		}
+		if got := readState(0); got != 1 {
+			t.Errorf("explicit hide state=%d; want 1", got)
+		}
+
+		// Case 4: malformed blob is untouched.
+		bad := []byte("not-an-iconstream")
+		writeBlob(bad)
+		changed, found = promoteIconStreams(registry.CURRENT_USER, base, exe)
+		if found || changed {
+			t.Errorf("malformed: got changed=%v found=%v; want false, false", changed, found)
+		}
+	})
+}
+
+func rot13String(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		switch {
+		case c >= 'A' && c <= 'Z':
+			b[i] = 'A' + (c-'A'+13)%26
+		case c >= 'a' && c <= 'z':
+			b[i] = 'a' + (c-'a'+13)%26
+		}
+	}
+	return string(b)
 }
 
 // deleteTree removes path and its subkeys.
