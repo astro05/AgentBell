@@ -353,6 +353,8 @@ func lightTaskbar() bool {
 }
 
 func wndProc(hwnd, message, wParam, lParam uintptr) uintptr {
+	// message is a UINT: Windows sets only the register's low 32 bits, the rest is leftovers.
+	message = uintptr(uint32(message))
 	h := current
 	switch {
 	case h == nil:
