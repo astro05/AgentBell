@@ -4,7 +4,9 @@ package host
 
 import (
 	"image"
+	"math"
 	"slices"
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -14,29 +16,40 @@ import (
 // above it, placed left of the notification area and kept there by a 1-second timer.
 
 var (
-	pFindWindow          = user32.NewProc("FindWindowW")
-	pFindWindowEx        = user32.NewProc("FindWindowExW")
-	pGetWindowRect       = user32.NewProc("GetWindowRect")
-	pGetForegroundWindow = user32.NewProc("GetForegroundWindow")
-	pMonitorFromWindow   = user32.NewProc("MonitorFromWindow")
-	pGetMonitorInfo      = user32.NewProc("GetMonitorInfoW")
-	pGetDpiForWindow     = user32.NewProc("GetDpiForWindow")
-	pShowWindow          = user32.NewProc("ShowWindow")
-	pSetTimer            = user32.NewProc("SetTimer")
-	pUpdateLayeredWindow = user32.NewProc("UpdateLayeredWindow")
-	pTrackMouseEvent     = user32.NewProc("TrackMouseEvent")
-	pGetDC               = user32.NewProc("GetDC")
-	pReleaseDC           = user32.NewProc("ReleaseDC")
-	pGetClassName        = user32.NewProc("GetClassNameW")
-	pCreateCompatibleDC  = gdi32.NewProc("CreateCompatibleDC")
-	pDeleteDC            = gdi32.NewProc("DeleteDC")
-	pSelectObject        = gdi32.NewProc("SelectObject")
-	pCreateFont          = gdi32.NewProc("CreateFontW")
-	pGetTextExtent       = gdi32.NewProc("GetTextExtentPoint32W")
-	pGetTextFace         = gdi32.NewProc("GetTextFaceW")
-	pSetTextColor        = gdi32.NewProc("SetTextColor")
-	pSetBkMode           = gdi32.NewProc("SetBkMode")
-	pTextOut             = gdi32.NewProc("TextOutW")
+	pFindWindow                 = user32.NewProc("FindWindowW")
+	pFindWindowEx               = user32.NewProc("FindWindowExW")
+	pGetWindowRect              = user32.NewProc("GetWindowRect")
+	pGetForegroundWindow        = user32.NewProc("GetForegroundWindow")
+	pMonitorFromWindow          = user32.NewProc("MonitorFromWindow")
+	pGetMonitorInfo             = user32.NewProc("GetMonitorInfoW")
+	pGetDpiForWindow            = user32.NewProc("GetDpiForWindow")
+	pShowWindow                 = user32.NewProc("ShowWindow")
+	pSetTimer                   = user32.NewProc("SetTimer")
+	pUpdateLayeredWindow        = user32.NewProc("UpdateLayeredWindow")
+	pTrackMouseEvent            = user32.NewProc("TrackMouseEvent")
+	pGetDC                      = user32.NewProc("GetDC")
+	pReleaseDC                  = user32.NewProc("ReleaseDC")
+	pGetClassName               = user32.NewProc("GetClassNameW")
+	pIsWindowVisible            = user32.NewProc("IsWindowVisible")
+	pGetWindow                  = user32.NewProc("GetWindow")
+	pGetWindowThreadProcessId   = user32.NewProc("GetWindowThreadProcessId")
+	pSetWinEventHook            = user32.NewProc("SetWinEventHook")
+	pUnhookWinEvent             = user32.NewProc("UnhookWinEvent")
+	pSHAppBarMessage            = shell32.NewProc("SHAppBarMessage")
+	ole32                       = windows.NewLazySystemDLL("ole32.dll")
+	oleacc                      = windows.NewLazySystemDLL("oleacc.dll")
+	pCoInitializeEx             = ole32.NewProc("CoInitializeEx")
+	pCoUninitialize             = ole32.NewProc("CoUninitialize")
+	pAccessibleObjectFromWindow = oleacc.NewProc("AccessibleObjectFromWindow")
+	pCreateCompatibleDC         = gdi32.NewProc("CreateCompatibleDC")
+	pDeleteDC                   = gdi32.NewProc("DeleteDC")
+	pSelectObject               = gdi32.NewProc("SelectObject")
+	pCreateFont                 = gdi32.NewProc("CreateFontW")
+	pGetTextExtent              = gdi32.NewProc("GetTextExtentPoint32W")
+	pGetTextFace                = gdi32.NewProc("GetTextFaceW")
+	pSetTextColor               = gdi32.NewProc("SetTextColor")
+	pSetBkMode                  = gdi32.NewProc("SetBkMode")
+	pTextOut                    = gdi32.NewProc("TextOutW")
 )
 
 const (
@@ -59,7 +72,22 @@ const (
 	fwSemibold      = 600
 	fwNormal        = 400
 	quality         = 4 // ANTIALIASED_QUALITY: grey edges, which make an alpha mask
+	gwHwndNext      = 2
+	evLocChange     = 0x800B // EVENT_OBJECT_LOCATIONCHANGE
+	winEvOutOfCtx   = 0x0000 // WINEVENT_OUTOFCONTEXT
+	wmStripSync     = wmApp + 3
+	abmGetState     = 0x00000004 // ABM_GETSTATE
+	absAutoHide     = 0x00000001 // ABS_AUTOHIDE
 )
+
+type appBarData struct {
+	CbSize           uint32
+	HWnd             windows.HWND
+	UCallbackMessage uint32
+	UEdge            uint32
+	Rc               rectW
+	LParam           uintptr
+}
 
 type rectW struct{ L, T, R, B int32 }
 
@@ -87,6 +115,7 @@ type sizeW struct{ CX, CY int32 }
 type strip struct {
 	hwnd    windows.HWND
 	owner   uintptr // the taskbar it was made for
+	hook    uintptr // WinEventHook tracking taskbar auto-hide movement immediately
 	counts  []Count
 	hover   bool
 	visible bool
@@ -94,8 +123,22 @@ type strip struct {
 	img     *image.NRGBA
 }
 
-// stripClass is registered once.
-var stripClass *uint16
+var (
+	stripClass   *uint16 // registered once
+	winEventProc uintptr // winEventCB, registered once
+	activeStrip  *strip
+)
+
+func init() { winEventProc = syscall.NewCallback(winEventCB) }
+
+// winEventCB posts a sync message whenever Explorer moves or resizes the taskbar (auto-hide).
+func winEventCB(_, event, hwnd, idObject, idChild, _, _ uintptr) uintptr {
+	s := activeStrip
+	if s != nil && event == evLocChange && hwnd == s.owner && idObject == 0 && idChild == 0 && s.hwnd != 0 {
+		_, _, _ = pPostMessage.Call(uintptr(s.hwnd), wmStripSync, 0, 0)
+	}
+	return 0
+}
 
 // ensure makes the strip's window for the taskbar of now; nothing when there is none.
 func (s *strip) ensure(instance uintptr) {
@@ -123,10 +166,25 @@ func (s *strip) ensure(instance uintptr) {
 		return
 	}
 	s.hwnd, s.owner, s.visible, s.drawn = windows.HWND(hwnd), taskbar, false, ""
+	activeStrip = s
+	if pSetWinEventHook.Find() == nil {
+		var pid uint32
+		if tid, _, _ := pGetWindowThreadProcessId.Call(taskbar, uintptr(unsafe.Pointer(&pid))); tid != 0 && pid != 0 {
+			h, _, _ := pSetWinEventHook.Call(evLocChange, evLocChange, 0, winEventProc, uintptr(pid), tid, winEvOutOfCtx)
+			s.hook = h
+		}
+	}
 	_, _, _ = pSetTimer.Call(hwnd, stripTimer, 1000, 0)
 }
 
 func (s *strip) destroy() {
+	if s.hook != 0 {
+		_, _, _ = pUnhookWinEvent.Call(s.hook)
+		s.hook = 0
+	}
+	if activeStrip == s {
+		activeStrip = nil
+	}
 	if s.hwnd != 0 {
 		_, _, _ = pDestroyWindow.Call(uintptr(s.hwnd))
 	}
@@ -140,21 +198,47 @@ func (s *strip) update() {
 		return
 	}
 	taskbar := findWindow("Shell_TrayWnd")
-	if taskbar == 0 || taskbar != s.owner || len(s.counts) == 0 || fullScreenInFront(taskbar) {
+	if taskbar == 0 || taskbar != s.owner || len(s.counts) == 0 {
 		s.hide()
 		return
 	}
 	tb := windowBox(taskbar)
+	if !stripVisibleOnMonitor(tb, monitorBox(taskbar)) {
+		s.hide()
+		return
+	}
+	// An auto-hidden taskbar only slides onto the monitor when the user reveals it, so show the
+	// strip immediately even if a fullscreen window (such as RDP) still holds foreground.
+	if !taskbarAutoHidden() && fullScreenInFront(taskbar) {
+		s.hide()
+		return
+	}
 	notify := windowBox(findChild(taskbar, "TrayNotifyWnd"))
-	tasks := windowBox(findChild(findChild(findChild(taskbar, "ReBarWindow32"), "MSTaskSwWClass"), "MSTaskListWClass"))
+	if dc2 := findChild(taskbar, "DynamicContent2"); dc2 != 0 && isWindowVisible(dc2) {
+		notify = avoidRightWidget(notify, windowBox(dc2))
+	}
+	taskList := findChild(findChild(findChild(taskbar, "ReBarWindow32"), "MSTaskSwWClass"), "MSTaskListWClass")
+	tasks := windowBox(taskList)
 	scale := 1.0
 	if pGetDpiForWindow.Find() == nil {
 		if dpi, _, _ := pGetDpiForWindow.Call(taskbar); dpi > 0 {
 			scale = float64(dpi) / 96
 		}
 	}
-	look := stripLook{counts: s.counts, scale: scale, light: lightTaskbar(), hover: s.hover, label: true}
-	margin := int(4 * scale)
+	margin := max(2, int(math.Round(4*scale)))
+	maxH := tb.h() - margin
+	if maxH < minStripH {
+		s.hide()
+		return
+	}
+	if tasks.w() > 0 && tasks.R >= notify.L-margin {
+		// On Windows 10 MSTaskListWClass spans the whole gap up to TrayNotifyWnd; read the
+		// rightmost visible task button via MSAA so the strip can sit in the empty space.
+		if r, ok := rightmostTaskButton(taskList); ok {
+			tasks.R = r
+		}
+	}
+	look := stripLook{counts: s.counts, scale: scale, maxH: maxH, light: lightTaskbar(), hover: s.hover, label: true}
 	img := s.draw(look)
 	x, y, ok := placeStrip(tb, notify, tasks, img.Bounds().Dx(), img.Bounds().Dy(), margin)
 	if !ok { // without the word, then not at all
@@ -182,7 +266,7 @@ func (s *strip) draw(l stripLook) *image.NRGBA {
 }
 
 func stripKey(l stripLook) string {
-	b := []byte{byte(l.scale * 32), boolByte(l.light), boolByte(l.hover), boolByte(l.label)}
+	b := []byte{byte(l.scale * 32), byte(l.maxH), boolByte(l.light), boolByte(l.hover), boolByte(l.label)}
 	for _, c := range l.counts {
 		b = append(b, c.State...)
 		b = append(b, byte(c.N), '|')
@@ -318,8 +402,9 @@ func makeFont(dc uintptr, px int, weight uintptr) uintptr {
 	return font
 }
 
-// fullScreenInFront reports whether the window in front covers the taskbar's screen: a video
-// or a game, which the strip mustn't sit on.
+// fullScreenInFront reports whether the window in front covers the taskbar's screen AND sits
+// above the taskbar (so a revealed auto-hidden taskbar over fullscreen RDP/browser still shows
+// the strip immediately).
 func fullScreenInFront(taskbar uintptr) bool {
 	fg, _, _ := pGetForegroundWindow.Call()
 	if fg == 0 || fg == taskbar {
@@ -336,7 +421,33 @@ func fullScreenInFront(taskbar uintptr) bool {
 	}
 	w := windowBox(fg)
 	m := mi.RcMonitor.box()
-	return w.L <= m.L && w.T <= m.T && w.R >= m.R && w.B >= m.B
+	if w.L > m.L || w.T > m.T || w.R < m.R || w.B < m.B {
+		return false
+	}
+	return windowAbove(fg, taskbar)
+}
+
+// taskbarAutoHidden reports whether Windows taskbar auto-hide is enabled.
+func taskbarAutoHidden() bool {
+	if pSHAppBarMessage.Find() != nil {
+		return false
+	}
+	abd := appBarData{CbSize: uint32(unsafe.Sizeof(appBarData{}))}
+	state, _, _ := pSHAppBarMessage.Call(abmGetState, uintptr(unsafe.Pointer(&abd)))
+	return state&absAutoHide != 0
+}
+
+// windowAbove reports whether target sits in front of ref in the Z-order.
+func windowAbove(target, ref uintptr) bool {
+	if target == 0 || ref == 0 || target == ref {
+		return false
+	}
+	for w, _, _ := pGetWindow.Call(target, gwHwndNext); w != 0; w, _, _ = pGetWindow.Call(w, gwHwndNext) {
+		if w == ref {
+			return true
+		}
+	}
+	return false
 }
 
 func className(hwnd uintptr) string {
@@ -369,4 +480,94 @@ func windowBox(hwnd uintptr) box {
 		return box{}
 	}
 	return r.box()
+}
+
+func monitorBox(hwnd uintptr) box {
+	monitor, _, _ := pMonitorFromWindow.Call(hwnd, monitorNearest)
+	if monitor == 0 {
+		return box{}
+	}
+	mi := monitorInfo{}
+	mi.CbSize = uint32(unsafe.Sizeof(mi))
+	if r, _, _ := pGetMonitorInfo.Call(monitor, uintptr(unsafe.Pointer(&mi))); r == 0 {
+		return box{}
+	}
+	return mi.RcMonitor.box()
+}
+
+func isWindowVisible(hwnd uintptr) bool {
+	if hwnd == 0 {
+		return false
+	}
+	r, _, _ := pIsWindowVisible.Call(hwnd)
+	return r != 0
+}
+
+// iidIAccessible is {618736e0-3c3d-11cf-810c-00aa00389b71}.
+var iidIAccessible = windows.GUID{
+	Data1: 0x618736e0,
+	Data2: 0x3c3d,
+	Data3: 0x11cf,
+	Data4: [8]byte{0x81, 0x0c, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71},
+}
+
+const (
+	objIDClient = 0xFFFFFFFC // OBJID_CLIENT
+	vtI4        = 3          // VT_I4
+)
+
+type variantI4 struct {
+	vt         uint16
+	r1, r2, r3 uint16
+	val        int64
+	pad        int64
+}
+
+type accObject struct{ vtbl *[23]uintptr }
+
+//go:uintptrescapes
+func (o *accObject) call(slot int, args ...uintptr) int32 {
+	r, _, _ := syscall.SyscallN(o.vtbl[slot], append([]uintptr{uintptr(unsafe.Pointer(o))}, args...)...)
+	return int32(r)
+}
+
+// rightmostTaskButton asks MSTaskListWClass via MSAA for the right edge of its rightmost visible
+// task button. ok is false if MSAA is unavailable or returns no visible button rects.
+func rightmostTaskButton(hwnd uintptr) (right int, ok bool) {
+	if hwnd == 0 || pAccessibleObjectFromWindow.Find() != nil {
+		return 0, false
+	}
+	// Explorer's taskbar MSAA proxy returns childCount=0 unless COM is initialized on this thread.
+	if pCoInitializeEx.Find() == nil {
+		if hr, _, _ := pCoInitializeEx.Call(0, 2); hr == 0 || hr == 1 { // COINIT_APARTMENTTHREADED (S_OK / S_FALSE)
+			defer func() { _, _, _ = pCoUninitialize.Call() }()
+		}
+	}
+	var acc *accObject
+	hr, _, _ := pAccessibleObjectFromWindow.Call(hwnd, objIDClient, uintptr(unsafe.Pointer(&iidIAccessible)), uintptr(unsafe.Pointer(&acc)))
+	if hr != 0 || acc == nil {
+		return 0, false
+	}
+	defer acc.call(2) // IUnknown::Release
+
+	var count int32
+	if acc.call(8, uintptr(unsafe.Pointer(&count))) != 0 || count <= 0 { // get_accChildCount
+		return 0, false
+	}
+	var maxR int
+	var found bool
+	for i := int32(1); i <= count; i++ {
+		var l, t, w, h int32
+		v := variantI4{vt: vtI4, val: int64(i)}
+		hr := acc.call(22, // accLocation
+			uintptr(unsafe.Pointer(&l)), uintptr(unsafe.Pointer(&t)),
+			uintptr(unsafe.Pointer(&w)), uintptr(unsafe.Pointer(&h)),
+			uintptr(unsafe.Pointer(&v)))
+		if hr == 0 && w > 0 && h > 0 {
+			if r := int(l + w); !found || r > maxR {
+				maxR, found = r, true
+			}
+		}
+	}
+	return maxR, found
 }

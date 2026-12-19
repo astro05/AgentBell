@@ -54,6 +54,7 @@ type textMask func(s string, px int, bold bool) *image.Alpha
 type stripLook struct {
 	counts       []Count
 	scale        float64 // the screen's scale: 1 at 96 dpi
+	maxH         int     // vertical room on the taskbar in pixels; 0 means uncapped
 	light, hover bool    // a light taskbar; the pointer is over the strip
 	label        bool    // the word "Agents" in front
 }
@@ -61,6 +62,7 @@ type stripLook struct {
 // The strip's measures at scale 1, in pixels (D16).
 const (
 	stripH      = 32 // the strip, and its hover background
+	minStripH   = 16 // smallest height kept legible on ultra-compact taskbars
 	tileH       = 20 // a count's tile
 	tileRadius  = 4
 	tileGap     = 4
@@ -70,6 +72,42 @@ const (
 	stripRadius = 4
 	textPx      = 12 // the word and the numbers
 )
+
+// effectiveScale shrinks the strip proportionally when its natural height for scale exceeds maxH,
+// so compact taskbars (such as Windows 10's 30 px small taskbar) show it without clipping.
+func effectiveScale(scale float64, maxH int) float64 {
+	if maxH <= 0 || int(math.Round(stripH*scale)) <= maxH {
+		return scale
+	}
+	return float64(maxH) / stripH
+}
+
+// stripVisibleOnMonitor reports whether enough of a horizontal taskbar is on its monitor to show
+// the strip (an auto-hidden taskbar slides almost completely off-screen).
+func stripVisibleOnMonitor(taskbar, monitor box) bool {
+	if taskbar.w() <= taskbar.h() {
+		return false
+	}
+	if monitor.w() <= 0 || monitor.h() <= 0 {
+		return true
+	}
+	visTop := max(taskbar.T, monitor.T)
+	visBot := min(taskbar.B, monitor.B)
+	minVis := max(4, min(8, taskbar.h()/4))
+	return visBot-visTop >= minVis
+}
+
+// avoidRightWidget shifts the notification area's left edge left past an adjacent taskbar widget
+// (such as Windows 10's DynamicContent2) when that widget is visible immediately beside it.
+func avoidRightWidget(notify, widget box) box {
+	if notify.w() <= 0 || widget.w() <= 0 {
+		return notify
+	}
+	if widget.L < notify.L && widget.R >= notify.L-2 {
+		notify.L = widget.L
+	}
+	return notify
+}
 
 // The strip's colours: its text like the taskbar's, the hover background a shade of it.
 var (
@@ -82,8 +120,12 @@ var (
 // background when the pointer is over it. Every pixel has some alpha, so a click anywhere on the
 // strip reaches it.
 func drawStrip(l stripLook, text textMask) *image.NRGBA {
-	px := func(v float64) int { return int(math.Round(v * l.scale)) }
-	h, th, pad := px(stripH), px(tileH), px(stripPad)
+	eff := effectiveScale(l.scale, l.maxH)
+	px := func(v float64) int { return int(math.Round(v * eff)) }
+	h := max(1, px(stripH))
+	th := max(1, min(h-2, px(tileH)))
+	pad := max(1, px(stripPad))
+	fontPx := max(1, px(textPx))
 	fg := textOnDark
 	if l.light {
 		fg = textOnLight
@@ -97,12 +139,12 @@ func drawStrip(l stripLook, text textMask) *image.NRGBA {
 	var word *image.Alpha
 	x := pad
 	if l.label {
-		word = text(stripLabel, px(textPx), false)
+		word = text(stripLabel, fontPx, false)
 		x += word.Bounds().Dx() + px(labelGap)
 	}
 	parts := make([]part, 0, len(l.counts))
 	for _, c := range l.counts {
-		m := text(number(c.N), px(textPx), true)
+		m := text(number(c.N), fontPx, true)
 		w := max(th, m.Bounds().Dx()+2*px(tilePad))
 		parts = append(parts, part{m, w, c})
 	}

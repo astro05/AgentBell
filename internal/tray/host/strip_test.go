@@ -98,4 +98,56 @@ func TestStrip(t *testing.T) {
 			t.Error("numbers aren't 0..99")
 		}
 	})
+
+	t.Run("SPEC-Tray-001-AC-45 the strip adapts to compact taskbars, auto-hide and widgets", func(t *testing.T) {
+		counts := []Count{{"running", 1}, {"waiting", 2}, {"done", 3}}
+		for _, tc := range []struct {
+			name  string
+			scale float64
+			maxH  int
+			wantH int
+		}{
+			{"win10 small 100%", 1, 26, 26},
+			{"win10 small 125%", 1.25, 34, 34},
+			{"win10 small 150%", 1.5, 41, 41},
+			{"win10 normal 100%", 1, 36, 32},
+			{"win11 normal 150%", 1.5, 68, 48},
+			{"unconstrained 100%", 1, 0, 32},
+		} {
+			img := drawStrip(stripLook{counts: counts, scale: tc.scale, maxH: tc.maxH, label: true}, fakeText)
+			if got := img.Bounds().Dy(); got != tc.wantH {
+				t.Errorf("%s: height %d; want %d", tc.name, got, tc.wantH)
+			}
+			if img.Bounds().Dx() <= 0 {
+				t.Errorf("%s: empty width", tc.name)
+			}
+		}
+		if _, _, ok := placeStrip(box{0, 1050, 1920, 1080}, box{1686, 1050, 1920, 1080}, box{108, 1050, 518, 1080}, 120, 26, 4); !ok {
+			t.Error("26 px strip should fit on a 30 px taskbar")
+		}
+		mon := box{0, 0, 1920, 1080}
+		if !stripVisibleOnMonitor(box{0, 1050, 1920, 1080}, mon) {
+			t.Error("visible bottom taskbar reported hidden")
+		}
+		if stripVisibleOnMonitor(box{0, 1078, 1920, 1108}, mon) {
+			t.Error("auto-hidden bottom taskbar reported visible")
+		}
+		if !stripVisibleOnMonitor(box{0, 0, 1920, 30}, mon) {
+			t.Error("visible top taskbar reported hidden")
+		}
+		if stripVisibleOnMonitor(box{0, -28, 1920, 2}, mon) {
+			t.Error("auto-hidden top taskbar reported visible")
+		}
+		if stripVisibleOnMonitor(box{0, 0, 48, 1080}, mon) {
+			t.Error("vertical taskbar reported visible")
+		}
+		notify := box{1686, 1050, 1920, 1080}
+		widget := box{1650, 1050, 1686, 1080}
+		if got := avoidRightWidget(notify, widget); got.L != 1650 {
+			t.Errorf("widget right edge: got L=%d; want 1650", got.L)
+		}
+		if got := avoidRightWidget(notify, box{100, 1050, 200, 1080}); got.L != 1686 {
+			t.Errorf("unrelated widget shifted right edge: got L=%d; want 1686", got.L)
+		}
+	})
 }

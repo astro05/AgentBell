@@ -358,7 +358,7 @@ func wndProc(hwnd, message, wParam, lParam uintptr) uintptr {
 	case h == nil:
 	case h.strip.hwnd != 0 && windows.HWND(hwnd) == h.strip.hwnd:
 		switch {
-		case message == wmTimer:
+		case message == wmTimer, message == wmStripSync:
 			h.strip.update()
 			return 0
 		case message == wmMouseActivate:
