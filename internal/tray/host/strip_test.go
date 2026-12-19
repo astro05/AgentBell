@@ -151,36 +151,39 @@ func TestStrip(t *testing.T) {
 		}
 	})
 
-	t.Run("SPEC-Tray-001-AC-47 the strip slides in with a taskbar that appears at once", func(t *testing.T) {
-		mon := box{0, 0, 1920, 1080}
-		// A 32 px strip at y 1048 on a bottom taskbar 32 px high.
-		if _, _, _, ok := stripFrame(1600, 1048, 120, 32, mon, 32, true, 0); ok {
-			t.Error("start of the reveal: shown; want nothing yet")
+	t.Run("SPEC-Tray-001-AC-47 the strip follows every move of the taskbar at once, cut to its screen", func(t *testing.T) {
+		// The registers as Windows hands them over: the low 32 bits set, the rest left over
+		// (seen live: idChild 0x7ff600000000 for CHILDID_SELF).
+		const junk = 0x7ff6_0000_0000
+		if !taskbarMoved(0x800B, 0, 0) || !taskbarMoved(junk|0x800B, junk, junk) {
+			t.Error("the taskbar's own move not seen when the registers' upper halves hold leftovers")
 		}
-		r, src, a, ok := stripFrame(1600, 1048, 120, 32, mon, 32, true, 0.5)
-		if !ok || r.T != 1052 || r.B != 1080 || r.L != 1600 || r.R != 1720 || src != 0 || a != 223 {
-			t.Errorf("half way: %v src %d alpha %d %v; want {1600 1052 1720 1080} src 0 alpha 223", r, src, a, ok)
+		if !taskbarMoved(0x800B, 0xFFFF_FFFF_0000_0000, 0) {
+			t.Error("upper bits of idObject read")
 		}
-		prev := 2000
-		for p := 0.05; p <= 1; p += 0.05 {
-			r, _, _, _ := stripFrame(1600, 1048, 120, 32, mon, 32, true, p)
-			if r.T > prev {
-				t.Errorf("p %.2f: went down to %d", p, r.T)
+		for name, a := range map[string][3]uintptr{
+			"another event":      {0x800A, 0, 0},
+			"a child object":     {0x800B, 0, junk | 3},
+			"the caret (-8)":     {0x800B, 0xFFFF_FFF8, 0},
+			"the cursor (-9)":    {0x800B, junk | 0xFFFF_FFF7, 0},
+			"event in high bits": {0x800B_0000_0000, 0, 0},
+		} {
+			if taskbarMoved(a[0], a[1], a[2]) {
+				t.Errorf("%s taken for the taskbar's move", name)
 			}
-			prev = r.T
 		}
-		if r, src, a, ok := stripFrame(1600, 1048, 120, 32, mon, 32, true, 1); !ok || r != (box{1600, 1048, 1720, 1080}) || src != 0 || a != 255 {
-			t.Errorf("end: %v src %d alpha %d %v; want in place, opaque", r, src, a, ok)
+		mon := box{0, 0, 1920, 1080}
+		if r, src, ok := clipStrip(1600, 1048, 120, 32, mon); !ok || r != (box{1600, 1048, 1720, 1080}) || src != 0 {
+			t.Errorf("shown taskbar: %v src %d %v; want in place", r, src, ok)
 		}
-		// A top taskbar: the strip comes down from the top edge, its first rows cut.
-		if r, src, _, ok := stripFrame(1600, 0, 120, 32, mon, 32, false, 0.5); !ok || r.T != 0 || r.B != 28 || src != 4 {
-			t.Errorf("top half way: %v src %d %v; want {.. 0 .. 28} src 4", r, src, ok)
+		// Windows 10's taskbar half slid in: the strip goes with it, cut at the screen's edge.
+		if r, src, ok := clipStrip(1600, 1066, 120, 32, mon); !ok || r != (box{1600, 1066, 1720, 1080}) || src != 0 {
+			t.Errorf("bottom, half in: %v src %d %v; want {1600 1066 1720 1080}", r, src, ok)
 		}
-		// Windows 10's taskbar half slid in (p 1): the strip goes with it, cut at the screen's edge.
-		if r, _, a, ok := stripFrame(1600, 1066, 120, 32, mon, 32, true, 1); !ok || r.T != 1066 || r.B != 1080 || a != 255 {
-			t.Errorf("sliding taskbar: %v alpha %d %v; want {.. 1066 .. 1080} opaque", r, a, ok)
+		if r, src, ok := clipStrip(1600, -20, 120, 32, mon); !ok || r != (box{1600, 0, 1720, 12}) || src != 20 {
+			t.Errorf("top, half in: %v src %d %v; want {1600 0 1720 12} src 20", r, src, ok)
 		}
-		if _, _, _, ok := stripFrame(1600, 1090, 120, 32, mon, 32, true, 1); ok {
+		if _, _, ok := clipStrip(1600, 1090, 120, 32, mon); ok {
 			t.Error("strip below the screen: shown")
 		}
 	})

@@ -6,7 +6,6 @@ import (
 	"image"
 	"image/color"
 	"math"
-	"time"
 
 	"github.com/astro05/AgentBell/internal/tray/icon"
 )
@@ -98,33 +97,33 @@ func stripVisibleOnMonitor(taskbar, monitor box) bool {
 	return visBot-visTop >= minVis
 }
 
-// revealTime is how long the strip slides in with a taskbar that appears at once (Windows 11's
-// auto-hide moves the taskbar in one step and slides its content in): as long as that slide.
-const revealTime = 200 * time.Millisecond
-
-// stripFrame is the strip's window at progress p (0..1) of its reveal: the strip at x, y, w × h
-// on the shown taskbar, slid dist pixels toward the screen edge the taskbar is on (down: the
-// bottom) less an ease-out of p, and cut to the taskbar's monitor, so it never shows on a
-// neighbouring screen. srcY is the first row of the strip's image that shows; alpha its opacity,
-// eased like the slide. p 1 is the strip in place: only the cut applies (Windows 10's taskbar
-// slides itself, and the strip with it). ok is false when nothing would show.
-func stripFrame(x, y, w, h int, monitor box, dist int, down bool, p float64) (r box, srcY int, alpha byte, ok bool) {
-	p = min(1, max(0, p))
-	q := 1 - p
-	e := 1 - q*q*q // ease-out
-	off := int(math.Round(float64(dist) * (1 - e)))
-	if !down {
-		off = -off
-	}
-	r = box{x, y + off, x + w, y + off + h}
+// clipStrip cuts the strip at x, y, w × h to the taskbar's monitor, so it never shows on a
+// neighbouring screen while Windows 10's taskbar slides in or out: r is the part that shows,
+// srcY the first row of the strip's image in it; ok is false when none of it does.
+func clipStrip(x, y, w, h int, monitor box) (r box, srcY int, ok bool) {
+	r = box{x, y, x + w, y + h}
 	if monitor.w() > 0 && monitor.h() > 0 {
 		if r.T < monitor.T {
 			srcY, r.T = monitor.T-r.T, monitor.T
 		}
 		r.B = min(r.B, monitor.B)
 	}
-	alpha = byte(math.Round(255 * e))
-	return r, srcY, alpha, r.h() > 0 && alpha > 0
+	return r, srcY, r.h() > 0
+}
+
+// The WinEvent the strip follows the taskbar by: EVENT_OBJECT_LOCATIONCHANGE of the window itself
+// (OBJID_WINDOW, CHILDID_SELF).
+const (
+	evLocChange = 0x800B
+	objIDWindow = 0
+	childIDSelf = 0
+)
+
+// taskbarMoved reports whether a WinEvent's arguments say a window itself moved or was resized.
+// event is a DWORD and idObject, idChild are LONGs: in a 64-bit callback only their low 32 bits
+// are set, the rest of each register is whatever was there before, so only those bits are read.
+func taskbarMoved(event, idObject, idChild uintptr) bool {
+	return uint32(event) == evLocChange && int32(idObject) == objIDWindow && int32(idChild) == childIDSelf
 }
 
 // avoidRightWidget shifts the notification area's left edge left past an adjacent taskbar widget
