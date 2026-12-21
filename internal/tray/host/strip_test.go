@@ -26,13 +26,13 @@ func TestStrip(t *testing.T) {
 		taskbar := box{0, 1040, 1920, 1080}
 		notify := box{1610, 1040, 1920, 1080}
 		tasks := box{620, 1040, 998, 1080}
-		if x, y, ok := placeStrip(taskbar, notify, tasks, 120, 32, 4); !ok || x != 1610-4-120 || y != 1044 {
+		if x, y, ok := placeStrip(taskbar, notify, tasks, nil, 120, 32, 4); !ok || x != 1610-4-120 || y != 1044 {
 			t.Errorf("placed at %d,%d %v; want 1486,1044", x, y, ok)
 		}
-		if _, _, ok := placeStrip(taskbar, notify, box{620, 1040, 1500, 1080}, 120, 32, 4); ok {
+		if _, _, ok := placeStrip(taskbar, notify, box{620, 1040, 1500, 1080}, nil, 120, 32, 4); ok {
 			t.Error("placed over the app buttons")
 		}
-		if x, _, ok := placeStrip(taskbar, notify, box{}, 120, 32, 4); !ok || x != 1486 {
+		if x, _, ok := placeStrip(taskbar, notify, box{}, nil, 120, 32, 4); !ok || x != 1486 {
 			t.Errorf("with no task list found: %d %v; want 1486 true", x, ok)
 		}
 		for name, c := range map[string][2]box{
@@ -40,7 +40,7 @@ func TestStrip(t *testing.T) {
 			"no notification area": {taskbar, {}},
 			"taskbar too low":      {{0, 1060, 1920, 1080}, {1610, 1060, 1920, 1080}},
 		} {
-			if _, _, ok := placeStrip(c[0], c[1], box{}, 120, 32, 4); ok {
+			if _, _, ok := placeStrip(c[0], c[1], box{}, nil, 120, 32, 4); ok {
 				t.Errorf("%s: placed", name)
 			}
 		}
@@ -122,7 +122,7 @@ func TestStrip(t *testing.T) {
 				t.Errorf("%s: empty width", tc.name)
 			}
 		}
-		if _, _, ok := placeStrip(box{0, 1050, 1920, 1080}, box{1686, 1050, 1920, 1080}, box{108, 1050, 518, 1080}, 120, 26, 4); !ok {
+		if _, _, ok := placeStrip(box{0, 1050, 1920, 1080}, box{1686, 1050, 1920, 1080}, box{108, 1050, 518, 1080}, nil, 120, 26, 4); !ok {
 			t.Error("26 px strip should fit on a 30 px taskbar")
 		}
 		mon := box{0, 0, 1920, 1080}
@@ -185,6 +185,39 @@ func TestStrip(t *testing.T) {
 		}
 		if _, _, ok := clipStrip(1600, 1090, 120, 32, mon); ok {
 			t.Error("strip below the screen: shown")
+		}
+	})
+
+	t.Run("SPEC-Tray-001-AC-48 the strip keeps off every button of the taskbar", func(t *testing.T) {
+		// Windows 11, as measured: a 32 px taskbar whose task list window ends at x 312 while its
+		// buttons, which are no windows, go on to 524; the Widgets button beside the notification area.
+		taskbar := box{0, 1048, 1920, 1080}
+		notify := box{1779, 1048, 1920, 1080}
+		tasks := box{40, 1048, 312, 1080}
+		start := box{0, 1048, 40, 1080}
+		apps := box{101, 1048, 524, 1080}
+		widgets := box{1615, 1048, 1767, 1080}
+		clock := box{1851, 1048, 1908, 1080} // in the notification area: never in the way
+		for name, c := range map[string]struct {
+			buttons []box
+			w       int
+			x       int
+			ok      bool
+		}{
+			"no Widgets button: beside the notification area": {[]box{start, apps, clock}, 113, 1779 - 4 - 113, true},
+			"left of the Widgets button":                      {[]box{start, apps, widgets, clock}, 113, 1615 - 4 - 113, true},
+			"buttons in any order":                            {[]box{widgets, clock, apps, start}, 113, 1615 - 4 - 113, true},
+			"room between Widgets and the notification area":  {[]box{apps, {1400, 1048, 1552, 1080}}, 113, 1779 - 4 - 113, true},
+			"app buttons past the task list window":           {[]box{{101, 1048, 1700, 1080}}, 113, 0, false},
+			"no room with the word":                           {[]box{{101, 1048, 1500, 1080}, widgets}, 113, 0, false},
+			"room without the word":                           {[]box{{101, 1048, 1500, 1080}, widgets}, 77, 1615 - 4 - 77, true},
+			"app buttons up to the Widgets button":            {[]box{{101, 1048, 1610, 1080}, widgets}, 77, 0, false},
+			"a button without a size":                         {[]box{apps, {1700, 1048, 1700, 1048}}, 113, 1779 - 4 - 113, true},
+		} {
+			x, y, ok := placeStrip(taskbar, notify, tasks, c.buttons, c.w, 28, 4)
+			if ok != c.ok || ok && (x != c.x || y != 1050) {
+				t.Errorf("%s: placed at %d,%d %v; want %d,1050 %v", name, x, y, ok, c.x, c.ok)
+			}
 		}
 	})
 }

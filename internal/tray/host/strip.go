@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
 
 	"github.com/astro05/AgentBell/internal/tray/icon"
 )
@@ -29,21 +30,39 @@ func (b box) h() int { return b.B - b.T }
 // placeStrip is where a strip w × h goes on the taskbar (D16): its right edge margin left of the
 // notification area, centred on the taskbar's height. ok is false where it can't go: a taskbar
 // that isn't horizontal, no notification area, or not enough room left of it (the app buttons,
-// tasks, reach into it).
-func placeStrip(taskbar, notify, tasks box, w, h, margin int) (x, y int, ok bool) {
+// tasks, reach into it). obstacles are the taskbar's buttons that are no windows (Windows 11's
+// app buttons and its Widgets button): the strip goes in the room nearest the notification area
+// that holds it with margin on both sides and none of them.
+func placeStrip(taskbar, notify, tasks box, obstacles []box, w, h, margin int) (x, y int, ok bool) {
 	if taskbar.w() <= taskbar.h() || notify.w() <= 0 || h > taskbar.h() {
 		return 0, 0, false
 	}
-	x = notify.L - margin - w
-	y = taskbar.T + (taskbar.h()-h)/2
 	left := taskbar.L
 	if tasks.w() > 0 {
 		left = tasks.R
 	}
-	if x < left+margin {
+	right, ok := freeRight(left, notify.L, obstacles, w+2*margin)
+	if !ok {
 		return 0, 0, false
 	}
-	return x, y, true
+	return right - margin - w, taskbar.T + (taskbar.h()-h)/2, true
+}
+
+// freeRight is the right end of the stretch nearest to right, between left and right, that is at
+// least need wide and that no obstacle reaches into; ok is false when there is none.
+func freeRight(left, right int, obstacles []box, need int) (end int, ok bool) {
+	byRight := slices.Clone(obstacles)
+	slices.SortFunc(byRight, func(a, b box) int { return b.R - a.R })
+	for _, o := range byRight {
+		if o.w() <= 0 || o.L >= right {
+			continue
+		}
+		if right-max(o.R, left) >= need {
+			return right, true
+		}
+		right = o.L
+	}
+	return right, right-left >= need
 }
 
 // textMask is a line of text as coverage (0 nothing .. 255 full), px pixels high, bold or not,

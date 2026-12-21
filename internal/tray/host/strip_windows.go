@@ -125,6 +125,7 @@ type strip struct {
 	btnR    int // the rightmost task button's right edge (Windows 10), read through MSAA
 	btnOK   bool
 	btnAt   time.Time
+	buttons taskbarButtons // where a Windows 11 taskbar has its buttons
 }
 
 var (
@@ -243,13 +244,23 @@ func (s *strip) update() {
 			tasks.R = r
 		}
 	}
+	var buttons []box
+	if content := findChild(taskbar, xamlTaskbarClass); content != 0 {
+		// Windows 11's app buttons and Widgets button are no windows: the strip waits for the
+		// first read of where they are, which calls update again, so it never shows over one.
+		var known bool
+		if buttons, known = s.buttons.get(taskbar, content, s.hwnd); !known {
+			s.hide()
+			return
+		}
+	}
 	look := stripLook{counts: s.counts, scale: scale, maxH: maxH, light: lightTaskbar(), hover: s.hover, label: true}
 	img := s.draw(look)
-	x, y, ok := placeStrip(tb, notify, tasks, img.Bounds().Dx(), img.Bounds().Dy(), margin)
+	x, y, ok := placeStrip(tb, notify, tasks, buttons, img.Bounds().Dx(), img.Bounds().Dy(), margin)
 	if !ok { // without the word, then not at all
 		look.label = false
 		img = s.draw(look)
-		if x, y, ok = placeStrip(tb, notify, tasks, img.Bounds().Dx(), img.Bounds().Dy(), margin); !ok {
+		if x, y, ok = placeStrip(tb, notify, tasks, buttons, img.Bounds().Dx(), img.Bounds().Dy(), margin); !ok {
 			s.hide()
 			return
 		}
@@ -544,10 +555,11 @@ type variantI4 struct {
 	pad        int64
 }
 
-type accObject struct{ vtbl *[23]uintptr }
+// comObject is a COM interface pointer: its first word is its vtable.
+type comObject struct{ vtbl *[96]uintptr }
 
 //go:uintptrescapes
-func (o *accObject) call(slot int, args ...uintptr) int32 {
+func (o *comObject) call(slot int, args ...uintptr) int32 {
 	r, _, _ := syscall.SyscallN(o.vtbl[slot], append([]uintptr{uintptr(unsafe.Pointer(o))}, args...)...)
 	return int32(r)
 }
@@ -564,7 +576,7 @@ func rightmostTaskButton(hwnd uintptr) (right int, ok bool) {
 			defer func() { _, _, _ = pCoUninitialize.Call() }()
 		}
 	}
-	var acc *accObject
+	var acc *comObject
 	hr, _, _ := pAccessibleObjectFromWindow.Call(hwnd, objIDClient, uintptr(unsafe.Pointer(&iidIAccessible)), uintptr(unsafe.Pointer(&acc)))
 	if hr != 0 || acc == nil {
 		return 0, false
