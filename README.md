@@ -16,6 +16,7 @@
   <a href="#install">Install</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#tray">Tray</a> ·
+  <a href="#phone-alerts">Phone alerts</a> ·
   <a href="#agents">Agents</a> ·
   <a href="#troubleshooting">Troubleshooting</a> ·
   <a href="#faq">FAQ</a>
@@ -32,6 +33,8 @@ AgentBell plays a sound and shows a desktop notification when your AI coding age
 - 🔔 **Three clear alerts:** `done`, `waiting` and `error`, each with its own sound.
 - 🤖 **16 agents:** `agentbell setup` finds them and adds a small hook; `agentbell uninstall` removes exactly that.
 - 📍 **A tray that shows them all:** who is running, who waits for you, and one click to go there.
+- 📱 **On your phone too:** the alert reaches you away from your desk, through the free ntfy app. [Three steps](#phone-alerts).
+- 🖥️ **Apps and IDEs too:** the same alerts from [desktop apps and IDE extensions](#apps-and-ides) that run the agent's hooks.
 - ⚡ **Never slows your agent:** the hook returns in milliseconds.
 - 🪶 **Light and private:** one file under 10 MB, no telemetry, no account.
 
@@ -164,6 +167,10 @@ agentbell phone
 ```
 
 If you had AgentBell before phone alerts existed, they are off until you run `agentbell phone on`.
+
+<p align="center">
+  <img src="site/images/phone.gif" alt="How to get AgentBell's alerts on a phone: install the ntfy app, run agentbell phone to see your Channel name, tap + in the app and type the name. agentbell phone test sends a test alert, and from then on the phone shows 'Claude Code · my-app: needs your input' when an agent waits." width="560">
+</p>
 
 1. Install the **ntfy** app on your phone (Android or iPhone).
 2. Run `agentbell phone`. It shows your **Channel name**, like `ab-7f3k-9q2x-w4m8`.
@@ -324,6 +331,10 @@ Yes: put `agentbell run --` in front of it, for example `agentbell run -- npm te
 ### How do I see which agents are running or waiting for me?
 
 Run `agentbell tray`. A bell in the Windows taskbar, macOS menu bar or Linux panel shows each agent as running, waiting or done. Click it and pick an agent to bring its terminal tab or editor window forward.
+
+### How do I get the alert on my phone?
+
+Install the free **ntfy** app (Android or iPhone), run `agentbell phone`, then tap **+** in the app and type the Channel name it shows. `agentbell phone test` sends a test alert. From then on your phone buzzes when an agent needs your input or stops on an error. More in [Phone alerts](#phone-alerts).
 
 ### Does it work in the VS Code terminal and in WSL?
 

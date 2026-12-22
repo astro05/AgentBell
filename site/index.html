@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AgentBell: notifications for Claude Code, Codex and other AI coding agents</title>
-<meta name="description" content="Get a sound and a desktop notification when Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI and 12 more AI coding agents finish, need your input or hit an error. Free and open source, for Windows, macOS and Linux.">
+<meta name="description" content="Get a sound and a desktop notification when Claude Code, Codex, Gemini CLI, GitHub Copilot and 12 more AI coding agents finish, need your input or hit an error. On your phone too. Free and open source, for Windows, macOS and Linux.">
 <link rel="canonical" href="https://astro05.github.io/AgentBell/">
 <meta name="theme-color" content="#1f2430">
 <meta name="google-site-verification" content="KEUL7C4d2Z4u3h4vei63oxgXb7N96WhD4S3EFTOjBLI">
@@ -27,7 +27,7 @@
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "AgentBell",
-  "description": "Plays a sound and shows a desktop notification when an AI coding agent such as Claude Code, Codex CLI, Gemini CLI or GitHub Copilot CLI finishes, needs your input, or stops on an error.",
+  "description": "Plays a sound and shows a desktop notification when an AI coding agent such as Claude Code, Codex, Gemini CLI or GitHub Copilot finishes, needs your input, or stops on an error. It can send the alert to your phone too.",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "Windows, macOS, Linux",
   "url": "https://astro05.github.io/AgentBell/",
@@ -60,7 +60,9 @@
   .buttons { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
   .btn { display: inline-block; padding: 10px 20px; border-radius: 8px; font-weight: 600; text-decoration: none; border: 1px solid var(--border); color: var(--fg); }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: #14171d; }
-  .demo { display: block; width: 560px; max-width: 100%; height: auto; margin: 40px auto 0; border-radius: 12px; border: 1px solid var(--border); }
+  .demo, .phone-demo { display: block; width: 560px; max-width: 100%; height: auto; margin: 40px auto 0; border-radius: 12px; border: 1px solid var(--border); }
+  .phone-demo { margin-top: 24px; }
+  .steps li { margin-bottom: 6px; }
   .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; padding: 0; list-style: none; }
   .features li { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; }
   .features strong { display: block; margin-bottom: 4px; }
@@ -82,7 +84,7 @@
 
 <header>
   <h1><span class="bell" aria-hidden="true">🔔</span>Notifications for Claude Code, Codex and other AI coding agents</h1>
-  <p class="lead">AgentBell plays a sound and shows a desktop notification when your AI coding agent <strong>finishes</strong>, <strong>needs your input</strong>, or <strong>stops on an error</strong>. One small, free program for Windows, macOS and Linux.</p>
+  <p class="lead">AgentBell plays a sound and shows a desktop notification when your AI coding agent <strong>finishes</strong>, <strong>needs your input</strong>, or <strong>stops on an error</strong>. One small, free program for Windows, macOS and Linux, with the alert <a href="#phone">on your phone</a> too.</p>
   <div class="buttons">
     <a class="btn primary" href="#install">Install</a>
     <a class="btn" href="https://github.com/astro05/AgentBell">View on GitHub</a>
@@ -97,8 +99,11 @@
   <li><strong>Three clear alerts</strong>Done, waiting and error, each with its own sound, so you know without looking.</li>
   <li><strong>16 AI coding agents</strong><code>agentbell setup</code> finds them and adds a small hook; <code>agentbell uninstall</code> removes exactly that.</li>
   <li><strong>A tray that shows them all</strong>Who is running, who waits for you, and one click to go there.</li>
+  <li><strong>On your phone too</strong>Away from your desk? The alert reaches your phone through the free ntfy app, in <a href="#phone">three steps</a>.</li>
+  <li><strong>Apps and IDEs too</strong>The same alerts from the <a href="#apps">desktop apps and IDE extensions</a> that run the agent's hooks.</li>
   <li><strong>Never slows your agent</strong>The hook returns in milliseconds.</li>
   <li><strong>Light and private</strong>One file under 10 MB. No telemetry, no account.</li>
+  <li><strong>Tells you about updates</strong>One notification when a new version is out. Nothing is installed until you choose it.</li>
   <li><strong>Any command too</strong><code>agentbell run -- npm test</code> alerts you when a build or test run ends.</li>
 </ul>
 
@@ -112,7 +117,7 @@
 <h3>Windows (PowerShell)</h3>
 <div class="code"><pre><code>irm https://raw.githubusercontent.com/astro05/AgentBell/main/install/install.ps1 | iex</code></pre></div>
 
-<p>Then run <code>agentbell test</code> to hear the sounds, and work as usual. More options, updates and uninstalling are in the <a href="https://github.com/astro05/AgentBell#install">README</a>.</p>
+<p>Then run <code>agentbell test</code> to hear the sounds, and work as usual. To update later, run <code>agentbell update</code>; the tray tells you when a new version is out. More options and uninstalling are in the <a href="https://github.com/astro05/AgentBell#install">README</a>.</p>
 
 <figure>
   <img src="images/setup.png" alt="agentbell setup lists the supported agents, with the ones found on this machine ticked" width="1233" height="586" loading="lazy">
@@ -122,15 +127,28 @@
 
 <h2 id="agents">Supported AI coding agents</h2>
 <ul class="agents">
-  <li>Claude Code</li><li>Codex CLI</li><li>Gemini CLI</li><li>Antigravity CLI</li><li>GitHub Copilot CLI</li><li>OpenCode</li><li>Grok Build</li><li>Qwen Code</li><li>Kimi Code CLI</li><li>Augment Auggie</li><li>Devin</li><li>Kiro</li><li>Mistral Vibe</li><li>Aider</li><li>Cline</li><li>Amp</li>
+  <li>Claude Code</li><li>Codex</li><li>Gemini CLI</li><li>Antigravity</li><li>GitHub Copilot</li><li>OpenCode</li><li>Grok Build</li><li>Qwen Code</li><li>Kimi Code</li><li>Augment Auggie</li><li>Devin</li><li>Kiro</li><li>Mistral Vibe</li><li>Aider</li><li>Cline</li><li>Amp</li>
 </ul>
 <p>Anything else: <code>agentbell run -- &lt;command&gt;</code> alerts you when the command exits.</p>
+
+<h3 id="apps">In desktop apps and IDEs too</h3>
+<p>AgentBell hears an agent through the agent's own hooks. Most desktop apps and IDE extensions run the same hooks as the terminal program, so <code>agentbell setup</code> covers them too, and the notification names the app, for example <code>Claude Code · my-app in VS Code</code>. Restart the app or IDE once if it was open during setup. Claude's chat and Cowork, and cloud, SSH and WSL sessions, can't be heard. The <a href="https://github.com/astro05/AgentBell#apps-and-ides">README lists every app</a> and what we know about it.</p>
 
 <h2 id="tray">See every agent at a glance</h2>
 <p><code>agentbell tray</code> puts a bell in the Windows taskbar, the macOS menu bar or the Linux panel. It shows your agents as <strong>running</strong>, <strong>waiting</strong> for you, or <strong>done</strong>. Click one to bring its terminal tab or editor window forward.</p>
 <figure>
   <img src="images/tray-menu.png" alt="The tray menu: AgentBell · 1 running · 1 waiting; Codex CLI · api-server waiting, Claude Code · my-app running, Gemini CLI · docs-site done; Clear done, Mute, Projects, Settings and Quit" width="494" height="279" loading="lazy">
 </figure>
+
+<h2 id="phone">Get the alert on your phone</h2>
+<p>Away from your desk? AgentBell can send the alert to your phone through the free <a href="https://ntfy.sh">ntfy</a> app. A new install has it on; you subscribe once:</p>
+<ol class="steps">
+  <li>Install the <strong>ntfy</strong> app on your phone (Android or iPhone).</li>
+  <li>Run <code>agentbell phone</code>. It shows your <strong>Channel name</strong>, like <code>ab-7f3k-9q2x-w4m8</code>.</li>
+  <li>In the app, tap <strong>+</strong> and type that name. Then run <code>agentbell phone test</code> and a test alert arrives.</li>
+</ol>
+<img class="phone-demo" src="images/phone.gif" width="1080" height="1080" loading="lazy" alt="How to get AgentBell's alerts on a phone: install the ntfy app, run agentbell phone to see your Channel name, tap + in the app and type the name. agentbell phone test sends a test alert, and from then on the phone shows 'Claude Code · my-app: needs your input' when an agent waits.">
+<p>From then on your phone buzzes when an agent <strong>needs your input or permission</strong>, or <strong>stopped on an error</strong>. The Channel name works like a password: anyone who knows it can read and send your alerts, so keep it to yourself. <code>agentbell phone off</code> turns phone alerts off. <a href="https://github.com/astro05/AgentBell#phone-alerts">All the options</a> are in the README.</p>
 
 <h2 id="faq">FAQ</h2>
 
@@ -140,11 +158,17 @@
 <h3>Can it tell me when Claude Code is waiting for permission or input?</h3>
 <p>Yes. AgentBell has three alerts, each with its own sound: <strong>done</strong> when the agent finishes, <strong>waiting</strong> when it needs your input or permission, and <strong>error</strong> when it stops on an error. So you can leave a long task running and come back only when it needs you.</p>
 
-<h3>Does it work with Codex CLI, Gemini CLI, GitHub Copilot CLI and other agents?</h3>
+<h3>Does it work with Codex, Gemini CLI, GitHub Copilot and other agents?</h3>
 <p>Yes, AgentBell works with <a href="#agents">16 AI coding agents</a>, and <code>agentbell setup</code> finds the ones on your machine. For any other tool, <code>agentbell run -- &lt;command&gt;</code> alerts you when the command exits.</p>
 
 <h3>Can I get an alert when any long command is done, like a build or tests?</h3>
 <p>Yes: put <code>agentbell run --</code> in front of it, for example <code>agentbell run -- npm test</code>. You get the alert when the command exits.</p>
+
+<h3>How do I get the alert on my phone?</h3>
+<p>Install the free <strong>ntfy</strong> app (Android or iPhone), run <code>agentbell phone</code>, then tap <strong>+</strong> in the app and type the Channel name it shows. <code>agentbell phone test</code> sends a test alert. <a href="#phone">See the three steps</a>.</p>
+
+<h3>Does it work in the Claude desktop app, VS Code and other IDEs?</h3>
+<p>In the ones that run the agent's hooks, yes. We ran Claude Code in the VS Code extension ourselves; the Claude desktop app's Code tab and others are documented by their vendors to run the same hooks. Claude's chat and Cowork run no hooks, so they can't be heard. <a href="#apps">More on apps and IDEs</a>.</p>
 
 <h3>Does it work in the VS Code terminal and in WSL?</h3>
 <p>Yes. In VS Code, the tray can bring forward the exact terminal tab or Claude Code session (turn on tray › Settings › VS Code terminal tabs). In WSL, the alerts play and show on the Windows desktop.</p>
@@ -153,7 +177,10 @@
 <p>Yes. From the tray menu you can mute for a while, mute one project, give a project its own sound, or pick the default sound. <code>agentbell test --sound ping</code> plays one sound so you can choose.</p>
 
 <h3>Does it slow down my agent or send my data anywhere?</h3>
-<p>No. The hook returns in milliseconds, AgentBell has no telemetry and no account, and it is a single program under 10 MB.</p>
+<p>No. The hook returns in milliseconds, AgentBell has no telemetry and no account, and it is a single program under 10 MB. One thing leaves your computer: with <a href="#phone">phone alerts</a> on, which they are after a new install, a short message (the agent's name, what happened and the project folder's name, never your code or prompts) goes to the ntfy server when an agent needs you. <code>agentbell phone off</code> stops it. The tray also asks GitHub once a day whether a newer release exists, which sends nothing about you or your work; <code>agentbell config set update.check false</code> stops that.</p>
+
+<h3>How do I know when there is a new version?</h3>
+<p>While the tray runs, it looks once a day. When a new version is out you get one notification, and the tray menu shows <strong>Update to vX.Y.Z…</strong> until you update. <code>agentbell update</code> does the same from a terminal.</p>
 
 <h3>Is it free?</h3>
 <p>Yes. AgentBell is open source under the <a href="https://github.com/astro05/AgentBell/blob/main/LICENSE">MIT license</a>.</p>
