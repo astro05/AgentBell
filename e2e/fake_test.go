@@ -114,6 +114,33 @@ func (m machine) run(t *testing.T, args ...string) result {
 	return runIn(t, m.environ, fakebell(t), args...)
 }
 
+// offPath takes every folder that holds an agentbell out of the machine's PATH, so that a test of
+// "not on PATH" says the same on a computer where AgentBell is installed.
+func (m machine) offPath(t *testing.T) machine {
+	t.Helper()
+	for _, kv := range m.environ {
+		name, value, _ := strings.Cut(kv, "=")
+		if !strings.EqualFold(name, "PATH") {
+			continue
+		}
+		var keep []string
+		for _, dir := range filepath.SplitList(value) {
+			held := false
+			for _, file := range []string{"agentbell", "agentbell.exe"} {
+				if info, err := os.Stat(filepath.Join(dir, file)); err == nil && !info.IsDir() {
+					held = true
+				}
+			}
+			if !held {
+				keep = append(keep, dir)
+			}
+		}
+		m.environ = with(m.environ, map[string]string{name: strings.Join(keep, string(os.PathListSeparator))})
+		return m
+	}
+	return m
+}
+
 // onPath puts the test build on the machine's PATH, as an installed agentbell is.
 func (m machine) onPath(t *testing.T) machine {
 	t.Helper()

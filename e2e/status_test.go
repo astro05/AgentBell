@@ -70,7 +70,7 @@ func everyState(t *testing.T) (machine, []*setuptest.Fake) {
 	}
 	fakes[0].VersionArgv = []string{os.Args[0], helperVersion}
 	fakes[4].Trust, fakes[4].Note = true, trustNote
-	m := newMachine(t, fakes, "s-absent", "s-editor")
+	m := newMachine(t, fakes, "s-absent", "s-editor").offPath(t)
 	if got := m.run(t, "setup", "--agents", "s-installed,s-trust,s-partial", "--yes"); got.code != 0 {
 		t.Fatalf("setup: exit %d, stderr %q", got.code, got.stderr)
 	}
