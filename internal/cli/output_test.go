@@ -214,9 +214,9 @@ func TestConfigListLook(t *testing.T) {
 		}
 		out := s.stdout.String()
 		for _, want := range []string{
-			"│ Setting                     │ Value │ From        │\n",
-			"│ sound.default               │ bell  │ " + bold("config file") + " │\n",
-			"│ sound.enabled               │ true  │ " + dim("default") + "     │\n",
+			"│ Setting                     │ Value           │ From        │\n",
+			"│ sound.default               │ bell            │ " + bold("config file") + " │\n",
+			"│ sound.enabled               │ true            │ " + dim("default") + "     │\n",
 			"\x1b[31m✗\x1b[0m cooldownSeconds  ",
 		} {
 			if !strings.Contains(out, want) {
@@ -233,7 +233,7 @@ func TestConfigListLook(t *testing.T) {
 		if code := cli.Run(t.Context(), nil, []string{"config", "list"}, env); code != 0 {
 			t.Fatalf("exit %d, stderr %q", code, s.stderr.String())
 		}
-		want := "╰─────────────────────────────┴───────┴─────────╯\n✗ " + file + "  the file is not valid JSON at line 1, column 12; using the defaults (E_CONFIG_PARSE)\n"
+		want := "╰─────────────────────────────┴─────────────────┴─────────╯\n✗ " + file + "  the file is not valid JSON at line 1, column 12; using the defaults (E_CONFIG_PARSE)\n"
 		if out := s.stdout.String(); !strings.HasSuffix(out, want) {
 			t.Errorf("stdout:\n%s\nwant it to end with %q", out, want)
 		}

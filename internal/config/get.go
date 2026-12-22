@@ -28,6 +28,12 @@ type Setting struct {
 func (c Config) Settings() []Setting {
 	keys := []string{keySoundEnabled, keySoundDefault, keySoundDone, keySoundWaiting, keySoundError,
 		keyDesktopOn, keyEventDone, keyEventWaiting, keyEventError, keyCooldown, keyTrayCounts}
+	for _, key := range phoneKeys {
+		// The Channel name has no default: it is listed once there is one.
+		if key != keyPhoneChannel || c.Phone.Channel != "" {
+			keys = append(keys, key)
+		}
+	}
 	agents := make([]string, 0, len(c.Agents))
 	for id := range c.Agents {
 		agents = append(agents, agentKey(id))
@@ -83,7 +89,7 @@ func (c Config) EventSound(event string) SoundRef {
 }
 
 // Get returns a key's effective value: bool, int, or string (SoundRef). The Sound of an Event
-// follows EventSound. An unknown key is an *Error with CodeKey.
+// follows EventSound, and the Channel name comes masked. An unknown key is an *Error with CodeKey.
 func Get(c Config, key string) (any, error) {
 	switch key {
 	case keySoundEnabled:
@@ -104,6 +110,21 @@ func Get(c Config, key string) (any, error) {
 		return c.CooldownSeconds, nil
 	case keyTrayCounts:
 		return c.Tray.TaskbarCounts, nil
+	case keyPhoneOn:
+		return c.Phone.Enabled, nil
+	case keyPhoneChannel:
+		// Never in full: what `config get` and `config list` print gets pasted (D23).
+		return MaskChannel(c.Phone.Channel), nil
+	case keyPhoneDone:
+		return c.Phone.Events.Done, nil
+	case keyPhoneWaiting:
+		return c.Phone.Events.Waiting, nil
+	case keyPhoneError:
+		return c.Phone.Events.Error, nil
+	case keyPhoneShowProject:
+		return c.Phone.ShowProject, nil
+	case keyPhoneServer:
+		return c.Phone.Server, nil
 	}
 	if id, ok := agentOf(key); ok && isAgentID(id) {
 		return c.Agents[id].Muted, nil

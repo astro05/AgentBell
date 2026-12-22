@@ -59,6 +59,14 @@ Keys:
   cooldownSeconds                0 to 60: Alerts of one Agent closer together merge into one
   tray.taskbarCounts             true or false: the tray shows the Agents' counts on the
                                  Windows taskbar
+  phone.enabled                  true or false: Alerts also go to your phone
+                                 ('agentbell phone on' turns it on and tests it)
+  phone.events.done, phone.events.waiting, phone.events.error
+                                 true or false: a Phone alert for this Event
+  phone.showProject              true or false: a Phone alert names the project
+  phone.server                   the ntfy server, when it isn't https://ntfy.sh
+  phone.channel                  the Channel name; shown masked ('agentbell phone'
+                                 shows it in full)
   agents.<agent-id>.muted        true or false: no Alerts for this Agent
   project.sound                  the Sound of every Alert from one project and the
                                  folders below it: a built-in Sound or a .wav file

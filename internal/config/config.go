@@ -21,6 +21,7 @@ type Config struct {
 	Agents              map[string]AgentSettings     // key: Agent ID
 	Projects            []ProjectSettings            // the Project Sounds, in file order, one per folder (0.15.0)
 	Tray                struct{ TaskbarCounts bool } // the Tray's counts on the Windows taskbar (0.16.0)
+	Phone               PhoneSettings                // Phone alerts (0.19.0)
 
 	fromFile map[string]bool // the dotted keys whose value came from the file
 }
@@ -156,10 +157,11 @@ func isAgentID(id string) bool {
 // Keys lists the dotted keys, with "agents.<agent-id>.muted" as a pattern, for help and error
 // messages.
 func Keys() []string {
-	return []string{
+	keys := []string{
 		keySoundEnabled, keySoundDefault, keySoundDone, keySoundWaiting, keySoundError,
-		keyDesktopOn, keyEventDone, keyEventWaiting, keyEventError, keyCooldown, keyTrayCounts, keyAgentPattern,
+		keyDesktopOn, keyEventDone, keyEventWaiting, keyEventError, keyCooldown, keyTrayCounts,
 	}
+	return append(append(keys, phoneKeys...), keyAgentPattern)
 }
 
 // defaults is the configuration of a machine with no config file.
@@ -168,6 +170,7 @@ func defaults() Config {
 	c.Sound = SoundSettings{Enabled: true, Default: chime}
 	c.Events.Done, c.Events.Waiting, c.Events.Error = true, true, true
 	c.Tray.TaskbarCounts = true
+	c.Phone = phoneDefaults()
 	return c
 }
 

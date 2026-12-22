@@ -46,7 +46,19 @@ func literal(key, value string) (hujson.Literal, error) {
 		return nil, &Error{Code: CodeValue, Message: fmt.Sprintf(format, args...)}
 	}
 	switch key {
-	case keySoundEnabled, keyDesktopOn, keyEventDone, keyEventWaiting, keyEventError, keyTrayCounts:
+	case keySoundEnabled, keyDesktopOn, keyEventDone, keyEventWaiting, keyEventError, keyTrayCounts,
+		keyPhoneOn, keyPhoneDone, keyPhoneWaiting, keyPhoneError, keyPhoneShowProject:
+	case keyPhoneChannel:
+		if !ValidChannel(value) {
+			return invalid("%s must be %s", key, channelRule)
+		}
+		return hujson.String(value), nil
+	case keyPhoneServer:
+		server, ok := phoneServer(value)
+		if !ok {
+			return invalid("%s must be %s", key, serverRule)
+		}
+		return hujson.String(server), nil
 	case keyCooldown:
 		n, err := strconv.Atoi(value)
 		if err != nil || n < minCooldown || n > maxCooldown {

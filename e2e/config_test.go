@@ -89,6 +89,12 @@ events.waiting=true (default)
 events.error=true (default)
 cooldownSeconds=3 (default)
 tray.taskbarCounts=true (default)
+phone.enabled=false (default)
+phone.events.done=false (default)
+phone.events.waiting=true (default)
+phone.events.error=true (default)
+phone.showProject=true (default)
+phone.server="https://ntfy.sh" (default)
 `
 
 // configIn returns an isolated environment whose config file is <home>/config.json, and that path.
@@ -150,6 +156,9 @@ func TestConfigList(t *testing.T) {
 			[3]string{"desktopNotification.enabled", "false", "default"}, [3]string{"events.done", "true", "default"},
 			[3]string{"events.waiting", "true", "default"}, [3]string{"events.error", "true", "default"},
 			[3]string{"cooldownSeconds", "3", "default"}, [3]string{"tray.taskbarCounts", "true", "default"},
+			[3]string{"phone.enabled", "false", "default"}, [3]string{"phone.events.done", "false", "default"},
+			[3]string{"phone.events.waiting", "true", "default"}, [3]string{"phone.events.error", "true", "default"},
+			[3]string{"phone.showProject", "true", "default"}, [3]string{"phone.server", "https://ntfy.sh", "default"},
 		)
 		if r.code != 0 || r.stderr != "" || r.stdout != table {
 			t.Errorf("config list: exit %d, stderr %q, stdout:\n%s\nwant exit 0 and:\n%s", r.code, r.stderr, r.stdout, table)
@@ -165,21 +174,27 @@ func TestConfigList(t *testing.T) {
 		}
 
 		r := runIn(t, environ, agentbell, "config", "list")
-		const want = `╭─────────────────────────────┬───────┬─────────────╮
-│ Setting                     │ Value │ From        │
-├─────────────────────────────┼───────┼─────────────┤
-│ sound.enabled               │ true  │ default     │
-│ sound.default               │ bell  │ config file │
-│ sound.done                  │ bell  │ default     │
-│ sound.waiting               │ bell  │ default     │
-│ sound.error                 │ bell  │ default     │
-│ desktopNotification.enabled │ false │ default     │
-│ events.done                 │ true  │ default     │
-│ events.waiting              │ true  │ default     │
-│ events.error                │ true  │ default     │
-│ cooldownSeconds             │ 3     │ default     │
-│ tray.taskbarCounts          │ true  │ default     │
-╰─────────────────────────────┴───────┴─────────────╯
+		const want = `╭─────────────────────────────┬─────────────────┬─────────────╮
+│ Setting                     │ Value           │ From        │
+├─────────────────────────────┼─────────────────┼─────────────┤
+│ sound.enabled               │ true            │ default     │
+│ sound.default               │ bell            │ config file │
+│ sound.done                  │ bell            │ default     │
+│ sound.waiting               │ bell            │ default     │
+│ sound.error                 │ bell            │ default     │
+│ desktopNotification.enabled │ false           │ default     │
+│ events.done                 │ true            │ default     │
+│ events.waiting              │ true            │ default     │
+│ events.error                │ true            │ default     │
+│ cooldownSeconds             │ 3               │ default     │
+│ tray.taskbarCounts          │ true            │ default     │
+│ phone.enabled               │ false           │ default     │
+│ phone.events.done           │ false           │ default     │
+│ phone.events.waiting        │ true            │ default     │
+│ phone.events.error          │ true            │ default     │
+│ phone.showProject           │ true            │ default     │
+│ phone.server                │ https://ntfy.sh │ default     │
+╰─────────────────────────────┴─────────────────┴─────────────╯
 ✗ cooldownSeconds  must be a whole number from 0 to 60; using 3 (E_CONFIG_VALUE)
 `
 		if r.code != 0 || r.stderr != "" || r.stdout != want {
@@ -296,6 +311,12 @@ events.waiting=true (file)
 events.error=false (file)
 cooldownSeconds=5 (file)
 tray.taskbarCounts=true (default)
+phone.enabled=false (default)
+phone.events.done=false (default)
+phone.events.waiting=true (default)
+phone.events.error=true (default)
+phone.showProject=true (default)
+phone.server="https://ntfy.sh" (default)
 agents.codex.muted=false (file)
 `
 		if got := l.settings(); got != wantSettings || len(l.Problems) != 0 {
@@ -363,7 +384,9 @@ func TestConfigSetRefuses(t *testing.T) {
 		writeFile(t, file, before)
 
 		keys := "sound.enabled, sound.default, sound.done, sound.waiting, sound.error, desktopNotification.enabled, " +
-			"events.done, events.waiting, events.error, cooldownSeconds, tray.taskbarCounts, agents.<agent-id>.muted"
+			"events.done, events.waiting, events.error, cooldownSeconds, tray.taskbarCounts, " +
+			"phone.enabled, phone.channel, phone.events.done, phone.events.waiting, phone.events.error, phone.showProject, phone.server, " +
+			"agents.<agent-id>.muted"
 		missing := filepath.Join(home, "missing.wav")
 		for _, tc := range []struct {
 			key, value, want string
