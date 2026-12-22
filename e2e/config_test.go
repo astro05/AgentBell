@@ -95,6 +95,7 @@ phone.events.waiting=true (default)
 phone.events.error=true (default)
 phone.showProject=true (default)
 phone.server="https://ntfy.sh" (default)
+update.check=true (default)
 `
 
 // configIn returns an isolated environment whose config file is <home>/config.json, and that path.
@@ -159,6 +160,7 @@ func TestConfigList(t *testing.T) {
 			[3]string{"phone.enabled", "false", "default"}, [3]string{"phone.events.done", "false", "default"},
 			[3]string{"phone.events.waiting", "true", "default"}, [3]string{"phone.events.error", "true", "default"},
 			[3]string{"phone.showProject", "true", "default"}, [3]string{"phone.server", "https://ntfy.sh", "default"},
+			[3]string{"update.check", "true", "default"},
 		)
 		if r.code != 0 || r.stderr != "" || r.stdout != table {
 			t.Errorf("config list: exit %d, stderr %q, stdout:\n%s\nwant exit 0 and:\n%s", r.code, r.stderr, r.stdout, table)
@@ -194,6 +196,7 @@ func TestConfigList(t *testing.T) {
 │ phone.events.error          │ true            │ default     │
 │ phone.showProject           │ true            │ default     │
 │ phone.server                │ https://ntfy.sh │ default     │
+│ update.check                │ true            │ default     │
 ╰─────────────────────────────┴─────────────────┴─────────────╯
 ✗ cooldownSeconds  must be a whole number from 0 to 60; using 3 (E_CONFIG_VALUE)
 `
@@ -317,6 +320,7 @@ phone.events.waiting=true (default)
 phone.events.error=true (default)
 phone.showProject=true (default)
 phone.server="https://ntfy.sh" (default)
+update.check=true (default)
 agents.codex.muted=false (file)
 `
 		if got := l.settings(); got != wantSettings || len(l.Problems) != 0 {
@@ -385,7 +389,7 @@ func TestConfigSetRefuses(t *testing.T) {
 
 		keys := "sound.enabled, sound.default, sound.done, sound.waiting, sound.error, desktopNotification.enabled, " +
 			"events.done, events.waiting, events.error, cooldownSeconds, tray.taskbarCounts, " +
-			"phone.enabled, phone.channel, phone.events.done, phone.events.waiting, phone.events.error, phone.showProject, phone.server, " +
+			"phone.enabled, phone.channel, phone.events.done, phone.events.waiting, phone.events.error, phone.showProject, phone.server, update.check, " +
 			"agents.<agent-id>.muted"
 		missing := filepath.Join(home, "missing.wav")
 		for _, tc := range []struct {

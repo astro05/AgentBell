@@ -22,6 +22,7 @@ type Config struct {
 	Projects            []ProjectSettings            // the Project Sounds, in file order, one per folder (0.15.0)
 	Tray                struct{ TaskbarCounts bool } // the Tray's counts on the Windows taskbar (0.16.0)
 	Phone               PhoneSettings                // Phone alerts (0.19.0)
+	Update              struct{ Check bool }         // the Tray's daily look for a newer release (0.21.0)
 
 	fromFile map[string]bool // the dotted keys whose value came from the file
 }
@@ -119,6 +120,9 @@ const (
 	keyTray         = "tray"
 	keyTaskbar      = "taskbarCounts"
 	keyTrayCounts   = keyTray + "." + keyTaskbar
+	keyUpdate       = "update"
+	keyCheck        = "check"
+	keyUpdateCheck  = keyUpdate + "." + keyCheck
 	keySoundEnabled = keySound + "." + keyEnabled
 	keySoundDefault = keySound + "." + keyDefault
 	keySoundDone    = keySound + "." + keyDone
@@ -161,7 +165,7 @@ func Keys() []string {
 		keySoundEnabled, keySoundDefault, keySoundDone, keySoundWaiting, keySoundError,
 		keyDesktopOn, keyEventDone, keyEventWaiting, keyEventError, keyCooldown, keyTrayCounts,
 	}
-	return append(append(keys, phoneKeys...), keyAgentPattern)
+	return append(append(keys, phoneKeys...), keyUpdateCheck, keyAgentPattern)
 }
 
 // defaults is the configuration of a machine with no config file.
@@ -171,6 +175,7 @@ func defaults() Config {
 	c.Events.Done, c.Events.Waiting, c.Events.Error = true, true, true
 	c.Tray.TaskbarCounts = true
 	c.Phone = phoneDefaults()
+	c.Update.Check = true
 	return c
 }
 

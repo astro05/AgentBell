@@ -47,7 +47,7 @@ func literal(key, value string) (hujson.Literal, error) {
 	}
 	switch key {
 	case keySoundEnabled, keyDesktopOn, keyEventDone, keyEventWaiting, keyEventError, keyTrayCounts,
-		keyPhoneOn, keyPhoneDone, keyPhoneWaiting, keyPhoneError, keyPhoneShowProject:
+		keyPhoneOn, keyPhoneDone, keyPhoneWaiting, keyPhoneError, keyPhoneShowProject, keyUpdateCheck:
 	case keyPhoneChannel:
 		if !ValidChannel(value) {
 			return invalid("%s must be %s", key, channelRule)

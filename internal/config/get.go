@@ -34,6 +34,7 @@ func (c Config) Settings() []Setting {
 			keys = append(keys, key)
 		}
 	}
+	keys = append(keys, keyUpdateCheck)
 	agents := make([]string, 0, len(c.Agents))
 	for id := range c.Agents {
 		agents = append(agents, agentKey(id))
@@ -110,6 +111,8 @@ func Get(c Config, key string) (any, error) {
 		return c.CooldownSeconds, nil
 	case keyTrayCounts:
 		return c.Tray.TaskbarCounts, nil
+	case keyUpdateCheck:
+		return c.Update.Check, nil
 	case keyPhoneOn:
 		return c.Phone.Enabled, nil
 	case keyPhoneChannel:

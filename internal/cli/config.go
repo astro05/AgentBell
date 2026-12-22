@@ -67,6 +67,8 @@ Keys:
   phone.server                   the ntfy server, when it isn't https://ntfy.sh
   phone.channel                  the Channel name; shown masked ('agentbell phone'
                                  shows it in full)
+  update.check                   true or false: the tray looks for a newer release once
+                                 a day and tells you
   agents.<agent-id>.muted        true or false: no Alerts for this Agent
   project.sound                  the Sound of every Alert from one project and the
                                  folders below it: a built-in Sound or a .wav file

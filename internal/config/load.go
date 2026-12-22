@@ -130,6 +130,14 @@ func (l *loader) root(root *hujson.Object) {
 				}
 				l.bool(v, keyTrayCounts, &c.Tray.TaskbarCounts)
 			})
+		case keyUpdate:
+			l.members(m.Value, key, func(name string, v hujson.Value) {
+				if name != keyCheck {
+					l.unknown(key + "." + name)
+					return
+				}
+				l.bool(v, keyUpdateCheck, &c.Update.Check)
+			})
 		default:
 			l.unknown(key)
 		}
