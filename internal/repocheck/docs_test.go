@@ -138,6 +138,18 @@ func TestDocs(t *testing.T) {
 		}
 	})
 
+	t.Run("SPEC-Distribution-001-AC-50 README and the v1.4.0 notes say what the daily look for a newer release does and sends", func(t *testing.T) {
+		if m := lacking(readme["Update"], "tray", "once a day", "github.com", "IP address", "version", "update.check false", "Check for updates", "Nothing is installed"); len(m) > 0 {
+			t.Errorf("README.md Update lacks %q", m)
+		}
+		if m := lacking(readme["Does it slow down my agent or send my data anywhere?"], "once a day", "newer release", "update.check false"); len(m) > 0 {
+			t.Errorf("README.md FAQ on what leaves the computer lacks %q", m)
+		}
+		if m := lacking(readFile(t, ".github/release-notes/v1.4.0.md"), "newer release", "once a day", "update.check false", "Older versions"); len(m) > 0 {
+			t.Errorf(".github/release-notes/v1.4.0.md lacks %q", m)
+		}
+	})
+
 	t.Run("SPEC-001-AC-40 README has Install per OS, Agents, Troubleshooting and License; CONTRIBUTING has Adding an Integration", func(t *testing.T) {
 		for _, h := range []string{"Install", "macOS", "Linux", "Windows", "Agents", "Troubleshooting", "License"} {
 			if _, ok := readme[h]; !ok {

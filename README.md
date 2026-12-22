@@ -202,6 +202,12 @@ agentbell update
 
 The same on every system. `agentbell update --check` only says whether a newer release exists. The download is checked before anything is replaced, your hooks keep working, and a running tray restarts on the new version.
 
+**You are told when there is a new version.** While the tray runs, it asks github.com once a day whether a newer release exists. When one does, you get one notification, and the tray menu shows **Update to vX.Y.Z…** until you update. Nothing is installed until you choose it and confirm.
+
+- **What the request sends:** nothing about you, your agents or your projects. GitHub sees your IP address and AgentBell's version, as it does for any download.
+- **Turn it off:** `agentbell config set update.check false`, or untick **Settings › Check for updates** in the tray menu.
+- Without the tray there is no notice: run `agentbell update --check` when you want to know. A copy built with `go install` is never checked.
+
 To go back to a version without the tray, run `agentbell uninstall --all` with the newer version first, then install the older one and run its `agentbell setup`.
 
 ## Uninstall
@@ -329,7 +335,7 @@ Yes. From the tray menu you can mute for a while, mute one project, give a proje
 
 ### Does it slow down my agent or send my data anywhere?
 
-No. The hook returns in milliseconds, AgentBell has no telemetry and no account, and it is a single program under 10 MB. One thing leaves your computer: with [Phone alerts](#phone-alerts) on, which they are after a new install, a short message (the agent's name, what happened and the project folder's name, never your code or prompts) goes to the ntfy server when an agent needs you. `agentbell phone off` stops it, and `agentbell config set phone.showProject false` leaves the project's name out.
+No. The hook returns in milliseconds, AgentBell has no telemetry and no account, and it is a single program under 10 MB. One thing leaves your computer: with [Phone alerts](#phone-alerts) on, which they are after a new install, a short message (the agent's name, what happened and the project folder's name, never your code or prompts) goes to the ntfy server when an agent needs you. `agentbell phone off` stops it, and `agentbell config set phone.showProject false` leaves the project's name out. The tray also asks GitHub once a day whether a newer release exists, which sends nothing about you or your work ([Update](#update)); `agentbell config set update.check false` stops that.
 
 ### How do I remove it?
 
