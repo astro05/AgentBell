@@ -127,6 +127,7 @@
   /* Two columns */
   .split { display: grid; grid-template-columns: 1fr 1fr; gap: 44px; align-items: center; }
   .split figure { margin: 0; display: grid; gap: 22px; justify-items: center; }
+  .phone-ui { display: block; width: 100%; margin-top: 26px; }
   .split img { border-radius: 10px; border: 1px solid var(--border); box-shadow: var(--shadow); }
   .ticks { padding: 0; margin: 0 0 20px; list-style: none; }
   .ticks li { padding-left: 30px; position: relative; margin-bottom: 10px; }
@@ -261,7 +262,7 @@
 </section>
 
 <section id="phone">
-  <div class="wrap split reveal">
+  <div class="wrap split reveal" style="align-items: start;">
     <div>
       <h2>Get the alert on your phone</h2>
       <p class="sub">Your phone buzzes when an agent needs your input or stopped on an error. It works through the free <a href="https://ntfy.sh">ntfy</a> app, and you connect your phone once.</p>
@@ -286,11 +287,14 @@
         <p class="note"><code>agentbell phone off</code> turns phone alerts off.</p>
       </div>
     </div>
+    <div>
     <div class="card">
       <h3>🔑 The Channel name works like a password</h3>
       <p>Anyone who knows it can read and send your alerts, so keep it to yourself. If it got out, <code>agentbell phone regenerate</code> makes a new one.</p>
       <h3>🔒 What is sent</h3>
       <p>A short message: the agent's name, what happened and the project folder's name. Never your code or your prompts. A new install has phone alerts on; nothing is sent while they are off. <a href="https://github.com/astro05/AgentBell#phone-alerts">All the options</a> are in the README.</p>
+    </div>
+    <img class="phone-ui" src="images/phone-ui.gif" width="1080" height="1080" loading="lazy" alt="How to connect a phone from the tray: click the bell, then Settings, Phone alerts, Channel name…. A small window shows the Channel name with a Copy button. In the ntfy app, tap + and type the name. From then on the phone shows 'Claude Code · my-app: needs your input' when an agent waits.">
     </div>
   </div>
 </section>

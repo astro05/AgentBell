@@ -147,6 +147,10 @@ Away from your desk? Your phone buzzes when an agent **needs your input or permi
 2. Click the bell, then **Settings › Phone alerts › Channel name…**. A small window shows your name, like `ab-7f3k-9q2x-w4m8`, with a copy button.
 3. In the app, tap **+** and type that name.
 
+<p align="center">
+  <img src="site/images/phone-ui.gif" alt="How to connect a phone from the tray: click the bell, then Settings, Phone alerts, Channel name…. A small window shows the Channel name with a Copy button. In the ntfy app, tap + and type the name. From then on the phone shows 'Claude Code · my-app: needs your input' when an agent waits." width="560">
+</p>
+
 In the same menu, **On** turns phone alerts on or off, and **Also when an agent finishes** adds an alert for finished work.
 
 **From a terminal**
