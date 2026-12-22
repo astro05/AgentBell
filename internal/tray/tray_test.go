@@ -462,6 +462,66 @@ func TestTrayInstance(t *testing.T) {
 		}
 	})
 
+	t.Run("SPEC-Tray-001-AC-01 a claim left by a Tray that died starting is removed by one `tray` at a time", func(t *testing.T) {
+		// Two that both saw the old claim could each remove it, the second removing the first's
+		// fresh one. The file `starting.takeover` is held for the removal.
+		m := newMachine(t)
+		dir := filepath.Join(m.dirs.State, "tray")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		claim, lock := filepath.Join(dir, "starting"), filepath.Join(dir, "starting.takeover")
+		old := time.Now().Add(-time.Minute)
+		stale := func(path string) {
+			t.Helper()
+			if err := os.WriteFile(path, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(path, old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// Another `tray` is removing the old claim this moment: this one starts nothing and
+		// leaves both files.
+		stale(claim)
+		if err := os.WriteFile(lock, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if release, ok := tray.Begin(m.dirs); ok {
+			release()
+			t.Fatal("the claim was given while another `tray` was removing the old one")
+		}
+		for _, path := range []string{claim, lock} {
+			if _, err := os.Stat(path); err != nil {
+				t.Errorf("%s: %v; want it left to the `tray` that holds it", filepath.Base(path), err)
+			}
+		}
+
+		// That `tray` died there: the next start clears its file, the one after gets the claim.
+		stale(lock)
+		if release, ok := tray.Begin(m.dirs); ok {
+			release()
+			t.Fatal("the claim was given in the same start that found the removal abandoned")
+		}
+		if _, err := os.Stat(lock); err == nil {
+			t.Fatal("the abandoned starting.takeover is still there")
+		}
+		release, ok := tray.Begin(m.dirs)
+		if !ok {
+			t.Fatal("no claim after the abandoned removal was cleared; want the old claim taken over")
+		}
+		if info, err := os.Stat(claim); err != nil || time.Since(info.ModTime()) > 10*time.Second {
+			t.Errorf("the claim file: %v, %v; want a fresh one", info, err)
+		}
+		release()
+		for _, path := range []string{claim, lock} {
+			if _, err := os.Stat(path); err == nil {
+				t.Errorf("%s is left behind", filepath.Base(path))
+			}
+		}
+	})
+
 	t.Run("SPEC-Tray-001-AC-02 a stale or foreign tray.json doesn't count; --stop stops the Tray", func(t *testing.T) {
 		self, _ := platform.ProcOf(os.Getpid())
 		for _, tc := range []struct {

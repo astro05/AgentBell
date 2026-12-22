@@ -30,6 +30,8 @@ const (
 	flashFor   = 5 * time.Second  // a row's "(can't bring forward)", the header's error
 	claimFile  = "starting"
 	claimStale = 5 * time.Second
+	// takeoverExt names the file held while a stale claim is removed (clearStale).
+	takeoverExt = ".takeover"
 )
 
 // askEvery is how often a running Tray asks for a newer release (D29); how often GitHub is
@@ -187,9 +189,38 @@ func claim(dirs platform.Dirs) (release func(), ok bool) {
 		if err != nil || time.Since(info.ModTime()) < claimStale {
 			return nil, false
 		}
-		_ = os.Remove(path) // left by a Tray that died starting
+		if !clearStale(path) {
+			return nil, false
+		}
 	}
 	return nil, false
+}
+
+// clearStale removes a claim left by a Tray that died starting; false when another Tray is doing
+// so, or has made a fresh claim since. One Tray at a time does it, behind a file of its own:
+// without it two Trays that both saw the old claim could each remove it, the second removing
+// the first's fresh one, and both would start.
+func clearStale(path string) bool {
+	lock := path + takeoverExt
+	f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		if info, err := os.Stat(lock); err == nil && time.Since(info.ModTime()) >= claimStale {
+			_ = os.Remove(lock) // left by a Tray that died right here: the next start gets through
+		}
+		return false
+	}
+	if err == nil {
+		_ = f.Close()
+		defer func() { _ = os.Remove(lock) }()
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist) // removed since: the claim is free
+	}
+	if time.Since(info.ModTime()) < claimStale {
+		return false // claimed again since the first look
+	}
+	return os.Remove(path) == nil
 }
 
 // state is what the running Tray knows: the Sessions as last read, and what the menu shows.
