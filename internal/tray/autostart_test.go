@@ -69,8 +69,9 @@ func TestAutostart(t *testing.T) {
 					stamp, _ = os.Stat(f.path)
 				} else {
 					r := entry.(registryRun)
-					if got := readRunValue(t, r.key); got != `"`+exe+`" tray --foreground` {
-						t.Fatalf("Run value %q", got)
+					got := readRunValue(t, r.key)
+					if want := `"` + os.Getenv("SystemRoot") + `\System32\conhost.exe" --headless "` + exe + `" tray --foreground`; !strings.EqualFold(got, want) {
+						t.Fatalf("Run value %q, want %q", got, want)
 					}
 				}
 

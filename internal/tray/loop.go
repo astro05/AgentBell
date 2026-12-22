@@ -60,6 +60,11 @@ func (t *Tray) runForeground(ctx context.Context, env cli.Env) error {
 	}
 	release()
 	defer removeInstance(dirs, self)
+	if t.deps.GOOS == "windows" {
+		if exe, err := t.deps.Exe(); err == nil {
+			registryRun{key: runKey}.repair(exe)
+		}
+	}
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

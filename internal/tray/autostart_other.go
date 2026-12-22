@@ -17,3 +17,4 @@ var errNoRegistry = errors.New("there is no registry on this OS")
 func (registryRun) set(string) error { return errNoRegistry }
 func (registryRun) remove() error    { return nil }
 func (registryRun) exists() bool     { return false }
+func (registryRun) repair(string)    {}
