@@ -20,9 +20,11 @@ jobs:
       fail-fast: true
       matrix:
         # macOS on Intel, as in ci.yml: the arm64 pool left this job unassigned twice (run 50347167942).
-        # The darwin/arm64 install is still tried on macos-latest by release-smoke.yml after publishing.
+        # The darwin/arm64 install is still tried on macos-latest by release-smoke.yml after publishing,
+        # where a missing runner doesn't fail the run.
         os: [windows-latest, macos-15-intel, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -57,6 +59,7 @@ jobs:
   release:
     needs: checks
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     # A maintainer approves each release before this job starts (SPEC-Distribution-001 D5, G8):
     # the environment's required reviewer is set in the repository's settings.
     environment: release
