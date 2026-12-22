@@ -32,6 +32,9 @@ func SetSeams(procOfFn func(int) (platform.Proc, error), aliveFn func(platform.P
 	return func() { procOf, alive, kill, setMute, clearMute = p, a, k, s, c }
 }
 
+// Begin is begin: the claim to start a Tray, as runForeground takes it after its first look.
+func Begin(dirs platform.Dirs) (release func(), ok bool) { return begin(dirs) }
+
 // SetRunKey points the Windows autostart entry at another registry key for one test.
 func SetRunKey(key string) func() {
 	old := runKey

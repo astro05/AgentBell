@@ -431,6 +431,37 @@ func TestTrayInstance(t *testing.T) {
 		}
 	})
 
+	t.Run("SPEC-Tray-001-AC-01 a `tray` that looked before another had started, and gets the claim after it, starts no second Tray", func(t *testing.T) {
+		// The order that let two through (CI run 51098277672, Windows): B looks for a Tray and finds
+		// none; A takes the claim, writes tray.json and gives the claim back; B takes the claim.
+		// This is B at that point: no claim held by anyone, and A's tray.json there.
+		m := newMachine(t)
+		self, err := platform.ProcOf(os.Getpid())
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(m.dirs.State, "tray")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(map[string]any{"schemaVersion": 1, "pid": self.PID,
+			"start": self.Start.UTC().Format(time.RFC3339Nano), "heartbeat": time.Now().UTC().Format(time.RFC3339Nano), "version": "a"})
+		if err := os.WriteFile(filepath.Join(dir, "tray.json"), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if !tray.Running(m.dirs) {
+			t.Fatal("the fixture's tray.json doesn't count as a running Tray")
+		}
+		release, ok := tray.Begin(m.dirs)
+		if ok {
+			release()
+			t.Error("the claim was given while a Tray runs; want none, so that no second Tray starts (EC-01)")
+		}
+		if _, err := os.Stat(filepath.Join(dir, "starting")); err == nil {
+			t.Error("the claim file is left behind")
+		}
+	})
+
 	t.Run("SPEC-Tray-001-AC-02 a stale or foreign tray.json doesn't count; --stop stops the Tray", func(t *testing.T) {
 		self, _ := platform.ProcOf(os.Getpid())
 		for _, tc := range []struct {

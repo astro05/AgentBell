@@ -46,9 +46,9 @@ func (t *Tray) runForeground(ctx context.Context, env cli.Env) error {
 	if Running(dirs) {
 		return nil // a second Tray exits at once (INV-01)
 	}
-	release, ok := claim(dirs)
+	release, ok := begin(dirs)
 	if !ok {
-		return nil // another Tray is starting this moment (EC-01)
+		return nil // another Tray is starting this moment, or has just started (EC-01)
 	}
 	self, err := procOf(os.Getpid())
 	if err != nil {
@@ -147,6 +147,23 @@ func (t *Tray) runForeground(ctx context.Context, env cli.Env) error {
 	}
 	logRecord(env, cmdTray, "", "stopped", "")
 	return nil
+}
+
+// begin takes the claim to start a Tray, and with the claim held looks once more for a running
+// one. runForeground looks before it asks for the claim, and between that look and the claim
+// another Tray can take the claim, write tray.json and give the claim back: without the second
+// look both would run (EC-01). Whoever holds the claim is the only one deciding, so this look
+// can't be overtaken.
+func begin(dirs platform.Dirs) (release func(), ok bool) {
+	release, ok = claim(dirs)
+	if !ok {
+		return nil, false
+	}
+	if Running(dirs) {
+		release()
+		return nil, false
+	}
+	return release, true
 }
 
 // claim makes the file that says a Tray is starting; false when another holds a fresh one. The
