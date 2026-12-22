@@ -19,15 +19,15 @@ State on 2026-12-22. Machines so far: one Windows 11 PC (build 26300), and Ubunt
 | Agent | Form | Vendor says it runs the hooks | Windows | macOS | Linux |
 |---|---|---|---|---|---|
 | Claude Code | VS Code extension | yes | run 2026-12-22 (astro05's PC, extension in VS Code): done heard, the notification and the session name VS Code | not run | not run |
-| Claude Code | Claude desktop app, Code tab (local session) | yes | not run to the end: on 2026-12-22 the app's logs showed no AgentBell hook started, cause not found (see *Open*) | not run | not run |
+| Claude Code | Claude desktop app, Code tab (local session) | yes | not run: the app's logs from 2026-12-05 to 2026-12-22 show no local session in the Code tab at all (`CliGovernor`: 0 sessions), so no hook had a reason to start (see *Open*) | not run | not run |
 | Claude Code | JetBrains plugin | yes (it runs `claude` in the IDE's terminal) | not run | not run | not run |
 | Codex | Codex in the ChatGPT desktop app | yes | not run | not run | not run |
 | Codex | IDE extension (VS Code, Cursor, Windsurf) | not stated | not run | not run | not run |
 | Gemini CLI | IDE companion (the CLI in the IDE's terminal) | yes | not run | not run | not run |
-| Antigravity | Antigravity App and Antigravity IDE | yes in the docs; users report the hooks don't fire | not run to the end: on 2026-12-22 the app's logs showed no hook started | not run | not run |
+| Antigravity | Antigravity App and Antigravity IDE | yes in the docs; users report the hooks don't fire | not run: the app was last opened on 2026-12-08, before the hook was installed (2026-12-19). The CLI (`agy`) in a terminal: done heard 2026-12-22 | not run | not run |
 | GitHub Copilot | Copilot in VS Code (agent hooks, preview) | yes, done and running | not run | not run | not run |
 | OpenCode | OpenCode Desktop | yes | not run | not run | not run |
-| Grok Build | Grok Build desktop app (formerly Cursor) | yes | not run to the end: on 2026-12-22 the app had loaded AgentBell's `stop` hook, and the logs kept showed no local task ending (one window was a cloud agent, which runs its hooks elsewhere). Start hooks: tests only | not run | not run |
+| Grok Build | Grok Build desktop app (formerly Cursor) | yes | not run to the end: on 2026-12-22, after `agentbell setup` and a restart, the app's hooks log reads "Loaded 3 user hook(s) for steps: stop, beforeSubmitPrompt, preToolUse". The only window with a task was a cloud agent (its hooks log reads `/home/ubuntu/.cursor/hooks.json`), which runs its hooks elsewhere; no local task ran. Start hooks: tests only | not run | not run |
 | Kimi Code | Kimi Code Desktop | yes | not run | not run | — |
 | Augment Auggie | Augment for VS Code and IntelliJ | yes | not run | not run | not run |
 | Devin | Devin Desktop | yes | not run | not run | not run |
@@ -40,8 +40,9 @@ Forms with no hooks AgentBell can reach, so there is nothing to run: Claude's Co
 
 ### Open
 
-- **Claude desktop app, Code tab, on Windows.** Its documentation says local sessions run the hooks of `~/.claude/settings.json`. On the one PC checked, no AgentBell hook showed in the app's logs. PATH is not the cause there (the user `Path` holds AgentBell's folder). Not yet done: one local task in the Code tab with the app restarted after setup, read against the app's log and AgentBell's log.
-- **Antigravity App and IDE.** The same check, to settle whether the hooks fire outside the CLI.
+- **Claude desktop app, Code tab, on Windows.** Its documentation says local sessions run the hooks of `~/.claude/settings.json`. On the one PC checked the app (the Microsoft Store package) had run no local session in the Code tab, only chat, Cowork and remote sessions, which is why no AgentBell hook showed in its logs (`%LOCALAPPDATA%\Claude\logs\main.log`). No fault was found. Not yet done: one local task in the Code tab, read against that log and AgentBell's log.
+- **Antigravity App and IDE.** The same check, to settle whether the hooks fire outside the CLI. On the PC checked the app had not been opened since the hook was installed, so its logs say nothing either way.
+- **Grok Build desktop app (Cursor) on Windows.** The hooks are loaded. Not yet done: one task in a local window (a folder on this PC, not a cloud agent), read against Output › Hooks and AgentBell's log.
 - **Cline's folder on Windows.** The extension's source builds its hooks folder as `<home>\Documents\Cline\Hooks`. AgentBell writes to the Documents folder Windows reports, which differs when Documents is redirected (OneDrive). Nobody has run it with a redirected folder.
 
 ## How to run a Form
