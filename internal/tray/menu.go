@@ -41,6 +41,7 @@ const (
 	labelConnectAll = "Connect all"
 	labelAllOK      = "All connected"
 	labelUpdate     = "Update AgentBell…"
+	labelCheck      = "Check for updates"
 	labelCounts     = "Counts on taskbar"
 	labelVSCode     = "VS Code terminal tabs"
 	labelLogin      = "Start with login"
@@ -148,10 +149,16 @@ func (s *state) menu(at time.Time) []host.Item {
 		sep,
 		s.agentsMenu(),
 		host.Item{ID: s.id("update", s.runUpdate), Label: labelUpdate},
+		host.Item{ID: s.id("update.check", func() {
+			s.setting("update.check", fmt.Sprint(!s.configNow().Update.Check))
+		}), Label: labelCheck, Checkable: true, Checked: c.Update.Check},
 		sep,
 		host.Item{ID: s.id("login", s.toggleLogin), Label: labelLogin, Checkable: true, Checked: s.autostart},
 		host.Item{ID: s.id("doctor", s.runDoctor), Label: labelDoctor},
 	)
+	if s.newer != "" {
+		items = append(items, host.Item{ID: s.id("update-notice", s.runUpdate), Label: updateTo(s.newer) + "…"})
+	}
 	items = append(items, host.Item{Label: labelSettings, Children: settings})
 	items = append(items, sep, host.Item{ID: s.id("quit", s.quit), Label: labelQuit})
 	return items

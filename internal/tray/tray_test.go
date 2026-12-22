@@ -126,6 +126,9 @@ type machine struct {
 	terminal                string                       // the Sessions' terminal; "": Windows Terminal; "-": none
 	chain                   []string                     // the executables of the Sessions' chain
 	lookPath                func(string) (string, error) // finds programs; nil: none found
+	latest                  func() string                // the newer release the Tray is told of; nil: it can't ask
+	noticesMu               sync.Mutex
+	notices                 [][2]string // the Desktop notifications the Tray showed itself: title, body
 	ctx                     context.Context
 	activator               fakeActivator
 	// windows are the programs other than the Tray it was asked to start; windowErr is what
@@ -223,8 +226,25 @@ func (m *machine) getenv(name string) string {
 	return ""
 }
 
+// shownNotices is the Desktop notifications the Tray showed itself, so far.
+func (m *machine) shownNotices() [][2]string {
+	m.noticesMu.Lock()
+	defer m.noticesMu.Unlock()
+	return slices.Clone(m.notices)
+}
+
 func (m *machine) newTray() *tray.Tray {
+	var latest func(context.Context, cli.Env) string
+	if m.latest != nil {
+		latest = func(context.Context, cli.Env) string { return m.latest() }
+	}
 	return tray.New(tray.Deps{
+		Latest: latest,
+		Notify: func(_ context.Context, _ cli.Env, title, body string) {
+			m.noticesMu.Lock()
+			defer m.noticesMu.Unlock()
+			m.notices = append(m.notices, [2]string{title, body})
+		},
 		Host: func() host.Host { return m.host },
 		GoTo: func(_ context.Context, _ cli.Env, s alert.Session) tray.Result {
 			if m.goTo != nil {

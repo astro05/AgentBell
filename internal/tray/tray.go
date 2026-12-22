@@ -68,6 +68,12 @@ type Deps struct {
 	// Activate takes the clicks on AgentBell's Windows notifications straight from Windows,
 	// handing each one's launch arguments to h until stop (D24); nil: activator.Serve.
 	Activate func(h func(args string)) (stop func(), err error)
+	// Latest gives the tag of a release newer than this program, "" for none: what the Update
+	// notice asks while update.check is on (D29; SPEC-Distribution-001 D25); nil: never asked.
+	Latest func(ctx context.Context, env cli.Env) string
+	// Notify shows a Desktop notification that belongs to no Session: the Update notice's
+	// (D29); nil: none is shown.
+	Notify func(ctx context.Context, env cli.Env, title, body string)
 }
 
 // Tray holds the Tray's commands.

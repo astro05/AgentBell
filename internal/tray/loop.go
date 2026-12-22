@@ -32,6 +32,10 @@ const (
 	claimStale = 5 * time.Second
 )
 
+// askEvery is how often a running Tray asks for a newer release (D29); how often GitHub is
+// really asked is update.Latest's rule. Tests shorten it.
+var askEvery = time.Hour
+
 // runForeground is `tray --foreground`: the Tray itself, in this process, until it is stopped,
 // quit, or the user logs out.
 func (t *Tray) runForeground(ctx context.Context, env cli.Env) error {
@@ -69,9 +73,9 @@ func (t *Tray) runForeground(ctx context.Context, env cli.Env) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	s := newState(t, env, cancel)
-	s.poll()
 	h := t.deps.Host()
-	s.host = h
+	s.host = h // before the first poll: the answer about a newer release shows through it (D29)
+	s.poll()
 
 	var loops sync.WaitGroup
 	defer loops.Wait()
@@ -199,6 +203,11 @@ type state struct {
 	actions     map[int]func()
 	shown       string // what the host shows, to tell a change
 	autostart   bool
+	// The Update notice (D29): the newer release as last answered, when it was last asked for,
+	// and whether an answer is awaited.
+	newer   string
+	askedAt time.Time
+	asking  bool
 }
 
 // fileStamp tells a file's change: its size and modification time.
@@ -270,6 +279,7 @@ func (s *state) poll() bool {
 		}
 	}
 	s.autostart = autostartFor(s.t.deps.GOOS, s.env).exists()
+	s.askLatest(nowAt)
 
 	list := make([]alert.Session, 0, len(s.sessions))
 	for _, session := range s.sessions {
@@ -314,6 +324,7 @@ func (s *state) signature(at time.Time) string {
 	fmt.Fprintf(&b, "|%v|%v|%v|%t%v", s.config.Sound, s.config.DesktopNotification, s.config.Tray, s.agentsKnown, s.agents)
 	// The two Phone alerts settings the menu shows (D26); the Channel name is no part of it.
 	fmt.Fprintf(&b, "|%t|%t|", s.config.Phone.Enabled, s.config.Phone.Events.Done)
+	fmt.Fprintf(&b, "%s|%t|", s.newer, s.config.Update.Check)
 	for _, p := range s.config.Projects {
 		fmt.Fprintf(&b, "%s=%s;", p.Folder, p.Sound)
 	}

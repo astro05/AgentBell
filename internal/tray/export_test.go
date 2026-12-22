@@ -49,6 +49,13 @@ func RunUpdate(env cli.Env, goos, exe string, start func([]string) error, lookPa
 	return runUpdate(env, goos, exe, doctorOS{start: start, lookPath: lookPath})
 }
 
+// SetAskEvery sets how often a Tray asks for a newer release, for one test.
+func SetAskEvery(d time.Duration) func() {
+	old := askEvery
+	askEvery = d
+	return func() { askEvery = old }
+}
+
 // SetClickWait sets how long go -Embedding waits for its click, for one test.
 func SetClickWait(d time.Duration) func() {
 	old := clickWait

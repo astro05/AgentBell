@@ -50,7 +50,7 @@ func main() {
 	}
 	phones := phone.New(phone.Deps{})
 	alerter := alert.New(alert.Deps{Mappers: mappers, Players: players, Notifiers: notifiers, Host: host, Phone: phoneAlert(phones)})
-	tr := tray.New(tray.Deps{})
+	tr := tray.New(tray.Deps{Latest: update.Latest(update.Deps{}), Notify: trayNotice})
 	installer := setup.New(setup.Deps{
 		Integrations:          known,
 		System:                system,
@@ -87,6 +87,12 @@ func phoneAlert(p *phone.Phone) func(ctx context.Context, env cli.Env, a alert.P
 	return func(ctx context.Context, env cli.Env, a alert.PhoneAlert) (string, string) {
 		return p.Alert(ctx, env, phone.Kind(a.Event), a.Agent, a.Project)
 	}
+}
+
+// trayNotice shows a Desktop notification of the Tray's own, the Update notice
+// (SPEC-Tray-001 D29), with the notifiers Alerts use.
+func trayNotice(ctx context.Context, env cli.Env, title, body string) {
+	desktop.Show(ctx, notifiers(env), desktop.Notification{Key: "agentbell-update", Title: title, Body: body})
 }
 
 // system returns what Integrations may read of this machine.
