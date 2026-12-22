@@ -22,6 +22,7 @@ import (
 	"github.com/astro05/AgentBell/internal/alert/desktop"
 	"github.com/astro05/AgentBell/internal/alert/sound"
 	"github.com/astro05/AgentBell/internal/cli"
+	"github.com/astro05/AgentBell/internal/phone"
 	"github.com/astro05/AgentBell/internal/platform"
 	"github.com/astro05/AgentBell/internal/setup"
 	"github.com/astro05/AgentBell/internal/tray"
@@ -47,7 +48,8 @@ func main() {
 	for i, in := range known {
 		mappers[i] = in
 	}
-	alerter := alert.New(alert.Deps{Mappers: mappers, Players: players, Notifiers: notifiers, Host: host})
+	phones := phone.New(phone.Deps{})
+	alerter := alert.New(alert.Deps{Mappers: mappers, Players: players, Notifiers: notifiers, Host: host, Phone: phoneAlert(phones)})
 	tr := tray.New(tray.Deps{})
 	installer := setup.New(setup.Deps{
 		Integrations:          known,
@@ -59,9 +61,10 @@ func main() {
 		TurnOnTray:            turnOnTray(tr),
 		Dispatch:              dispatcher(alerter),
 	})
-	commands := append(alerter.Commands(), installer.Commands()...)
+	commands := append(alerter.Commands(), phones.Commands()...)
+	commands = append(commands, installer.Commands()...)
 	commands = append(commands, tr.Commands()...)
-	commands = append(commands, cli.Doctor(alerter.DoctorSection, installer.DoctorSection, tr.DoctorSection), update.Command(update.Deps{
+	commands = append(commands, cli.Doctor(alerter.DoctorSection, phones.DoctorSection, installer.DoctorSection, tr.DoctorSection), update.Command(update.Deps{
 		TrayRunning: func(env cli.Env) bool { return tray.Running(env.Dirs) },
 		RestartTray: tray.Restart,
 	}))
@@ -75,6 +78,14 @@ func main() {
 	})
 	stop()
 	os.Exit(code)
+}
+
+// phoneAlert is how an Alert sends its Phone alert (SPEC-Alert-001 D27): the alert module knows
+// nothing of the phone module, and gets its sender here.
+func phoneAlert(p *phone.Phone) func(ctx context.Context, env cli.Env, a alert.PhoneAlert) (outcome, code string) {
+	return func(ctx context.Context, env cli.Env, a alert.PhoneAlert) (string, string) {
+		return p.Alert(ctx, env, phone.Kind(a.Event), a.Agent, a.Project)
+	}
 }
 
 // system returns what Integrations may read of this machine.

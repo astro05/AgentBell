@@ -79,7 +79,7 @@ func TestDoctor(t *testing.T) {
 		for _, s := range doc.Sections {
 			titles = append(titles, s.Title)
 		}
-		if want := []string{"AgentBell", "Configuration", "Alert", "Agents", "Tray", "Log"}; !slices.Equal(titles, want) {
+		if want := []string{"AgentBell", "Configuration", "Alert", "Phone", "Agents", "Tray", "Log"}; !slices.Equal(titles, want) {
 			t.Errorf("sections %q; want %q", titles, want)
 		}
 

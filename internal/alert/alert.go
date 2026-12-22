@@ -5,6 +5,7 @@
 package alert
 
 import (
+	"context"
 	"runtime"
 	"time"
 
@@ -30,6 +31,17 @@ type Deps struct {
 	Notifiers func(env cli.Env) []Notifier // usable notifiers, in order (alert/desktop.Select); nil: none
 	Host      func(env cli.Env) Host       // what the doctor section reads of the machine; nil: this OS, not WSL
 	Getwd     func() (string, error)       // the folder this process runs in; nil: os.Getwd (Origin)
+	// Phone sends a Phone alert and reports "phone-sent", or "phone-failed" and a code (D27);
+	// nil: no Alert has a Phone alert. It must return by ctx's end and never panic.
+	Phone func(ctx context.Context, env cli.Env, p PhoneAlert) (outcome, code string)
+}
+
+// PhoneAlert is what Deps.Phone gets of an Alert: the Event, the Agent's display name and the
+// project's name ("" when there is none). Nothing else of the Request leaves the machine.
+type PhoneAlert struct {
+	Event   Event
+	Agent   string
+	Project string
 }
 
 // Alerter holds Alert's commands.

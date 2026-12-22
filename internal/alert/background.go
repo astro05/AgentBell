@@ -57,8 +57,8 @@ func (a *Alerter) alertCommand() cli.Command {
 }
 
 // alert gives the Alert for r: the Sound, unless the foreground's bell already stood in for it
-// (withSound false), and the Desktop notification. The two run side by side, so a slow one
-// doesn't hold up the other, and each writes a log record of its own (cmd=alert).
+// (withSound false), the Desktop notification and the Phone alert (D27). They run side by side,
+// so a slow one doesn't hold up the others, and each writes a log record of its own (cmd=alert).
 // projectSound is the Project Sound of the Alert's folder, which comes first (D24); "" for none.
 // session is the Session key a click on the notification goes to (D25); "" for none.
 func (a *Alerter) alert(ctx context.Context, env cli.Env, r Request, o origin, withSound bool, projectSound, session string) {
@@ -103,8 +103,17 @@ func (a *Alerter) alert(ctx context.Context, env cli.Env, r Request, o origin, w
 			return shown.Outcome, shown.Code // why it failed stays out of the log: a notifier's own words
 		})
 	}
+	if a.deps.Phone != nil && env.Config.PhoneWants(string(r.Event)) {
+		part(func() (string, string) {
+			// The Agent's display name and the project's name, nothing else of the Request (D27).
+			return a.deps.Phone(ctx, env, PhoneAlert{Event: r.Event, Agent: a.displayName(r.Agent), Project: o.project})
+		})
+	}
 	parts.Wait()
 }
+
+// outcomePhoneFailed is what Deps.Phone reports of a Phone alert that didn't go (SPEC-Alert-002).
+const outcomePhoneFailed = "phone-failed"
 
 // kindOf is what a Desktop notification for e is about.
 func kindOf(e Event) desktop.Kind {

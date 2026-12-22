@@ -74,6 +74,8 @@ type machine struct {
 	width      int                                         // stdout is a terminal this wide; 0: not a terminal
 	stdout     *bytes.Buffer                               // where stdout goes, for a test that watches it while it grows; nil: a buffer of its own
 	ancestors  func(pid, max int) ([]platform.Proc, error) // the process table; nil: an empty chain
+	// phone sends the Phone alert; nil: no Alert has one
+	phone func(ctx context.Context, e cli.Env, p alert.PhoneAlert) (outcome, code string)
 }
 
 // ran is what one command did, as far as anyone outside can tell.
@@ -139,6 +141,7 @@ func (m machine) exec(t *testing.T, other func(*alert.Alerter) cli.Command, args
 			}
 			return "", errors.New("no working folder")
 		},
+		Phone: m.phone,
 	})
 	if m.deadline != 0 {
 		alerter.SetDeadline(m.deadline)

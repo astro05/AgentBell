@@ -78,6 +78,7 @@ func (a *Alerter) dispatch(env cli.Env, r Request) (Outcome, string) {
 	// nothing.
 	c := env.Config
 	wantSound, wantNotification := c.Sound.Enabled, c.DesktopNotification.Enabled
+	wantPhone := a.deps.Phone != nil && c.PhoneWants(string(r.Event)) // D27
 	switch {
 	case !eventOn(env, r.Event):
 		return OutcomeSkippedEventOff, ""
@@ -85,7 +86,7 @@ func (a *Alerter) dispatch(env cli.Env, r Request) (Outcome, string) {
 		// A Mute of everything or of this place (D23) is checked before the Cooldown, so a
 		// muted Event doesn't hold the next Alert up.
 		return OutcomeSkippedMuted, ""
-	case !wantSound && !wantNotification:
+	case !wantSound && !wantNotification && !wantPhone:
 		return OutcomeSkippedDisabled, ""
 	}
 
@@ -102,12 +103,13 @@ func (a *Alerter) dispatch(env cli.Env, r Request) (Outcome, string) {
 			args = append(args, "--message", message)
 		}
 	}
-	if wantNotification {
+	if wantNotification || wantPhone {
 		// Only the foreground knows the Agent's folder and terminal (D13); neither is logged.
+		// A Phone alert names the project too (D27), and never gets the Message.
 		args = append(args, o.args()...)
-		if session != "" {
-			args = append(args, "--session", session) // a click goes to it (D25)
-		}
+	}
+	if wantNotification && session != "" {
+		args = append(args, "--session", session) // a click goes to it (D25)
 	}
 	if wantSound {
 		if ref, ok := c.ProjectSound(o.folder); ok { // D24: the project's Sound comes first
@@ -117,10 +119,11 @@ func (a *Alerter) dispatch(env cli.Env, r Request) (Outcome, string) {
 	code := ""
 	if wantSound && len(a.deps.Players(env)) == 0 {
 		// Only the foreground has the Agent's terminal, so the bell rings here (D6). The
-		// background process is then left with the Desktop notification, if one is wanted.
+		// background process is then left with the Desktop notification and the Phone alert, if
+		// one is wanted.
 		rang := a.bell()
 		switch {
-		case wantNotification:
+		case wantNotification || wantPhone:
 			code = codeNoPlayer
 			args = append(args, "--no-sound")
 		case rang:
@@ -182,6 +185,9 @@ func logOutcome(env cli.Env, cmd string, r Request, outcome, code string, starte
 		level = applog.Info
 	case codeNotifyInput, codePayloadLimit, sound.CodeSoundFile: // the Alert went ahead
 		level = applog.Warn
+	}
+	if outcome == outcomePhoneFailed && code != codeInternal {
+		level = applog.Warn // D27: a Phone alert that didn't go leaves the rest of the Alert as it is
 	}
 	env.Log.Write(applog.Record{
 		Level:      level,
