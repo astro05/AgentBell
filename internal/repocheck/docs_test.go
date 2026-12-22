@@ -4,6 +4,7 @@ package repocheck
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -65,6 +66,30 @@ func TestDocs(t *testing.T) {
 		}
 		if m := lacking(readFile(t, ".github/workflows/release.yml"), `header=".github/release-notes/${TAG%%-*}.md"`, `cat "$header"`, "cat dist/CHANGELOG.md", "--notes-file"); len(m) > 0 {
 			t.Errorf("release.yml doesn't put the release's header above the changelog: lacks %q", m)
+		}
+	})
+
+	t.Run("SPEC-Alert-002-AC-23 README has Phone alerts: the commands, the settings, what the server sees; and no new module", func(t *testing.T) {
+		section := readme["Phone alerts"]
+		if m := lacking(section, "`agentbell phone`", "`agentbell phone on`", "`agentbell phone off`", "`agentbell phone regenerate`", "ntfy",
+			"phone.events.done", "phone.showProject", "phone.server", "What the server can see", "works like a password",
+			"Never", "your code", "your prompts"); len(m) > 0 {
+			t.Errorf("README.md Phone alerts lacks %q", m)
+		}
+		// Phone alerts came with the standard library and the modules AgentBell had (DEC-001).
+		var modules []string
+		for _, line := range strings.Split(readFile(t, "go.mod"), "\n") {
+			fields := strings.Fields(strings.TrimPrefix(strings.TrimSpace(line), "require "))
+			if len(fields) >= 2 && strings.Contains(fields[0], "/") && strings.HasPrefix(fields[1], "v") {
+				modules = append(modules, fields[0])
+			}
+		}
+		want := []string{
+			"git.sr.ht/~jackmordaunt/go-toast/v2", "github.com/ebitengine/purego", "github.com/goccy/go-yaml", "github.com/godbus/dbus/v5",
+			"github.com/pelletier/go-toml/v2", "github.com/tailscale/hujson", "golang.org/x/sys", "golang.org/x/term", "github.com/go-ole/go-ole",
+		}
+		if !slices.Equal(modules, want) {
+			t.Errorf("go.mod requires %q; want the modules of before Phone alerts, %q", modules, want)
 		}
 	})
 

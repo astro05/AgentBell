@@ -104,6 +104,7 @@ The script downloads the right build, checks its checksum and puts `agentbell` o
 | `agentbell status` | See what is set up |
 | `agentbell doctor` | Find out why something doesn't work |
 | `agentbell tray` | Show your agents in the taskbar or menu bar |
+| `agentbell phone` | Get the alerts on your phone too |
 | `agentbell run -- <command>` | Alert when any other command exits |
 | `agentbell help` | Every command; `agentbell help <command>` for its flags |
 
@@ -151,6 +152,43 @@ A bell in the taskbar (Windows), the menu bar (macOS) or the panel (Linux) that 
 <summary><strong>Taskbar counts on Windows</strong></summary>
 
 The counts sit left of the ^ arrow and step aside when the app buttons need the room or a full-screen app is in front. Turn them off with **Settings › Counts on taskbar** (or `agentbell config set tray.taskbarCounts false`). On Windows 11 the bell goes on the taskbar the first time it shows; if you hide it there (Settings › Personalization › Taskbar › Other system tray icons), it stays hidden.
+
+</details>
+
+## Phone alerts
+
+Away from your desk? AgentBell can also send the alert to your phone, through the free [ntfy](https://ntfy.sh) app. It is off until you turn it on.
+
+```sh
+agentbell phone on
+```
+
+1. Install the **ntfy** app on your phone (Android or iPhone).
+2. Run `agentbell phone on`. It shows your **Channel name**, like `ab-7f3k-9q2x-w4m8`.
+3. In the app, tap **+** and type that name. Answer the question in the terminal and a test alert arrives.
+
+From then on your phone buzzes when an agent **needs your input or permission**, or **stopped on an error**. The sound and the desktop notification stay as they are.
+
+| Command | What it does |
+|---|---|
+| `agentbell phone` | Show the Channel name and whether Phone alerts are on |
+| `agentbell phone on` | Turn them on and send a test alert |
+| `agentbell phone test` | Send a test alert |
+| `agentbell phone off` | Turn them off; the name stays |
+| `agentbell phone regenerate` | Make a new Channel name; the old one stops working at once |
+
+The tray has the same under **Settings › Phone alerts**: *On*, *Also when an agent finishes*, and *Channel name…*, a small window with the name, a copy button and a button for a new name.
+
+<details>
+<summary><strong>What leaves your computer, and settings</strong></summary>
+
+- **The Channel name works like a password.** Anyone who knows it can read and send your alerts, so keep it to yourself. AgentBell makes it on your computer from random bytes and shows it in full only in `agentbell phone` and the tray's window; `doctor`, `config list`, the log and error messages show it masked (`ab-7f3k-••••-••••`). If it got out, run `agentbell phone regenerate` and subscribe to the new name.
+- **What the server can see:** your IP address, the Channel name, the agent's name (like `Claude Code`), what happened (needs input, error, finished), the project folder's name and AgentBell's version. **Never** your code, your prompts, the agent's messages, paths or file contents. Messages go to `ntfy.sh` over HTTPS and stay there for about 12 hours.
+- **Leave the project's name out:** `agentbell config set phone.showProject false`.
+- **Also when an agent finishes:** `agentbell config set phone.events.done true` (or the tray's item). `phone.events.waiting` and `phone.events.error` turn the other two off.
+- **Your own ntfy server:** `agentbell config set phone.server https://ntfy.example.com`, and set the same server in the app.
+- **Limits:** the public `ntfy.sh` allows 250 messages a day. AgentBell sends one message per alert, never retries, and Mute and the cooldown apply to the phone too.
+- **Nothing is sent while Phone alerts are off.** A phone alert that can't be sent never holds up the sound or the notification; `agentbell doctor` says whether the server can be reached.
 
 </details>
 
@@ -269,7 +307,7 @@ Yes. From the tray menu you can mute for a while, mute one project, give a proje
 
 ### Does it slow down my agent or send my data anywhere?
 
-No. The hook returns in milliseconds, AgentBell has no telemetry and no account, and it is a single program under 10 MB.
+No. The hook returns in milliseconds, AgentBell has no telemetry and no account, and it is a single program under 10 MB. Only if you turn on [Phone alerts](#phone-alerts) does a short message (the agent's name and the project folder's name, never your code or prompts) go to the ntfy server.
 
 ### How do I remove it?
 
