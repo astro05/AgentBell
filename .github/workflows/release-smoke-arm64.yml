@@ -1,0 +1,55 @@
+# After a release is published: the two installs of release-smoke.yml on macOS arm64
+# (macos-latest), in a run of their own. GitHub's arm64 pool has left these jobs without a runner
+# until it cancelled them (release-smoke runs 51112888114, twice, and 51137024840), and a job
+# cancelled that way fails its run whatever continue-on-error says. Kept apart, such a run says
+# "arm64 was not tried" and release-smoke.yml says how the release itself is; run this one again
+# when it is cancelled. macOS on Intel is in release-smoke.yml.
+name: release-smoke-arm64
+
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release tag, like v1.2.3
+        required: true
+
+permissions: {}
+
+env:
+  # For workflow_run, head_branch is the tag that started release.yml.
+  TAG: ${{ github.event.workflow_run.head_branch || github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  script:
+    name: install script (macOS arm64)
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: macos-latest
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - name: install.sh
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/astro05/AgentBell/$TAG/install/install.sh" | AGENTBELL_VERSION="$TAG" AGENTBELL_NO_SETUP=1 sh
+          "$HOME/.local/bin/agentbell" version | tee /dev/stderr | grep -F "agentbell ${TAG#v} "
+
+  go-install:
+    name: go install (macOS arm64)
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: macos-latest
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      - name: go install github.com/astro05/AgentBell/cmd/agentbell@<tag>
+        run: |
+          go install "github.com/astro05/AgentBell/cmd/agentbell@$TAG"
+          v=$("$(go env GOPATH)/bin/agentbell" version)
+          echo "$v"
+          case "$v" in "agentbell ${TAG#v} "*) ;; *) echo "want agentbell ${TAG#v}" >&2; exit 1 ;; esac

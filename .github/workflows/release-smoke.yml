@@ -30,12 +30,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS on Intel is the one that counts, as in ci.yml and release.yml. macOS on arm64
-        # (macos-latest) is still tried, but its pool has left this job without a runner until
-        # GitHub cancelled it (run 51112888114, twice), so it doesn't fail the run.
-        os: [ubuntu-latest, macos-15-intel, macos-latest, windows-latest]
+        # macOS on Intel, as in ci.yml and release.yml. macOS on arm64 (macos-latest) is tried by
+        # release-smoke-arm64.yml, in a run of its own: its pool has left a job without a runner
+        # until GitHub cancelled it, which fails the run whatever continue-on-error says
+        # (run 51137024840).
+        os: [ubuntu-latest, macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     timeout-minutes: 15
     permissions: {}
     steps:
@@ -115,9 +115,8 @@ jobs:
       fail-fast: false
       matrix:
         # macOS as in the install script's job above.
-        os: [ubuntu-latest, macos-15-intel, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     timeout-minutes: 15
     permissions: {}
     steps:

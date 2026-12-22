@@ -63,6 +63,7 @@ var pinned = regexp.MustCompile(`@[0-9a-f]{40}$`)
 func TestReleaseWorkflow(t *testing.T) {
 	release := readWorkflow(t, "release.yml")
 	smoke := readWorkflow(t, "release-smoke.yml")
+	smokeARM := readWorkflow(t, "release-smoke-arm64.yml")
 
 	t.Run("SPEC-Distribution-001-AC-04 release.yml: tags only, checks on 3 OSes first, publishing last, pinned actions, least permissions", func(t *testing.T) {
 		if keys := slices.Sorted(maps.Keys(release.On)); !slices.Equal(keys, []string{"push"}) {
@@ -118,7 +119,7 @@ func TestReleaseWorkflow(t *testing.T) {
 			t.Errorf("the first publishing step doesn't create the GitHub release")
 		}
 
-		for name, w := range map[string]workflow{"release.yml": release, "release-smoke.yml": smoke} {
+		for name, w := range map[string]workflow{"release.yml": release, "release-smoke.yml": smoke, "release-smoke-arm64.yml": smokeARM} {
 			for jobName, j := range w.Jobs {
 				for _, s := range j.Steps {
 					if s.Uses != "" && !pinned.MatchString(s.Uses) {
@@ -139,10 +140,12 @@ func TestReleaseWorkflow(t *testing.T) {
 				t.Errorf("release.yml job %s has permissions %v; want %v", name, j.Permissions, allowed[name])
 			}
 		}
-		for name, j := range smoke.Jobs {
-			for scope, level := range j.Permissions {
-				if level != "read" {
-					t.Errorf("release-smoke.yml job %s may %s %s; it only reads", name, level, scope)
+		for file, w := range map[string]workflow{"release-smoke.yml": smoke, "release-smoke-arm64.yml": smokeARM} {
+			for name, j := range w.Jobs {
+				for scope, level := range j.Permissions {
+					if level != "read" {
+						t.Errorf("%s job %s may %s %s; it only reads", file, name, level, scope)
+					}
 				}
 			}
 		}
