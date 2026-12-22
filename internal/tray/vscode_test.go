@@ -54,7 +54,8 @@ func TestVSCodeHelper(t *testing.T) {
 			t.Fatalf("row %q, want the VS Code window hint", row())
 		}
 
-		m.lookPath = func(name string) (string, error) { return "/fake/" + name, nil }
+		find := func(name string) (string, error) { return "/fake/" + name, nil }
+		m.lookPath.Store(&find)
 		m.host.click(t, "Mute", "Unmute") // any click draws the menu again
 		m.waitFor(t, "the item", func() bool { _, ok := m.host.item("Settings", "VS Code terminal tabs"); return ok })
 		if it, _ := m.host.item("Settings", "VS Code terminal tabs"); !it.Checkable || it.Checked {

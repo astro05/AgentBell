@@ -122,15 +122,17 @@ type machine struct {
 	started                 atomic.Int32
 	runFn                   func(argv []string) ([]byte, error) // the programs the Tray runs; nil: none found
 	updates                 atomic.Int32
-	goos                    string                       // the OS the Tray thinks it runs on; "": this one
-	terminal                string                       // the Sessions' terminal; "": Windows Terminal; "-": none
-	chain                   []string                     // the executables of the Sessions' chain
-	lookPath                func(string) (string, error) // finds programs; nil: none found
-	latest                  func() string                // the newer release the Tray is told of; nil: it can't ask
-	noticesMu               sync.Mutex
-	notices                 [][2]string // the Desktop notifications the Tray showed itself: title, body
-	ctx                     context.Context
-	activator               fakeActivator
+	goos                    string   // the OS the Tray thinks it runs on; "": this one
+	terminal                string   // the Sessions' terminal; "": Windows Terminal; "-": none
+	chain                   []string // the executables of the Sessions' chain
+	// lookPath finds programs; nil: none found. A test sets it while the Tray runs and reads it,
+	// so it is swapped whole.
+	lookPath  atomic.Pointer[func(string) (string, error)]
+	latest    func() string // the newer release the Tray is told of; nil: it can't ask
+	noticesMu sync.Mutex
+	notices   [][2]string // the Desktop notifications the Tray showed itself: title, body
+	ctx       context.Context
+	activator fakeActivator
 	// windows are the programs other than the Tray it was asked to start; windowErr is what
 	// starting one fails with.
 	windowsMu sync.Mutex
@@ -276,10 +278,11 @@ func (m *machine) newTray() *tray.Tray {
 		},
 		Update: func(cli.Env, string) error { m.updates.Add(1); return nil },
 		LookPath: func(name string) (string, error) {
-			if m.lookPath == nil {
+			find := m.lookPath.Load()
+			if find == nil {
 				return "", errors.New("not found")
 			}
-			return m.lookPath(name)
+			return (*find)(name)
 		},
 		Activate: m.activator.serve,
 	})
