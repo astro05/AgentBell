@@ -47,6 +47,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
+          # No checkout here, so no go.sum to key a cache on: without this the step warns.
+          cache: false
       - name: go install github.com/astro05/AgentBell/cmd/agentbell@<tag>
         run: |
           go install "github.com/astro05/AgentBell/cmd/agentbell@$TAG"
