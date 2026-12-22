@@ -35,6 +35,9 @@ func TestMain(m *testing.M) {
 }
 
 func actAsPlayer(name, behaviour string) {
+	if behaviour == "warm" { // fakePlayers' first run of a fresh copy: nothing recorded
+		os.Exit(0)
+	}
 	if behaviour == "hang-child" {
 		beatForever(name + "-child")
 	}
@@ -102,6 +105,20 @@ func fakePlayers(t *testing.T, behaviours string) (lookPath func(string) (string
 		}
 		if err := os.Link(self, filepath.Join(dir, name)); err != nil {
 			copyFile(t, self, filepath.Join(dir, name)) // the temp folder is on another volume
+		}
+	}
+	// Run each fake once before any test times it: the first start of a program the system has
+	// never seen (a virus scan on Windows, a cold file cache anywhere) can take seconds on a busy
+	// runner, and a test's clock would count it as the player's time.
+	for _, name := range []string{"pw-play", "paplay", "aplay"} {
+		path := filepath.Join(dir, name)
+		if runtime.GOOS == "windows" {
+			path += ".exe"
+		}
+		warm := exec.Command(path)
+		warm.Env = append(os.Environ(), fakesVar+"="+name+"=warm")
+		if err := warm.Run(); err != nil {
+			t.Fatalf("the fake %s can't run: %v", name, err)
 		}
 	}
 	record := filepath.Join(dir, "record")

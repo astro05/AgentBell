@@ -352,8 +352,18 @@ func TestNotifyReturnsAtOnce(t *testing.T) {
 		beats, shows := t.TempDir(), t.TempDir()                                                                 // apart: the child of each writes a file called child
 		s.environ = with(s.environ, map[string]string{"FAKE_PLAYER_HANGS": beats, "FAKE_NOTIFIER_HANGS": shows}) // Linux and macOS
 
-		const runs = 10
+		// The measured time holds the start of the agentbell process, which a shared CI runner's
+		// scheduler can hold up: 772 ms once on macOS (CI run 50756107467), 667 ms and 595 ms in
+		// one batch (release run 51081968425), each with a median near 100 ms. A notify that waited
+		// for the hanging player or notifier would take seconds, in every run. So up to heldUp
+		// runs may pass INV-02's 500 ms, none may pass ceiling, and the median gate stays.
+		const (
+			runs    = 10
+			heldUp  = 3
+			ceiling = 1500 * time.Millisecond
+		)
 		var took []time.Duration
+		late := 0
 		for range runs {
 			r, d := hook(t, s, func(stdin io.WriteCloser) {
 				_, _ = io.WriteString(stdin, `{"hook_event_name":"Stop"}`)
@@ -361,10 +371,15 @@ func TestNotifyReturnsAtOnce(t *testing.T) {
 			}, "notify", "--agent", "claude-code")
 			r.silent(t, "notify")
 			took = append(took, d)
-			// Each run within INV-02's 500 ms; the 300 ms gate is on the median, as one run on a
-			// shared CI runner can be held up by the scheduler (448 ms once, median 42 ms).
-			if d > 500*time.Millisecond {
-				t.Errorf("notify took %v; want at most 500 ms (INV-02)", d)
+			switch {
+			case d > ceiling:
+				t.Errorf("notify took %v; want at most %v in every run, held up or not: it must never wait for a player or notifier (INV-02)", d, ceiling)
+			case d > 500*time.Millisecond:
+				if late++; late > heldUp {
+					t.Errorf("notify took %v, the %d. run of %d over 500 ms; want at most %d held up by the runner (INV-02)", d, late, runs, heldUp)
+				} else {
+					t.Logf("notify took %v, over INV-02's 500 ms: taken as held up by the runner (%d of at most %d)", d, late, heldUp)
+				}
 			}
 			// The player belongs to the background: notify is gone, and the player is at work.
 			if runtime.GOOS != "windows" && len(took) == 1 {

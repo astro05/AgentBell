@@ -50,15 +50,37 @@ func TestPlay(t *testing.T) {
 		if chime.Duration != 1200*time.Millisecond {
 			t.Fatalf("the chime lasts %v; this test needs the 1.2 s Sound", chime.Duration)
 		}
-		beats := t.TempDir()
-		t.Setenv(beatsVar, beats)
-		lookPath, ran := fakePlayers(t, "pw-play=hang,paplay=ok,aplay=ok")
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second) // only so a broken cap can't hang the test
-		defer cancel()
-
-		started := time.Now()
-		got := sound.Play(ctx, sound.Select(linuxWithEveryServer(lookPath)), chime, t.TempDir())
-		took := time.Since(started)
+		// The cap's clock starts before pw-play exists. On a busy runner, creating the fake (a
+		// fresh copy of this test binary) and its child can take longer than the whole 3.2 s: the
+		// kill then comes before either has beaten, and Play returns late by the time the start
+		// took (release run 51081968425, Windows: 4.70 s, "never both started"). Such a run says
+		// nothing about the kill, so it is measured again; only a run with both fakes alive counts.
+		const attempts = 3
+		var (
+			beats string
+			got   sound.Result
+			took  time.Duration
+			names []string
+		)
+		for attempt := 1; ; attempt++ {
+			beats = t.TempDir()
+			t.Setenv(beatsVar, beats)
+			lookPath, ran := fakePlayers(t, "pw-play=hang,paplay=ok,aplay=ok")
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second) // only so a broken cap can't hang the test
+			started := time.Now()
+			got = sound.Play(ctx, sound.Select(linuxWithEveryServer(lookPath)), chime, t.TempDir())
+			took = time.Since(started)
+			cancel()
+			names = ran()
+			if beat(beats, "pw-play") != "" && beat(beats, "pw-play-child") != "" {
+				break
+			}
+			if attempt == attempts {
+				t.Fatalf("pw-play and its child never both started in %d attempts; the last took %v", attempts, took)
+			}
+			t.Logf("attempt %d: pw-play and its child had not both started when the cap came (playing took %v); measuring again", attempt, took)
+			time.Sleep(300 * time.Millisecond) // let what was killed go, and the runner breathe
+		}
 
 		if took < 3200*time.Millisecond || took > 3700*time.Millisecond {
 			t.Errorf("playing took %v; want pw-play given 3.2 s (1.2 s + 2 s) and killed by 3.7 s", took)
@@ -66,11 +88,8 @@ func TestPlay(t *testing.T) {
 		if got.Code != "E_DEADLINE" {
 			t.Errorf("got outcome %q, code %q; want code E_DEADLINE", got.Outcome, got.Code)
 		}
-		if names := ran(); len(names) != 1 || !strings.HasPrefix(names[0], "pw-play ") {
+		if len(names) != 1 || !strings.HasPrefix(names[0], "pw-play ") {
 			t.Errorf("the players ran as %q; want pw-play only", names)
-		}
-		if beat(beats, "pw-play") == "" || beat(beats, "pw-play-child") == "" {
-			t.Fatal("pw-play and its child never both started")
 		}
 		// SIGKILL is only queued: Play waits for pw-play itself, not for its child, and on a busy
 		// runner the child's last beat (a write already under way) can land just after Play
