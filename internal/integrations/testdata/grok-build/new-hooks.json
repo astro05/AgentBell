@@ -5,6 +5,16 @@
       {
         "command": "agentbell notify --agent grok-build"
       }
+    ],
+    "beforeSubmitPrompt": [
+      {
+        "command": "agentbell notify --agent grok-build --event running"
+      }
+    ],
+    "preToolUse": [
+      {
+        "command": "agentbell notify --agent grok-build --event running"
+      }
     ]
   }
 }

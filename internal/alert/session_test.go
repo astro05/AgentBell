@@ -191,6 +191,71 @@ func TestSessionState(t *testing.T) {
 		})
 	})
 
+	t.Run("SPEC-Alert-001-AC-72 the Origin names the app or IDE an Agent runs in", func(t *testing.T) {
+		const notificationOnly = `{"sound": {"enabled": false}, "desktopNotification": {"enabled": true}}`
+		folder := filepath.Join(t.TempDir(), "Work", "api")
+		for _, tc := range []struct {
+			what          string
+			chain         []string
+			vars          map[string]string
+			title         string // what follows the project in the title
+			terminal, app string // the Session's
+		}{
+			{"the Agent's parent is Cursor", []string{"bash.exe", "cursor-agent.exe", "Cursor.exe"}, nil, " in Cursor", "", "Cursor"},
+			{"VS Code started from Windows Terminal, the Agent in its panel", []string{"claude.exe", "Code.exe", "explorer.exe"}, map[string]string{"WT_SESSION": "x"}, " in VS Code", "", "VS Code"},
+			{"a terminal inside Cursor", []string{"claude.exe", "pwsh.exe", "Cursor.exe"}, map[string]string{"TERM_PROGRAM": "vscode"}, " in VS Code", "VS Code", ""},
+			{"no terminal, an app further up", []string{"node", "sh", "launcher", "cursor"}, nil, " in Cursor", "", "Cursor"},
+			{"an app the table doesn't name", []string{"claude.exe", "SomeApp.exe"}, nil, "", "", ""},
+		} {
+			state := t.TempDir()
+			var shown []alert.Notification
+			m := machine{
+				state: state, config: notificationOnly, vars: tc.vars, ancestors: chainOf(tc.chain...),
+				notifiers: []alert.Notifier{scriptedNotifier{name: "fake", shown: &shown}},
+			}
+			_, got := m.dispatch(t, alert.Request{Agent: "fake", Event: alert.EventDone, Folder: folder})
+			if len(got.started) != 1 {
+				t.Fatalf("%s: %d background processes started; want 1", tc.what, len(got.started))
+			}
+			background := m.run(t, got.started[0]...)
+			if want := "fake \u00b7 api" + tc.title + ": finished"; len(shown) != 1 || shown[0].Title != want {
+				t.Errorf("%s: shown %+v; want the title %q", tc.what, shown, want)
+			}
+			files := sessionFiles(t, state)
+			if len(files) != 1 {
+				t.Fatalf("%s: %d Session files; want 1", tc.what, len(files))
+			}
+			for _, f := range files {
+				app, has := f["app"]
+				if f["terminal"] != tc.terminal || (tc.app == "" && has) || (tc.app != "" && app != tc.app) {
+					t.Errorf("%s: the Session file has terminal %q and app %v; want %q and %q", tc.what, f["terminal"], app, tc.terminal, tc.app)
+				}
+			}
+			sessions := alert.ReadSessions(platform.Dirs{State: filepath.Join(state, "agentbell")})
+			if len(sessions) != 1 || sessions[0].Terminal != tc.terminal || sessions[0].App != tc.app {
+				t.Errorf("%s: ReadSessions = %+v; want terminal %q and app %q", tc.what, sessions, tc.terminal, tc.app)
+			}
+			for _, record := range slices.Concat(got.log, background.log) {
+				if strings.Contains(record, "Cursor") || strings.Contains(record, "VS Code") {
+					t.Errorf("%s: the log record %q holds the app", tc.what, record)
+				}
+			}
+		}
+
+		// _alert takes an app where it takes a terminal, and nothing else.
+		var shown []alert.Notification
+		m := machine{config: notificationOnly, notifiers: []alert.Notifier{scriptedNotifier{name: "fake", shown: &shown}}}
+		m.run(t, "_alert", "--agent", "codex", "--event", "done", "--project", "api", "--terminal", "Cursor")
+		if len(shown) != 1 || shown[0].Title != "codex \u00b7 api in Cursor: finished" {
+			t.Errorf("--terminal Cursor: shown %+v", shown)
+		}
+		shown = nil
+		got := m.run(t, "_alert", "--agent", "codex", "--event", "done", "--project", "api", "--terminal", "Foo")
+		if len(shown) != 0 || len(got.log) != 1 || !strings.Contains(got.log[0], "code=E_USAGE") {
+			t.Errorf("--terminal Foo: shown %+v, log %q; want nothing shown and E_USAGE", shown, got.log)
+		}
+	})
+
 	t.Run("SPEC-Alert-001-AC-53 the Session key is the Cooldown key, or the Agent and the place", func(t *testing.T) {
 		state := t.TempDir()
 		folder := filepath.Join(t.TempDir(), "api")

@@ -163,7 +163,7 @@ func jsonNeedsYes(o options) error {
 
 // recording is h for one Integration to use: it notes which forms of the command are built.
 func (h HookCommand) recording() HookCommand {
-	return HookCommand{Exe: h.Exe, used: &usage{}}
+	return HookCommand{Exe: h.Exe, ByPath: h.ByPath, used: &usage{}}
 }
 
 // plan is how planSetup takes the Agents it is given.

@@ -25,7 +25,7 @@
   <img src="site/images/demo.gif" alt="AgentBell demo: Claude Code asks to allow an edit and a 'needs your input' notification appears, Gemini CLI's build fails and an 'error' notification appears, then the tray menu lists the waiting agent and brings its terminal forward." width="560">
 </p>
 
-AgentBell plays a sound and shows a desktop notification when your AI coding agent (Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI and [12 more](#agents)) **finishes**, **needs you**, or **stops on an error**. One small program for Windows, macOS and Linux that works with the agents you already use.
+AgentBell plays a sound and shows a desktop notification when your AI coding agent (Claude Code, Codex, Gemini CLI, GitHub Copilot and [12 more](#agents)) **finishes**, **needs you**, or **stops on an error**. One small program for Windows, macOS and Linux that works with the agents you already use.
 
 ## Why AgentBell
 
@@ -224,9 +224,29 @@ It closes the tray and removes its sign-in entry, every hook AgentBell added, it
 
 | Support | Agents |
 |---|---|
-| First | Claude Code, Codex CLI, Gemini CLI, Antigravity CLI, GitHub Copilot CLI, OpenCode, Grok Build |
-| Next | Qwen Code, Kimi Code CLI, Augment Auggie, Devin, Kiro, Mistral Vibe, Aider, Cline, Amp |
+| First | Claude Code, Codex, Gemini CLI, Antigravity, GitHub Copilot, OpenCode, Grok Build |
+| Next | Qwen Code, Kimi Code, Augment Auggie, Devin, Kiro, Mistral Vibe, Aider, Cline, Amp |
 | Anything else | `agentbell run -- <command>` alerts when the command exits |
+
+## Apps and IDEs
+
+AgentBell hears an agent through the agent's own hooks. Most desktop apps and IDE extensions run the same hooks as the terminal program, so `agentbell setup` covers them too, with the same sound, phone alerts and settings. The notification and the tray name the app, for example `Claude Code · my-app in VS Code`.
+
+`agentbell status` lists the apps and IDEs of each agent you have. What we know about each is in [docs/acceptance/apps.md](docs/acceptance/apps.md):
+
+| | Apps and IDEs |
+|---|---|
+| Run by us | Claude Code in the VS Code extension (Windows) |
+| Documented by the vendor, not checked by us yet | Claude desktop app (Code tab, local sessions) and JetBrains plugin · Codex in the ChatGPT desktop app · GitHub Copilot in VS Code · OpenCode Desktop · Grok Build desktop app (formerly Cursor) · Kimi Code Desktop · Augment for VS Code and IntelliJ · Devin Desktop · Kiro IDE · Cline in VS Code |
+| Not confirmed | Antigravity App and IDE (the docs say yes, users report no) · Codex IDE extension · Qwen Code and Mistral Vibe outside the terminal |
+| Can't be heard | Claude's Cowork and chat · cloud, SSH and WSL sessions of any agent (their hooks run on the other machine) · Copilot in JetBrains and Visual Studio · the Amp apps · Roo Code · Zed |
+
+Two things to do once:
+
+- **Restart the app or IDE** if it was open while you ran `agentbell setup`. Apps load hooks when they start.
+- **Codex:** trust the hooks again in the app (Settings › Hooks).
+
+On macOS and Linux a hook names AgentBell by its full path, so an app started from the Dock or a launcher finds it without your shell's PATH. If an app stays silent, `agentbell status` and [the steps in the record](docs/acceptance/apps.md#how-to-run-a-form) show where it stops.
 
 ## Troubleshooting
 
@@ -287,9 +307,9 @@ Windows 10 and 11, macOS, and Linux (PipeWire, PulseAudio or ALSA; X11 or Waylan
 
 Yes. AgentBell has three alerts, each with its own sound: **done** when the agent finishes, **waiting** when it needs your input or permission, and **error** when it stops on an error. So you can leave a long task running and come back only when it needs you.
 
-### Does it work with Codex CLI, Gemini CLI, GitHub Copilot CLI and other agents?
+### Does it work with Codex, Gemini CLI, GitHub Copilot and other agents?
 
-Yes, AgentBell works with 16 AI coding agents: Claude Code, Codex CLI, Gemini CLI, Antigravity CLI, GitHub Copilot CLI, OpenCode, Grok Build, Qwen Code, Kimi Code CLI, Augment Auggie, Devin, Kiro, Mistral Vibe, Aider, Cline and Amp. `agentbell setup` finds the ones on your machine. For any other tool, `agentbell run -- <command>` alerts you when the command exits.
+Yes, AgentBell works with 16 AI coding agents: Claude Code, Codex, Gemini CLI, Antigravity, GitHub Copilot, OpenCode, Grok Build, Qwen Code, Kimi Code, Augment Auggie, Devin, Kiro, Mistral Vibe, Aider, Cline and Amp. `agentbell setup` finds the ones on your machine. For any other tool, `agentbell run -- <command>` alerts you when the command exits.
 
 ### Can I get an alert when any long command is done, like a build or tests?
 

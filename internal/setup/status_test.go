@@ -3,8 +3,10 @@
 package setup_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -60,6 +62,61 @@ func TestStatus(t *testing.T) {
 		}
 		if doc := b.status(t); doc.Problems != 0 {
 			t.Errorf("status after setup counts %d problems; want none", doc.Problems)
+		}
+	})
+}
+
+// withForms is a fake Integration whose Agent has other Forms.
+type withForms struct {
+	*setuptest.Fake
+	forms []setup.Form
+}
+
+func (w withForms) Forms() []setup.Form { return w.forms }
+
+func TestStatusForms(t *testing.T) {
+	t.Run("SPEC-Setup-001-AC-63 status shows the Forms of the Agents that are installed", func(t *testing.T) {
+		three := []setup.Form{
+			{Name: "Fake desktop app", Hooks: setup.FormHooksYes, Note: "Restart the app if it was open during setup."},
+			{Name: "Fake IDE extension", Hooks: setup.FormUnconfirmed, Note: "Its docs don't say."},
+			{Name: "Fake cloud", Hooks: setup.FormNone, Note: "It runs elsewhere."},
+		}
+		here, away, plain := fakeJSON(), fakeLine(), &setuptest.Fake{ID: "fake-plain", Name: "Fake Plain", Format: edit.FormatJSON, File: ".fake-plain/settings.json"}
+		b := newBox(t, withForms{here, three}, withForms{away, three[:1]}, plain)
+		b.write(t, ".fake-json/keep", nil)  // installed
+		b.write(t, ".fake-plain/keep", nil) // installed, no Forms
+
+		got := b.run(t, "status", "--json")
+		var doc struct {
+			Agents []struct {
+				ID    string       `json:"id"`
+				Forms []setup.Form `json:"forms"`
+			} `json:"agents"`
+		}
+		if err := json.Unmarshal([]byte(got.stdout), &doc); err != nil || len(doc.Agents) != 3 {
+			t.Fatalf("status --json: %v, %d agents\n%s", err, len(doc.Agents), got.stdout)
+		}
+		if !slices.Equal(doc.Agents[0].Forms, three) || !slices.Equal(doc.Agents[1].Forms, three[:1]) || doc.Agents[2].Forms == nil || len(doc.Agents[2].Forms) != 0 {
+			t.Errorf("forms = %+v, %+v, %+v; want the three, the one, and an empty list", doc.Agents[0].Forms, doc.Agents[1].Forms, doc.Agents[2].Forms)
+		}
+		if !strings.Contains(got.stdout, `"forms":[]`) && !strings.Contains(got.stdout, `"forms": []`) {
+			t.Errorf("an Agent without Forms has no empty forms list:\n%s", got.stdout)
+		}
+
+		text := b.run(t, "status").stdout
+		_, section, found := strings.Cut(text, "\nApps and IDEs\n")
+		want := "  What each vendor documents; docs/acceptance/apps.md in the repository says what was run.\n" +
+			"  \u2713 Fake JSON  Fake desktop app: Restart the app if it was open during setup.\n" +
+			"  \u00b7 Fake JSON  Fake IDE extension: not confirmed: Its docs don't say.\n" +
+			"  \u2013 Fake JSON  Fake cloud: not heard: It runs elsewhere.\n"
+		if !found || section != want {
+			t.Errorf("status ends with\n%s\nwant\n%s\nin\n%s", section, want, text)
+		}
+
+		// No installed Agent has Forms: no section.
+		none := newBox(t, withForms{fakeLine(), three[:1]}, plain)
+		if text := none.run(t, "status").stdout; strings.Contains(text, "Apps and IDEs") {
+			t.Errorf("status has the section with no installed Agent that has Forms:\n%s", text)
 		}
 	})
 }

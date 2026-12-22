@@ -46,6 +46,26 @@ type Integration interface {
 	OwnNotifications(ctx context.Context, sys System) []string
 }
 
+// Form is one place an Agent runs in besides a terminal (D30): a desktop app or an IDE.
+type Form struct {
+	Name  string    `json:"name"`  // e.g. "Claude desktop app, Code tab (local session)"
+	Hooks FormHooks `json:"hooks"` // what the vendor documents
+	Note  string    `json:"note"`  // the step the user takes once, or the reason; "" for none
+}
+
+// FormHooks says whether a Form runs the Agent's hooks, as its vendor documents it: never
+// whether anyone ran it.
+type FormHooks string
+
+const (
+	FormHooksYes    FormHooks = "hooks"       // the vendor documents that it runs the Agent's user-level hooks
+	FormUnconfirmed FormHooks = "unconfirmed" // the vendor doesn't say, or users report otherwise
+	FormNone        FormHooks = "none"        // no hooks AgentBell can reach
+)
+
+// FormLister is implemented by an Integration whose Agent has other Forms.
+type FormLister interface{ Forms() []Form }
+
 // System is everything an Integration may read. Tests inject all of it.
 type System struct {
 	GOOS     string
@@ -94,6 +114,9 @@ type Detection struct {
 // HookCommand is how a Hook calls AgentBell (SPEC-Setup-001 D6).
 type HookCommand struct {
 	Exe string // absolute path of the agentbell executable for argv forms
+	// ByPath makes the shell-line form name Exe by its path, not agentbell by name (D29): an
+	// Agent in a desktop app or an IDE doesn't get the terminal's PATH.
+	ByPath bool
 
 	used *usage // what the Integration at work asked for; nil outside Setup's commands
 }
@@ -107,12 +130,42 @@ func (h HookCommand) Argv(agentID string, e alert.Event) []string {
 }
 
 // Line is the Hook as a shell command line. It names the program plainly, agentbell, which must
-// be on PATH: no shell needs to quote it, and no upgrade changes it.
+// be on PATH: no shell needs to quote it, and no upgrade changes it. With ByPath it names the
+// program by its path, so that no PATH is needed (D29).
 func (h HookCommand) Line(agentID string, e alert.Event) string {
-	if h.used != nil {
+	name, byPath := program, false
+	if h.ByPath {
+		if path, ok := shellPath(h.Exe); ok {
+			name, byPath = path, true
+		}
+	}
+	if h.used != nil && !byPath {
 		h.used.line = true
 	}
-	return "agentbell " + strings.Join(alert.NotifyArgs(agentID, e), " ")
+	return name + " " + strings.Join(alert.NotifyArgs(agentID, e), " ")
+}
+
+// shellPath is path as one word of a command line that sh, bash, zsh and fish read alike: as it
+// is when it holds nothing a shell gives a meaning to, else in single quotes. ok is false for a
+// path no such word can hold: an empty one, or one with a single quote or a control character.
+func shellPath(path string) (word string, ok bool) {
+	if path == "" {
+		return "", false
+	}
+	plain := true
+	for _, r := range path {
+		switch {
+		case r == '\'' || r < ' ' || r == 0x7f:
+			return "", false
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', strings.ContainsRune("_./-", r):
+		default:
+			plain = false
+		}
+	}
+	if plain {
+		return path, true
+	}
+	return "'" + path + "'", true
 }
 
 // HookState is the state of an Agent's Hooks, or of one of them.

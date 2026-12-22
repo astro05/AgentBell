@@ -421,9 +421,9 @@ func TestNotifyRunningAgent(t *testing.T) {
 		if !slices.Equal(second.log, wantLog) { // both runs write the one log of this state folder
 			t.Errorf("the log has %q; want %q", second.log, wantLog)
 		}
-		// Each call's payload went to the mapper of the Agent whose Hook it is.
-		if len(claude.calls) != 1 || string(claude.calls[0].Payload) != payload || len(grok.calls) != 1 {
-			t.Errorf("Map was called %d times for claude-code and %d for grok-build; want once each, the first with the payload", len(claude.calls), len(grok.calls))
+		// Both payloads went to the mapper of the Agent that runs the Hooks: it made them.
+		if len(claude.calls) != 0 || len(grok.calls) != 2 || string(grok.calls[0].Payload) != payload {
+			t.Errorf("Map was called %d times for claude-code and %d for grok-build; want none and twice, with the payload", len(claude.calls), len(grok.calls))
 		}
 		// The Cooldown counts for Grok Build's session, not for the one in the payload.
 		if got, want := cooldownFiles(t, state), []string{cooldownKey("grok-build", "s1") + ".last"}; !slices.Equal(got, want) {
@@ -438,14 +438,14 @@ func TestNotifyRunningAgent(t *testing.T) {
 			t.Errorf("no --agent: Map was called %d times for grok-build, the log has %q; want once and %q", len(grok.calls), got.log, want)
 		}
 
-		// A call that the Hook's mapper says must not alert is logged for the Agent that runs it.
-		claude.ignore = true
+		// A call that the running Agent's mapper says must not alert gives none, whoever's Hook it is.
+		grok.ignore = true
 		m = machine{mappers: []alert.EventMapper{claude, grok}, vars: map[string]string{"GROK_SESSION_ID": "s3"}, stdin: strings.NewReader(payload)}
 		got = m.run(t, "notify", "--agent", "claude-code")
 		if want := []string{"level=info cmd=notify agent=grok-build event=done outcome=skipped-ignored code="}; len(got.started) != 0 || !slices.Equal(got.log, want) {
 			t.Errorf("an ignored call: %d processes started, the log has %q; want none and %q", len(got.started), got.log, want)
 		}
-		claude.ignore = false
+		grok.ignore = false
 
 		// Nobody's environment: the Agent of --agent, and the session its payload names.
 		state = t.TempDir()

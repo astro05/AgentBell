@@ -91,12 +91,13 @@ func (a *Alerter) notify(env cli.Env, agent, event string, args []string) {
 	}
 
 	// The Agent that runs the Hook gets the Alert, whoever's Hook it is (D3): Grok Build runs
-	// Claude Code's Hooks as well as its own. The payload is still read by the mapper of the
-	// Agent the Hook was written for, whose format it has.
+	// Claude Code's Hooks as well as its own. Its mapper reads the payload too: the running Agent
+	// made it, in its own format, and only its mapper knows which of its calls are no Event (a
+	// turn the user aborted, a session closing). The Hook still names the Event.
 	running, session := a.running(env.Getenv)
-	from := a.mapper(agent)
+	from := running
 	if from == nil {
-		from = running
+		from = a.mapper(agent)
 	}
 	r := Request{Agent: agent, Event: in.Event}
 	if running != nil {

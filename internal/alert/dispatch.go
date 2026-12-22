@@ -69,7 +69,12 @@ func (a *Alerter) dispatch(env cli.Env, r Request) (Outcome, string) {
 	// The Session state is written first, whatever the settings then decide (D19): the Tray
 	// shows what the Agent does, not what was heard. running ends there (D18).
 	o := a.originOf(env, r.Folder)
-	session := a.recordSession(env, r, o, env.Now())
+	var focus FocusTarget
+	if r.Agent != "" {
+		focus = a.focusTarget(env, r.Process)
+		o = o.in(focus)
+	}
+	session := a.recordSession(env, r, o, focus, env.Now())
 	if r.Event == EventRunning {
 		return OutcomeRecorded, ""
 	}

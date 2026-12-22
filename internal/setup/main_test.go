@@ -75,7 +75,10 @@ type box struct {
 	fakes  []setup.Integration
 	exe    string // the running program; "": <home>/bin/agentbell, which the box makes
 	onPath bool   // agentbell is found on PATH
-	purged *int   // counts calls of RemoveAppRegistration
+	// goos is the OS the Hook command is built for; "": windows, whose shell-line Hooks call
+	// agentbell by name, as every OS did before D29.
+	goos   string
+	purged *int // counts calls of RemoveAppRegistration
 	// tray, when not nil, gets a line for each call of StopTray, RemoveAutostart and
 	// RemoveAppRegistration, with whether the state folder was still there; stopErr and
 	// autostartErr are what the first two return.
@@ -189,7 +192,11 @@ func (b box) exec(wrap func(io.Writer) io.Writer, args ...string) ran {
 			return sys
 		},
 		Hook: func(_ cli.Env, sys setup.System) setup.HookCommand {
-			return setup.NewHookCommand(exe, sys.LookPath, setup.SameFile)
+			goos := b.goos
+			if goos == "" {
+				goos = "windows"
+			}
+			return setup.NewHookCommand(goos, exe, sys.LookPath, setup.SameFile)
 		},
 		RemoveAppRegistration: func() error {
 			if b.purged != nil {

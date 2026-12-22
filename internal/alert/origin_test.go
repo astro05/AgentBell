@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/astro05/AgentBell/internal/alert"
+	"github.com/astro05/AgentBell/internal/platform"
 )
 
 // env is an environment that holds vars and nothing else.
@@ -84,6 +85,63 @@ func TestTerminalApp(t *testing.T) {
 		got := machine{config: notificationsOn, vars: map[string]string{"TERM_PROGRAM": "tmux"}}.run(t, "notify")
 		if len(got.started) != 1 || !slices.Equal(originFlags(got.started[0]), []string{"--terminal", "tmux"}) {
 			t.Errorf("notify in tmux started %q; want one _alert with --terminal tmux", got.started)
+		}
+	})
+}
+
+func TestApps(t *testing.T) {
+	t.Run("SPEC-Alert-001-AC-71 the app is the nearest program of the Apps table above the Agent", func(t *testing.T) {
+		for _, tc := range []struct {
+			what   string
+			chain  []string // notify's ancestors, parent first
+			agent  int      // the Agent's place in the chain; -1: a process that isn't in it
+			want   string
+			parent bool
+		}{
+			{"Windows: the Agent's parent is VS Code", []string{"cmd.exe", "claude.exe", "Code.exe", "explorer.exe"}, 1, "VS Code", true},
+			{"Windows: Cursor", []string{"cursor-agent.exe", "Cursor.exe"}, 0, "Cursor", true},
+			{"Windows: Antigravity", []string{"node.exe", "Antigravity.exe"}, 0, "Antigravity", true},
+			{"Windows: the Claude desktop app above Claude Code: never the parent", []string{"bash.exe", "claude.exe", "Claude.exe"}, 1, "Claude", false},
+			{"macOS: an app's helper process", []string{"zsh", "node", "Cursor Helper (Plugin)", "Cursor"}, 1, "Cursor", true},
+			{"macOS: VS Code's helper", []string{"claude", "Code Helper (Plugin)", "Electron"}, 0, "VS Code", true},
+			{"macOS: VS Code Insiders", []string{"claude", "Code - Insiders Helper (Plugin)"}, 0, "VS Code Insiders", true},
+			{"Linux: a terminal inside Cursor", []string{"node", "bash", "cursor"}, 0, "Cursor", false},
+			{"Linux: Kiro", []string{"kiro-cli", "kiro"}, 0, "Kiro", true},
+			{"Linux: VS Code Insiders", []string{"claude", "code-insiders"}, 0, "VS Code Insiders", true},
+			{"a JetBrains IDE", []string{"claude.exe", "idea64.exe"}, 0, "JetBrains", true},
+			{"the nearest of two", []string{"claude", "code", "bash", "cursor"}, 0, "VS Code", true},
+			{"Claude Code in a terminal: its own program is no app", []string{"bash", "claude", "zsh", "wezterm-gui"}, 1, "", false},
+			{"an app below the Agent doesn't count", []string{"code", "claude", "zsh"}, 1, "", false},
+			{"the Agent isn't in the chain: the whole chain", []string{"pwsh.exe", "Code.exe"}, -1, "VS Code", false},
+			{"programs the table doesn't name", []string{"node", "SomeApp.exe", "explorer.exe"}, 0, "", false},
+			{"no chain", nil, -1, "", false},
+		} {
+			var chain []platform.Proc
+			for i, exe := range tc.chain {
+				chain = append(chain, platform.Proc{PID: 101 + i, Exe: exe})
+			}
+			agent := platform.Proc{PID: 999, Exe: "elsewhere"}
+			if tc.agent >= 0 {
+				agent = chain[tc.agent]
+			}
+			if name, parent := alert.App(chain, agent); name != tc.want || parent != tc.parent {
+				t.Errorf("%s: App = %q, %v; want %q, %v", tc.what, name, parent, tc.want, tc.parent)
+			}
+		}
+		// No Agent process found: the whole chain, and no parent.
+		if name, parent := alert.App([]platform.Proc{{PID: 5, Exe: "Cursor.exe"}}, platform.Proc{}); name != "Cursor" || parent {
+			t.Errorf("without an Agent process: App = %q, %v; want Cursor, false", name, parent)
+		}
+
+		for _, name := range []string{"VS Code", "VS Code Insiders", "Cursor", "Windsurf", "Antigravity", "Kiro", "Claude", "JetBrains"} {
+			if !alert.IsApp(name) {
+				t.Errorf("IsApp(%q) is false", name)
+			}
+		}
+		for _, name := range []string{"", "Foo", "cursor", "Windows Terminal", "Cursor; rm -rf /"} {
+			if alert.IsApp(name) {
+				t.Errorf("IsApp(%q) is true", name)
+			}
 		}
 	})
 }

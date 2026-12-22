@@ -86,6 +86,7 @@ type (
 		AlsoRunsHooksOf []string                  `json:"alsoRunsHooksOf"`
 		Notes           []string                  `json:"notes"`
 		Problem         string                    `json:"problem"`
+		Forms           []Form                    `json:"forms"`
 	}
 )
 
@@ -101,7 +102,10 @@ func (s *Setup) survey(ctx context.Context, sys System, hook HookCommand, onPath
 			Supported: in.Unsupported() == "", Reason: in.Unsupported(),
 			Installed: found.Installed, Version: found.Version, Evidence: found.Evidence,
 			Hook: HookUnsupported, Events: map[alert.Event]HookState{},
-			Files: []string{}, AlsoRunsHooksOf: []string{}, Notes: []string{},
+			Files: []string{}, AlsoRunsHooksOf: []string{}, Notes: []string{}, Forms: []Form{},
+		}
+		if lister, ok := in.(FormLister); ok {
+			a.Forms = append(a.Forms, lister.Forms()...)
 		}
 		if a.Supported {
 			cmd := hook.recording()
@@ -188,6 +192,42 @@ func printStatus(env cli.Env, doc statusDoc) {
 			fmt.Fprintf(out, "  %s %s  %s\n", st.Mark(ui.MarkNotPossible), pad(a.Name, width), hanging(st, a.Reason, textColumn(width)))
 		}
 		fmt.Fprintf(out, "  Instead, %s.\n", wrapperHint)
+	}
+	printForms(env, doc)
+}
+
+// printForms writes the Apps and IDEs section (D30): the Forms of each installed Agent, as its
+// vendor documents them.
+func printForms(env cli.Env, doc statusDoc) {
+	out, st := env.Stdout, env.Style()
+	var names []string
+	for _, a := range doc.Agents {
+		if a.Installed && len(a.Forms) > 0 {
+			names = append(names, a.Name)
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	fmt.Fprintf(out, "\n%s\n  What each vendor documents; docs/acceptance/apps.md in the repository says what was run.\n", st.Heading("Apps and IDEs"))
+	width := widest(names)
+	for _, a := range doc.Agents {
+		if !a.Installed {
+			continue
+		}
+		for _, f := range a.Forms {
+			mark, text := ui.MarkOK, f.Name
+			switch f.Hooks {
+			case FormUnconfirmed:
+				mark, text = ui.MarkNone, text+": not confirmed"
+			case FormNone:
+				mark, text = ui.MarkNotPossible, text+": not heard"
+			}
+			if f.Note != "" {
+				text += ": " + f.Note
+			}
+			fmt.Fprintf(out, "  %s %s  %s\n", st.Mark(mark), pad(a.Name, width), hanging(st, text, textColumn(width)))
+		}
 	}
 }
 

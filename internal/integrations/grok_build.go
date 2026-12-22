@@ -36,14 +36,16 @@ func (grokBuild) Tier() setup.Tier    { return setup.TierMust }
 func (grokBuild) Unsupported() string { return "" }
 
 // Host: the TUI sets GROK_SESSION_ID and GROK_HOOK_EVENT for every hook it runs, its own and
-// those of Claude Code and the desktop app (D6).
+// those of Claude Code and the desktop app. The desktop app and the cursor-agent CLI set neither:
+// they give every hook they run, Claude Code's included, CURSOR_VERSION, and name the session
+// in the payload only (D6; read in cursor-agent 2026.12.15 and the app 3.25.9 on 2026-12-22).
 func (grokBuild) Host(getenv func(string) string) (isHost bool, session string) {
 	session = getenv("GROK_SESSION_ID")
-	return session != "" || getenv("GROK_HOOK_EVENT") != "", session
+	return session != "" || getenv("GROK_HOOK_EVENT") != "" || getenv("CURSOR_VERSION") != "", session
 }
 
 // Map: a Stop at the end of a session (a reason other than end_turn), a subagent's event, and a
-// turn the user aborted give no Alert; the desktop Hook names no Event, and its status decides.
+// turn the user aborted give no Alert; the desktop app's status decides between done and error.
 func (grokBuild) Map(in alert.HookInput) (alert.Mapped, bool) {
 	out := withFolder(sharedMap(in), in, "GROK_WORKSPACE_ROOT", "CURSOR_PROJECT_DIR")
 	if out.Event == alert.EventRunning {
@@ -68,7 +70,9 @@ func (grokBuild) Map(in alert.HookInput) (alert.Mapped, bool) {
 	case "aborted":
 		return alert.Mapped{}, false
 	case "error":
-		if in.Event == "" {
+		// Also for a Hook that says done: the desktop app runs Claude Code's Stop hook for the
+		// same stop, and the two must agree.
+		if in.Event == "" || in.Event == alert.EventDone {
 			out.Event = alert.EventError
 		}
 	}
@@ -178,13 +182,16 @@ var grokTUIOwn = func() ownFile {
 	return o
 }()
 
-// grokDesktop is AgentBell's entry in the desktop app's hooks.json: one stop hook that names no
-// Event.
+// grokDesktop is AgentBell's entries in the desktop app's hooks.json: one stop hook that names no
+// Event, and the two start hooks (D21). The app has no event for a question: none is made up from
+// preToolUse, which runs before every tool.
 var grokDesktop = hookGroups{
 	id:   grokBuildID,
 	flat: true,
 	lists: []hookList{
 		{alert.EventDone, "stop", "", true},
+		{alert.EventRunning, "beforeSubmitPrompt", "", false},
+		{alert.EventRunning, "preToolUse", "", false},
 	},
 	entry: func(cmd setup.HookCommand, l hookList) []byte {
 		return compact(groupHook{Command: cmd.Line(grokBuildID, l.arg())})

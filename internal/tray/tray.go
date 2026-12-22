@@ -455,6 +455,9 @@ func who(s alert.Session) string {
 func whyNone(s alert.Session, r Result) string {
 	terminal := s.Terminal
 	if terminal == "" {
+		terminal = s.App
+	}
+	if terminal == "" {
 		terminal = "no known terminal"
 	}
 	if r.Reason == "" {
@@ -472,6 +475,9 @@ func levelText(s alert.Session, r Result) string {
 		return "window brought to the front"
 	}
 	app := s.Terminal
+	if app == "" {
+		app = s.App
+	}
 	if app == "" {
 		app = "its app"
 	}

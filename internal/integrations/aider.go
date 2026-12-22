@@ -5,6 +5,7 @@ package integrations
 import (
 	"context"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/goccy/go-yaml"
@@ -43,8 +44,15 @@ func (aider) Detect(ctx context.Context, sys setup.System) setup.Detection {
 	return detectDir(ctx, sys, "aider", []string{"aider", "--version"})
 }
 
+// body is the block. A line that names agentbell by a quoted path (SPEC-Setup-001 D29) begins
+// with a quote, which YAML would read as the start of a string: that line is written as a YAML
+// double-quoted string, whose escapes are those of strconv.Quote.
 func (aider) body(cmd setup.HookCommand) string {
-	return "notifications: true\nnotifications-command: " + cmd.Line(aiderID, alert.EventWaiting) + "\n"
+	line := cmd.Line(aiderID, alert.EventWaiting)
+	if strings.HasPrefix(line, "'") {
+		line = strconv.Quote(line)
+	}
+	return "notifications: true\nnotifications-command: " + line + "\n"
 }
 
 var aiderBlock = blockFile{

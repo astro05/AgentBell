@@ -30,7 +30,7 @@ type codex struct{}
 const codexID = "codex"
 
 func (codex) AgentID() string     { return codexID }
-func (codex) AgentName() string   { return "Codex CLI" }
+func (codex) AgentName() string   { return "Codex" }
 func (codex) Tier() setup.Tier    { return setup.TierMust }
 func (codex) Unsupported() string { return "" }
 

@@ -20,6 +20,8 @@ func TestHostAndOverlaps(t *testing.T) {
 		}{
 			{"GROK_SESSION_ID only", map[string]string{"GROK_SESSION_ID": "g1"}, "grok-build", "g1"},
 			{"GROK_HOOK_EVENT only", map[string]string{"GROK_HOOK_EVENT": "Stop"}, "grok-build", ""},
+			// Cursor's CLI and app: every hook they run, Claude Code's included, gets CURSOR_VERSION.
+			{"CURSOR_VERSION only", map[string]string{"CURSOR_VERSION": "3.25.9", "CLAUDE_PROJECT_DIR": "/p"}, "grok-build", ""},
 			{"DEVIN_PROJECT_DIR", map[string]string{"DEVIN_PROJECT_DIR": "/p"}, "devin", ""},
 			{"nothing", nil, "", ""},
 		} {

@@ -139,7 +139,7 @@ func hook(_ cli.Env, sys setup.System) setup.HookCommand {
 	if err != nil {
 		running = os.Args[0]
 	}
-	return setup.NewHookCommand(running, sys.LookPath, setup.SameFile)
+	return setup.NewHookCommand(sys.GOOS, running, sys.LookPath, setup.SameFile)
 }
 
 // players returns the players that can play a Sound on this machine right now.

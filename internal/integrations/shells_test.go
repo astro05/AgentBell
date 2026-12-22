@@ -118,6 +118,75 @@ func TestShells(t *testing.T) {
 		runShells(t, bin, shells(t, lines, want, script, scriptWant), false)
 	})
 
+	t.Run("SPEC-Integrations-001-AC-60 a line Hook by path runs with no agentbell on PATH", func(t *testing.T) {
+		// The fake, in a folder whose name has a space, and on no PATH.
+		folder := filepath.Join(fakeAgentbell(t), "agent bell")
+		if err := os.Mkdir(folder, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		name := "agentbell"
+		if runtime.GOOS == "windows" {
+			name += ".exe"
+		}
+		fake := filepath.Join(folder, name)
+		if err := os.Rename(filepath.Join(filepath.Dir(folder), name), fake); err != nil {
+			t.Fatal(err)
+		}
+		cmd := setup.HookCommand{Exe: fake, ByPath: true}
+
+		var lines, want []string
+		for _, in := range integrations.All() {
+			id := in.AgentID()
+			if in.Unsupported() != "" || slices.Contains(argvForm, id) || slices.Contains(plugins, id) {
+				continue
+			}
+			for _, e := range []alert.Event{alert.EventDone, alert.EventWaiting, alert.EventError, alert.EventRunning, ""} {
+				line := cmd.Line(id, e)
+				if !strings.HasPrefix(line, "'"+fake+"' ") {
+					t.Fatalf("the line %q doesn't name %s in quotes", line, fake)
+				}
+				if id == "cline" {
+					line += " </dev/null || true" // its script line on Unix (D9)
+				}
+				lines = append(lines, line)
+				want = append(want, strings.Join(alert.NotifyArgs(id, e), "\x1f"))
+			}
+		}
+
+		// The shells that run lines where Hooks are by path (macOS and Linux): sh and bash, and zsh
+		// where it is installed. On Windows, where Hooks are by name, Git Bash stands in for them.
+		all := strings.Join(lines, "\n")
+		var found []shell
+		for _, sh := range []string{"sh", "bash", "zsh"} {
+			path, _ := exec.LookPath(sh)
+			if runtime.GOOS == "windows" {
+				path = filepath.Join(os.Getenv("ProgramFiles"), "Git", "bin", sh+".exe")
+				if _, err := os.Stat(path); err != nil {
+					path = ""
+				}
+			}
+			switch {
+			case path != "" && runtime.GOOS == "windows":
+				// From a file: MSYS reads the quotes of a -c argument itself before the shell does.
+				script := filepath.Join(t.TempDir(), "lines.sh")
+				if err := os.WriteFile(script, []byte(all+"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				found = append(found, shell{sh, []string{path, script}, want})
+			case path != "":
+				found = append(found, shell{sh, []string{path, "-c", all}, want})
+			case sh != "zsh" && runtime.GOOS != "windows" && os.Getenv("CI") != "":
+				t.Errorf("%s isn't on this runner", sh)
+			default:
+				t.Logf("%s isn't here: skipped", sh)
+			}
+		}
+		if len(found) == 0 {
+			t.Skip("no shell that runs a line by path is here")
+		}
+		runShells(t, "", found, true)
+	})
+
 	t.Run("SPEC-Integrations-001-AC-54 a start hook decides nothing: no deciding field, and its line prints nothing and exits 0", func(t *testing.T) {
 		// The fields with which an Agent's hook allows, denies, blocks or changes its action, or
 		// picks the tools it runs for.
@@ -168,8 +237,8 @@ func isStartHook(obj map[string]any) bool {
 	return len(args) > 1 && args[len(args)-1] == "running" && args[len(args)-2] == "--event"
 }
 
-// runShells runs each shell, with the fake agentbell first on PATH, and checks the calls it
-// recorded; silent also wants the shell to print nothing.
+// runShells runs each shell, with the fake agentbell of bin first on PATH (none when bin is ""),
+// and checks the calls it recorded; silent also wants the shell to print nothing.
 func runShells(t *testing.T, bin string, found []shell, silent bool) {
 	t.Helper()
 	for _, shell := range found {
@@ -178,7 +247,11 @@ func runShells(t *testing.T, bin string, found []shell, silent bool) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
 			run := exec.CommandContext(ctx, shell.argv[0], shell.argv[1:]...)
-			run.Env = append(withoutPath(os.Environ()), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), recordVariable+"="+record)
+			path := os.Getenv("PATH")
+			if bin != "" {
+				path = bin + string(os.PathListSeparator) + path
+			}
+			run.Env = append(withoutPath(os.Environ()), "PATH="+path, recordVariable+"="+record)
 			out, err := run.CombinedOutput()
 			if err != nil {
 				t.Fatalf("%v\n%s", err, out)

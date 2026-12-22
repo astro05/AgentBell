@@ -168,6 +168,8 @@ func rowText(s alert.Session, now time.Time) string {
 	tail := ""
 	if s.Terminal != "" {
 		tail = " · " + s.Terminal
+	} else if s.App != "" {
+		tail = " · " + s.App // an Agent in a desktop app or an IDE (D27)
 	}
 	tail += " — " + string(s.Event) + " " + Duration(now.Sub(s.Since))
 	project := s.Project
@@ -207,8 +209,12 @@ func Duration(d time.Duration) string {
 // Hint is the level Go to is expected to reach for s, when it is below pane (*Go to methods*).
 func Hint(s alert.Session, goos string) string {
 	id := func(name string) bool { return s.Focus.IDs[name] != "" }
+	inApp := s.Terminal == "" && s.App != ""
 	switch focus.TerminalName(s) {
 	case "VS Code":
+		if inApp {
+			return "(" + s.App + " window)"
+		}
 		return "(VS Code window)"
 	case "JetBrains":
 		return "(JetBrains window)"
@@ -224,6 +230,9 @@ func Hint(s alert.Session, goos string) string {
 		if id("TMUX_PANE") {
 			return ""
 		}
+	}
+	if inApp && goos != "linux" && focus.TerminalName(s) == "" {
+		return "(app only)" // an app that is no editor: its window, whatever it shows (D27)
 	}
 	switch goos {
 	case "windows":

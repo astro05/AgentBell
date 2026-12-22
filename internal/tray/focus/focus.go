@@ -155,10 +155,10 @@ func (sys System) GoTo(ctx context.Context, s alert.Session) Result {
 		}
 		err := m.try(ctx)
 		if err == nil {
-			return Result{Level: m.level, Method: m.name, Hint: hintOf(m.level, TerminalName(s))}
+			return Result{Level: m.level, Method: m.name, Hint: hintOf(m.level, s)}
 		}
 		if errors.Is(err, errWindowOnly) {
-			return Result{Level: LevelWindow, Method: m.name, Hint: hintOf(LevelWindow, TerminalName(s))}
+			return Result{Level: LevelWindow, Method: m.name, Hint: hintOf(LevelWindow, s)}
 		}
 		if !errors.Is(err, errNotHere) {
 			reason = err.Error()
@@ -183,9 +183,13 @@ func TerminalName(s alert.Session) string {
 }
 
 // hintOf is the line for the user when Go to reached less than the pane.
-func hintOf(l Level, terminal string) string {
+func hintOf(l Level, s alert.Session) string {
+	terminal := TerminalName(s)
 	switch l {
 	case LevelWindow:
+		if s.Terminal == "" && s.App != "" {
+			return "opens the " + s.App + " window, not the agent's own tab" // an Agent in the app itself (D27)
+		}
 		if terminal == "VS Code" || terminal == "JetBrains" {
 			return "opens the " + terminal + " window, not the terminal tab"
 		}
@@ -262,7 +266,21 @@ func inChain(s alert.Session, names ...string) (platform.Proc, bool) {
 }
 
 // editors are VS Code and its forks, by the executable name of their command.
-var editors = []string{"code", "cursor", "windsurf", "code-insiders"}
+var editors = []string{"code", "cursor", "windsurf", "code-insiders", "antigravity", "kiro"}
+
+// appProgram is the program of the Session's app in its chain (SPEC-Alert-001 "Apps"), for an
+// app that is no editor and no JetBrains IDE: "" when the Session has no such app.
+func appProgram(s alert.Session) string {
+	if s.App == "" || s.Terminal != "" || TerminalName(s) != "" {
+		return ""
+	}
+	for _, p := range s.Focus.Chain {
+		if name, _ := alert.App([]platform.Proc{p}, platform.Proc{}); name == s.App {
+			return exeName(p.Exe)
+		}
+	}
+	return ""
+}
 
 // editorParent says whether the Agent's parent is an editor: the process after the Agent in the
 // chain.
@@ -467,6 +485,11 @@ func (sys System) methods(s alert.Session) []method {
 			editor()
 		case "JetBrains":
 			jetBrainsIDE()
+		default:
+			// An app that isn't an editor (the Claude desktop app): its window (D27).
+			if exe := appProgram(s); exe != "" && sys.GOOS == "windows" {
+				add("app-window", LevelApp, func(context.Context) error { return sys.Native.appWindow(exe, chain) })
+			}
 		}
 	case "Windows Terminal":
 		if sys.GOOS == "windows" {
@@ -543,6 +566,9 @@ func (sys System) methods(s alert.Session) []method {
 	switch sys.GOOS {
 	case "darwin":
 		if app := macApps[s.Terminal]; app != "" {
+			add("open-app", LevelApp, func(ctx context.Context) error { return sys.run(ctx, "open", "-a", app) })
+		} else if appProgram(s) != "" {
+			app := s.App // one of the Apps table's names: ReadSessions keeps no other
 			add("open-app", LevelApp, func(ctx context.Context) error { return sys.run(ctx, "open", "-a", app) })
 		}
 	case "linux":

@@ -53,11 +53,15 @@ const program = "agentbell"
 // NewHookCommand works out how Hooks call AgentBell (D6). running is the path of this program.
 // When the agentbell on PATH is the same file, that path is used: it is the one that stays when
 // the program is upgraded (/opt/homebrew/bin/agentbell, not the versioned folder it links to).
-func NewHookCommand(running string, lookPath func(string) (string, error), sameFile func(a, b string) bool) HookCommand {
+// Everywhere but on Windows a shell-line Hook names the program by that path (D29): an app
+// started from the Dock or a launcher has no PATH that leads to it. Windows' apps run a line
+// through shells that read a quoted path differently, and get the user's Path.
+func NewHookCommand(goos, running string, lookPath func(string) (string, error), sameFile func(a, b string) bool) HookCommand {
+	cmd := HookCommand{Exe: running, ByPath: goos != "windows"}
 	if onPath, err := lookPath(program); err == nil && sameFile(onPath, running) {
-		return HookCommand{Exe: onPath}
+		cmd.Exe = onPath
 	}
-	return HookCommand{Exe: running}
+	return cmd
 }
 
 // SameFile reports whether two paths lead to one file, through links too.

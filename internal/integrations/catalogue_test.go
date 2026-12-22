@@ -52,14 +52,14 @@ var catalogue = []struct {
 	tier     setup.Tier
 }{
 	{"claude-code", "Claude Code", setup.TierMust},
-	{"codex", "Codex CLI", setup.TierMust},
+	{"codex", "Codex", setup.TierMust},
 	{"gemini-cli", "Gemini CLI", setup.TierMust},
-	{"antigravity-cli", "Antigravity CLI", setup.TierMust},
-	{"copilot-cli", "GitHub Copilot CLI", setup.TierMust},
+	{"antigravity-cli", "Antigravity", setup.TierMust},
+	{"copilot-cli", "GitHub Copilot", setup.TierMust},
 	{"opencode", "OpenCode", setup.TierMust},
 	{"grok-build", "Grok Build", setup.TierMust},
 	{"qwen-code", "Qwen Code", setup.TierShould},
-	{"kimi-code", "Kimi Code CLI", setup.TierShould},
+	{"kimi-code", "Kimi Code", setup.TierShould},
 	{"auggie", "Augment Auggie", setup.TierShould},
 	{"devin", "Devin", setup.TierShould},
 	{"kiro", "Kiro", setup.TierShould},
@@ -81,6 +81,12 @@ var (
 // parts are found, and that HOME.
 func installed(t *testing.T) (home string, changes map[string][]edit.Change) {
 	t.Helper()
+	return installedWith(t, "", setup.HookCommand{Exe: goldenExe})
+}
+
+// installedWith is installed for the OS goos ("": the one of system) and the Hook command cmd.
+func installedWith(t *testing.T, goos string, cmd setup.HookCommand) (home string, changes map[string][]edit.Change) {
+	t.Helper()
 	home = t.TempDir()
 	put(t, home, map[string][]byte{".grok/config.toml": []byte("# no settings\n"), ".cursor/argv.json": []byte("{}\n")})
 	changes = map[string][]edit.Change{}
@@ -88,7 +94,11 @@ func installed(t *testing.T) (home string, changes map[string][]edit.Change) {
 		if in.Unsupported() != "" {
 			continue
 		}
-		c, err := in.Install(context.Background(), system(home, nil), setup.HookCommand{Exe: goldenExe})
+		sys := system(home, nil)
+		if goos != "" {
+			sys.GOOS = goos
+		}
+		c, err := in.Install(context.Background(), sys, cmd)
 		if err != nil || len(c) == 0 {
 			t.Fatalf("%s Install: %v, %d changes; want some", in.AgentID(), err, len(c))
 		}
@@ -222,45 +232,43 @@ func TestCatalogueRows(t *testing.T) {
 				}
 			default:
 				// Each whole command AgentBell wrote: INV-02, and the Line of one of its Events.
-				var lines []string
-				for _, c := range changes[id] {
-					if c.Format == edit.FormatScript {
-						body, _ := edit.HasBlock(c.After)
-						lines = append(lines, strings.TrimSuffix(body, "\n"))
-						continue
-					}
-					entries(t, c, func(obj map[string]any, _ string, _ map[string]any) {
-						for _, key := range []string{"command", "notifications-command"} {
-							if s := stringOf(obj[key]); strings.Contains(s, "agentbell") {
-								lines = append(lines, s)
-							}
-						}
-					})
-				}
-				if len(lines) == 0 {
-					t.Errorf("%s: no line Hook", id)
-				}
-				for _, l := range lines {
-					if id == "cline" {
-						// A script's line: the Line, reading no stdin and never stopping the script.
-						unix, isUnix := strings.CutSuffix(l, " </dev/null || true")
-						ps, isPS := strings.CutSuffix(l, " } catch { }")
-						ps, isTry := strings.CutPrefix(ps, "try { $null | ")
-						switch {
-						case isUnix:
-							l = unix
-						case isPS && isTry:
-							l = ps
-						default:
-							t.Errorf("%s: the script line %q", id, l)
-						}
-					}
+				for _, l := range hookLines(t, id, changes[id]) {
 					isLine := slices.ContainsFunc([]alert.Event{alert.EventDone, alert.EventWaiting, alert.EventError, alert.EventRunning, ""}, func(e alert.Event) bool {
 						return l == setup.HookCommand{Exe: goldenExe}.Line(id, e)
 					})
 					if !inv02.MatchString(l) || !isLine {
 						t.Errorf("%s: the Hook %q doesn't match INV-02, or isn't HookCommand.Line", id, l)
 					}
+				}
+			}
+		}
+	})
+
+	t.Run("SPEC-Integrations-001-AC-59 a line Hook by path is written whole in every file format", func(t *testing.T) {
+		ctx := context.Background()
+		for _, exe := range []string{"/home/u/.local/bin/agentbell", goldenExe} {
+			cmd := setup.HookCommand{Exe: exe, ByPath: true}
+			home, changes := installedWith(t, "linux", cmd)
+			for _, in := range integrations.All() {
+				id := in.AgentID()
+				if in.Unsupported() != "" || slices.Contains(argvForm, id) || slices.Contains(plugins, id) {
+					continue
+				}
+				for _, l := range hookLines(t, id, changes[id]) {
+					isLine := slices.ContainsFunc([]alert.Event{alert.EventDone, alert.EventWaiting, alert.EventError, alert.EventRunning, ""}, func(e alert.Event) bool {
+						return l == cmd.Line(id, e)
+					})
+					quoted := strings.HasPrefix(l, "'"+exe+"' notify ")
+					plain := strings.HasPrefix(l, exe+" notify ")
+					if !isLine || !edit.IsHookLine(l, id) || quoted == plain || quoted != strings.Contains(exe, " ") {
+						t.Errorf("%s: the Hook %q; want HookCommand.Line naming %s", id, l, exe)
+					}
+				}
+				applied(t, changes[id])
+				sys := system(home, nil)
+				sys.GOOS = "linux"
+				if st := in.Check(ctx, sys, cmd); st.State != setup.HookInstalled && st.State != setup.HookNeedsTrust {
+					t.Errorf("%s: Check says %s after Install with %s; want installed: %v", id, st.State, exe, st.Notes)
 				}
 			}
 		}
@@ -420,6 +428,48 @@ func walk(t *testing.T, v any, visit func(obj map[string]any, holderKey string, 
 		}
 	}
 	at(v, "", nil)
+}
+
+// hookLines are the whole commands AgentBell wrote for the line-form Integration id: each
+// command of its files, read as their format, and Cline's within its script line (D9).
+func hookLines(t *testing.T, id string, changes []edit.Change) []string {
+	t.Helper()
+	var lines []string
+	for _, c := range changes {
+		if c.Format == edit.FormatScript {
+			body, _ := edit.HasBlock(c.After)
+			lines = append(lines, strings.TrimSuffix(body, "\n"))
+			continue
+		}
+		entries(t, c, func(obj map[string]any, _ string, _ map[string]any) {
+			for _, key := range []string{"command", "notifications-command"} {
+				if s := stringOf(obj[key]); strings.Contains(s, "agentbell") {
+					lines = append(lines, s)
+				}
+			}
+		})
+	}
+	if len(lines) == 0 {
+		t.Errorf("%s: no line Hook", id)
+	}
+	if id != "cline" {
+		return lines
+	}
+	for i, l := range lines {
+		// A script's line: the Line, reading no stdin and never stopping the script.
+		unix, isUnix := strings.CutSuffix(l, " </dev/null || true")
+		ps, isPS := strings.CutSuffix(l, " } catch { }")
+		ps, isTry := strings.CutPrefix(ps, "try { $null | ")
+		switch {
+		case isUnix:
+			lines[i] = unix
+		case isPS && isTry:
+			lines[i] = ps
+		default:
+			t.Errorf("%s: the script line %q", id, l)
+		}
+	}
+	return lines
 }
 
 func stringOf(v any) string { s, _ := v.(string); return s }
@@ -604,8 +654,12 @@ func TestStartHooks(t *testing.T) {
 			if slices.Contains(plugins, id) {
 				continue // the plugin's own test runs its handlers (AC-57)
 			}
-			if n := len(runningHook.FindAll(text, -1)); n != 2 {
-				t.Errorf("%s: %d start hooks; want 2", id, n)
+			want := 2
+			if id == "grok-build" {
+				want = 4 // two in the TUI's file, two in the desktop app's (D21)
+			}
+			if n := len(runningHook.FindAll(text, -1)); n != want {
+				t.Errorf("%s: %d start hooks; want %d", id, n, want)
 			}
 			applied(t, changes[id])
 			st := integration(t, id).Check(ctx, system(home, nil), cmd)

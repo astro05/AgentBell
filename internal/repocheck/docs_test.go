@@ -102,6 +102,42 @@ func TestDocs(t *testing.T) {
 		}
 	})
 
+	t.Run("SPEC-001-AC-69 README has Apps and IDEs, built from the acceptance record", func(t *testing.T) {
+		text := readFile(t, "README.md")
+		if agents, apps := strings.Index(text, "\n## Agents\n"), strings.Index(text, "\n## Apps and IDEs\n"); agents < 0 || apps < agents {
+			t.Fatalf("README.md: Apps and IDEs (at %d) doesn't follow Agents (at %d)", apps, agents)
+		}
+		if m := lacking(readme["Apps and IDEs"], "docs/acceptance/apps.md", "`agentbell status`", "Code tab", "Grok Build desktop app", "Cowork", "cloud", "Restart", "Run by us", "not checked by us"); len(m) > 0 {
+			t.Errorf("README.md Apps and IDEs lacks %q", m)
+		}
+		for _, old := range []string{"Codex CLI", "Antigravity CLI", "GitHub Copilot CLI", "Kimi Code CLI"} {
+			if strings.Contains(readme["Agents"], old) {
+				t.Errorf("README.md Agents still names %q", old)
+			}
+		}
+		record := readDoc(t, "docs/acceptance/apps.md")
+		for _, h := range []string{"Results", "How to run a Form", "The mechanism"} {
+			if _, ok := record[h]; !ok {
+				t.Errorf("docs/acceptance/apps.md has no section %q", h)
+			}
+		}
+		if m := lacking(record["Results"], "Claude desktop app, Code tab", "VS Code extension", "Codex in the ChatGPT desktop app", "Copilot in VS Code", "OpenCode Desktop",
+			"Grok Build desktop app", "Kimi Code Desktop", "Augment for VS Code and IntelliJ", "Devin Desktop", "Kiro IDE", "Antigravity App and Antigravity IDE"); len(m) > 0 {
+			t.Errorf("docs/acceptance/apps.md Results lacks the Forms %q", m)
+		}
+		for _, line := range strings.Split(record["Results"], "\n") {
+			if strings.Contains(line, "| run") && !strings.Contains(line, "20") {
+				t.Errorf("docs/acceptance/apps.md: a run without its date: %q", line)
+			}
+		}
+	})
+
+	t.Run("SPEC-Distribution-001-AC-48 the v1.4.0 notes say what changes for hooks, apps and IDEs", func(t *testing.T) {
+		if m := lacking(readFile(t, ".github/release-notes/v1.4.0.md"), "`agentbell setup`", "macOS and Linux", "outdated", "Codex", "trust", "Restart", "`agentbell status`"); len(m) > 0 {
+			t.Errorf(".github/release-notes/v1.4.0.md lacks %q", m)
+		}
+	})
+
 	t.Run("SPEC-001-AC-40 README has Install per OS, Agents, Troubleshooting and License; CONTRIBUTING has Adding an Integration", func(t *testing.T) {
 		for _, h := range []string{"Install", "macOS", "Linux", "Windows", "Agents", "Troubleshooting", "License"} {
 			if _, ok := readme[h]; !ok {

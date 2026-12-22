@@ -24,7 +24,7 @@ type copilotCLI struct{}
 const copilotCLIID = "copilot-cli"
 
 func (copilotCLI) AgentID() string     { return copilotCLIID }
-func (copilotCLI) AgentName() string   { return "GitHub Copilot CLI" }
+func (copilotCLI) AgentName() string   { return "GitHub Copilot" }
 func (copilotCLI) Tier() setup.Tier    { return setup.TierMust }
 func (copilotCLI) Unsupported() string { return "" }
 

@@ -164,4 +164,41 @@ func TestBuildView(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("SPEC-Tray-001-AC-50 a Session in an app or IDE is named by its app", func(t *testing.T) {
+		in := func(n int, app string, chain ...string) alert.Session {
+			s := session(keyOf(n), alert.EventWaiting, time.Minute)
+			s.Terminal, s.App = "", app
+			for i, exe := range chain {
+				s.Focus.Chain = append(s.Focus.Chain, platform.Proc{PID: 10 + i, Exe: exe})
+			}
+			s.Focus.Agent = s.Focus.Chain[0]
+			return s
+		}
+		cursor := in(1, "Cursor", "cursor-agent.exe", "Cursor.exe")
+		antigravity := in(2, "Antigravity", "node.exe", "Antigravity.exe")
+		claude := in(3, "Claude", "claude.exe", "Claude.exe")
+		terminal := session(keyOf(4), alert.EventWaiting, time.Minute)
+		terminal.Terminal = "VS Code"
+		for _, tc := range []struct {
+			s                      alert.Session
+			where                  string
+			windows, darwin, linux string // the hints
+		}{
+			{cursor, "Cursor", "(Cursor window)", "(Cursor window)", "(Cursor window)"},
+			{antigravity, "Antigravity", "(Antigravity window)", "(Antigravity window)", "(Antigravity window)"},
+			{claude, "Claude", "(app only)", "(app only)", "(can't bring forward)"},
+			{terminal, "VS Code", "(VS Code window)", "(VS Code window)", "(VS Code window)"},
+		} {
+			for goos, hint := range map[string]string{"windows": tc.windows, "darwin": tc.darwin, "linux": tc.linux} {
+				v := tray.BuildView([]alert.Session{tc.s}, alert.Mute{}, t0, goos)
+				if len(v.Waiting) != 1 {
+					t.Fatalf("%s on %s: %d waiting rows", tc.where, goos, len(v.Waiting))
+				}
+				if row, want := v.Waiting[0], "Claude Code \u00b7 api \u00b7 "+tc.where+" \u2014 waiting 1m"; row.Text != want || row.Hint != hint {
+					t.Errorf("%s on %s: row %q with hint %q; want %q with %q", tc.where, goos, row.Text, row.Hint, want, hint)
+				}
+			}
+		}
+	})
 }

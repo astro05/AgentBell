@@ -39,7 +39,7 @@ func TestAntigravityCLI(t *testing.T) {
 			t.Error("the hook names an Event, or isn't the line form")
 		}
 		applied(t, changes)
-		if st := agy.Check(ctx, sys, cmd); st.State != setup.HookInstalled || !slices.Equal(st.Notes, []string{"Restart Antigravity CLI to load the hook"}) {
+		if st := agy.Check(ctx, sys, cmd); st.State != setup.HookInstalled || !slices.Equal(st.Notes, []string{"Restart Antigravity to load the hook"}) {
 			t.Errorf("after setup Check is %q with notes %q; want installed and the restart note", st.State, st.Notes)
 		}
 		if d := agy.Detect(ctx, sys); !d.Installed {

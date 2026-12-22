@@ -28,20 +28,21 @@ type statusDoc struct {
 }
 
 type statusAgent struct {
-	ID              string            `json:"id"`
-	Name            string            `json:"name"`
-	Tier            string            `json:"tier"`
-	Supported       bool              `json:"supported"`
-	Reason          string            `json:"reason"`
-	Installed       bool              `json:"installed"`
-	Version         string            `json:"version"`
-	Evidence        string            `json:"evidence"`
-	Hook            string            `json:"hook"`
-	Events          map[string]string `json:"events"`
-	Files           []string          `json:"files"`
-	AlsoRunsHooksOf []string          `json:"alsoRunsHooksOf"`
-	Notes           []string          `json:"notes"`
-	Problem         string            `json:"problem"`
+	ID              string              `json:"id"`
+	Name            string              `json:"name"`
+	Tier            string              `json:"tier"`
+	Supported       bool                `json:"supported"`
+	Reason          string              `json:"reason"`
+	Installed       bool                `json:"installed"`
+	Version         string              `json:"version"`
+	Evidence        string              `json:"evidence"`
+	Hook            string              `json:"hook"`
+	Events          map[string]string   `json:"events"`
+	Files           []string            `json:"files"`
+	AlsoRunsHooksOf []string            `json:"alsoRunsHooksOf"`
+	Notes           []string            `json:"notes"`
+	Problem         string              `json:"problem"`
+	Forms           []map[string]string `json:"forms"` // the Agent's other Forms (D30): none for the fakes
 }
 
 // The words of the fake Agent that can't have a Hook, and of the one that must be trusted.
@@ -201,6 +202,7 @@ func TestStatus(t *testing.T) {
 				ID: f.ID, Name: f.Name, Tier: "should", Supported: true, Installed: true,
 				Evidence: m.path("."+f.ID) + " exists", Hook: wantHooks[i], Events: wantEvents[f.ID],
 				Files: []string{m.path(f.File)}, AlsoRunsHooksOf: []string{}, Notes: []string{}, Problem: wantProblem[f.ID],
+				Forms: []map[string]string{},
 			}
 			switch f.ID {
 			case "s-installed":

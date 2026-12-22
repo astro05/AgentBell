@@ -31,6 +31,7 @@ type Session struct {
 	Project   string    // as Origin step 2; "" for none
 	Place     string    // as Origin step 3; "" for none
 	Terminal  string    // one of Terminal apps; "" for none
+	App       string    // one of Apps (D28); "" for none, and whenever Terminal is set
 	Folder    string    // the cleaned absolute working folder (Origin step 1); "" for none
 	Focus     FocusTarget
 }
@@ -84,7 +85,7 @@ func sessionKey(agent, session, place string) string {
 // recordSession writes r's Session state (D19). It fails open and logs nothing: the Alert goes
 // ahead whatever happens here (INV-11). A Request without an Agent has no Session (EC-43). key is
 // the Session's key when its file is there, for a clickable notification; "" otherwise.
-func (a *Alerter) recordSession(env cli.Env, r Request, o origin, now time.Time) (key string) {
+func (a *Alerter) recordSession(env cli.Env, r Request, o origin, focus FocusTarget, now time.Time) (key string) {
 	if r.Agent == "" || env.Dirs.State == "" {
 		return ""
 	}
@@ -96,8 +97,8 @@ func (a *Alerter) recordSession(env cli.Env, r Request, o origin, now time.Time)
 	s := Session{
 		Key: key, Agent: r.Agent, AgentName: a.displayName(r.Agent), Event: r.Event,
 		Since: now, Updated: now,
-		Project: o.project, Place: o.place, Terminal: o.terminal, Folder: o.folder,
-		Focus: a.focusTarget(env, r.Process),
+		Project: o.project, Place: o.place, Terminal: o.terminal, App: o.app, Folder: o.folder,
+		Focus: focus,
 	}
 	if old, ok := readSessionFile(filepath.Join(dir, key+".json")); ok {
 		if r.Event == EventRunning && old.Event != EventRunning && now.Sub(old.Updated) >= 0 && now.Sub(old.Updated) < lateRunning {
@@ -166,6 +167,7 @@ type sessionFile struct {
 	Project       string    `json:"project"`
 	Place         string    `json:"place"`
 	Terminal      string    `json:"terminal"`
+	App           string    `json:"app,omitempty"`
 	Folder        string    `json:"folder"`
 	Focus         focusFile `json:"focus"`
 }
@@ -212,7 +214,7 @@ func writeSessionFile(dir string, s Session) error {
 	f := sessionFile{
 		SchemaVersion: sessionVersion, Key: s.Key, Agent: s.Agent, AgentName: s.AgentName, Event: s.Event,
 		Since: formatTime(s.Since), Updated: formatTime(s.Updated),
-		Project: s.Project, Place: s.Place, Terminal: s.Terminal, Folder: s.Folder,
+		Project: s.Project, Place: s.Place, Terminal: s.Terminal, App: s.App, Folder: s.Folder,
 		Focus: focusFile{TTY: s.Focus.TTY, IDs: s.Focus.IDs},
 	}
 	if f.Focus.IDs == nil {
@@ -265,6 +267,9 @@ func readSessionFile(path string) (Session, bool) {
 		Since: parseTime(f.Since), Updated: parseTime(f.Updated),
 		Project: f.Project, Place: f.Place, Terminal: f.Terminal, Folder: f.Folder,
 		Focus: FocusTarget{TTY: f.Focus.TTY, IDs: f.Focus.IDs},
+	}
+	if IsApp(f.App) && f.Terminal == "" {
+		s.App = f.App // any other text isn't an app's name
 	}
 	if f.Focus.Agent != nil {
 		s.Focus.Agent = f.Focus.Agent.proc()

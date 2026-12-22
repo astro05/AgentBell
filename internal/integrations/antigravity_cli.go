@@ -23,7 +23,7 @@ type antigravityCLI struct{}
 const antigravityCLIID = "antigravity-cli"
 
 func (antigravityCLI) AgentID() string     { return antigravityCLIID }
-func (antigravityCLI) AgentName() string   { return "Antigravity CLI" }
+func (antigravityCLI) AgentName() string   { return "Antigravity" }
 func (antigravityCLI) Tier() setup.Tier    { return setup.TierMust }
 func (antigravityCLI) Unsupported() string { return "" }
 
@@ -96,7 +96,7 @@ func (a antigravityCLI) Remove(_ context.Context, sys setup.System) ([]edit.Chan
 	return one(change), err
 }
 
-const antigravityRestartNote = "Restart Antigravity CLI to load the hook"
+const antigravityRestartNote = "Restart Antigravity to load the hook"
 
 func (a antigravityCLI) Check(_ context.Context, sys setup.System, cmd setup.HookCommand) setup.HookStatus {
 	st := withError(antigravityHooks.check(sys, a.file(sys), cmd))

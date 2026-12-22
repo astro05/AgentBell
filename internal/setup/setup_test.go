@@ -3,6 +3,7 @@
 package setup_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -197,6 +198,40 @@ func TestSetup(t *testing.T) {
 		b.fakes = []setup.Integration{fake}
 		if again := b.run(t, "setup", "--agents", "fake-json", "--yes"); again.exit != 0 || b.state(fake).State != setup.HookInstalled {
 			t.Errorf("setup again: exit %d, stderr %q, Check %q; want it installed", again.exit, again.stderr, b.state(fake).State)
+		}
+	})
+
+	t.Run("SPEC-Setup-001-AC-62 a Hook by path replaces one by name and needs no PATH", func(t *testing.T) {
+		fake := fakeLine()
+		b := newBox(t, fake) // no agentbell on PATH
+		const file = ".fake-line/settings.json"
+		before := b.read(t, file)
+		// Set up by an AgentBell that called itself by name, as every one did before D29.
+		b.run(t, "setup", "--agents", "fake-line", "--yes")
+		byName := b.read(t, file)
+
+		b.goos = "linux"
+		if doc := b.status(t); doc.Agents[0].Hook != "outdated" {
+			t.Errorf("status of a Hook by name where Hooks go by path: %q; want outdated", doc.Agents[0].Hook)
+		}
+		got := b.run(t, "setup", "--agents", "fake-line", "--yes")
+		path, _ := json.Marshal(b.program())
+		byPath := b.read(t, file)
+		if got.exit != 0 || got.stderr != "" || bytes.Equal(byPath, byName) || !bytes.Contains(byPath, path[1:len(path)-1]) {
+			t.Errorf("setup: exit %d, stderr %q, the file\n%s\nwant 0, no warning, and the Hook calling %s", got.exit, got.stderr, byPath, path)
+		}
+		if doc := b.status(t); doc.Agents[0].Hook != "installed" || doc.Problems != 0 {
+			t.Errorf("status after setup: hook %q, %d problems; want installed and none", doc.Agents[0].Hook, doc.Problems)
+		}
+		if got := b.run(t, "uninstall", "--agents", "fake-line", "--yes"); got.exit != 0 || !bytes.Equal(b.read(t, file), before) {
+			t.Errorf("uninstall: exit %d, the file\n%s\nwant it as before the first setup\n%s", got.exit, b.read(t, file), before)
+		}
+
+		// A path that no shell word can hold: the Hook calls agentbell by name, and needs PATH.
+		b.exe = filepath.Join(b.home, "o'neil", "agentbell")
+		got = b.run(t, "setup", "--agents", "fake-line", "--yes")
+		if !bytes.Equal(b.read(t, file), byName) || !strings.Contains(got.stderr, "E_NOT_ON_PATH") {
+			t.Errorf("setup with a quote in the program's path: stderr %q, the file\n%s\nwant the warning and the Hook by name\n%s", got.stderr, b.read(t, file), byName)
 		}
 	})
 

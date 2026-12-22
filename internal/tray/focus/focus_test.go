@@ -223,6 +223,53 @@ func TestGoTo(t *testing.T) {
 		})
 	})
 
+	t.Run("SPEC-Tray-001-AC-51 Go to reaches the window of the app or IDE a Session is in", func(t *testing.T) {
+		in := func(app, terminal string, chain ...string) alert.Session {
+			s := alert.Session{Terminal: terminal, App: app, Folder: "/home/ada/shop"}
+			for i, exe := range chain {
+				s.Focus.Chain = append(s.Focus.Chain, platform.Proc{PID: 4242 + i, Exe: exe})
+			}
+			s.Focus.Agent = s.Focus.Chain[0]
+			return s
+		}
+		// No console of the chain: an Agent in an app has none.
+		noConsole := map[string]bool{"native:terminalTab": true, "native:terminalWindow": true, "native:consoleWindow": true}
+		for _, c := range []struct {
+			name   string
+			goos   string
+			fail   map[string]bool
+			s      alert.Session
+			last   []string // the call that reached it
+			level  Level
+			method string
+			hint   string
+		}{
+			{"Cursor on Windows", "windows", noConsole, in("Cursor", "", "cursor-agent.exe", "Cursor.exe"),
+				[]string{"native:editorWindow", "cursor", "/home/ada/shop"}, LevelWindow, "editor-window", "opens the Cursor window, not the agent's own tab"},
+			{"Antigravity on Windows", "windows", noConsole, in("Antigravity", "", "node.exe", "Antigravity.exe"),
+				[]string{"native:editorWindow", "antigravity", "/home/ada/shop"}, LevelWindow, "editor-window", "opens the Antigravity window, not the agent's own tab"},
+			{"the Claude desktop app on Windows", "windows", noConsole, in("Claude", "", "claude.exe", "Claude.exe", "explorer.exe"),
+				[]string{"native:appWindow", "claude", "4242,4243,4244"}, LevelApp, "app-window", "brings the app forward; find the tab yourself"},
+			{"the Claude desktop app on macOS", "darwin", nil, in("Claude", "", "claude", "Claude Helper", "Claude"),
+				[]string{"/fake/open", "-a", "Claude"}, LevelApp, "open-app", "brings the app forward; find the tab yourself"},
+			{"a terminal inside Antigravity on Linux", "linux", nil, in("", "VS Code", "node", "bash", "/usr/share/antigravity/antigravity"),
+				[]string{"/fake/antigravity", "/home/ada/shop"}, LevelWindow, "editor-cli", "opens the VS Code window, not the terminal tab"},
+			{"Kiro on macOS", "darwin", nil, in("Kiro", "", "kiro-cli", "Kiro Helper (Plugin)", "Kiro"),
+				[]string{"/fake/kiro", "/home/ada/shop"}, LevelWindow, "editor-cli", "opens the Kiro window, not the agent's own tab"},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				f := &fakeMachine{fail: c.fail}
+				r := f.system(c.goos).GoTo(t.Context(), c.s)
+				if r.Level != c.level || r.Method != c.method || r.Hint != c.hint {
+					t.Fatalf("got %s by %q with %q, want %s by %q with %q", r.Level, r.Method, r.Hint, c.level, c.method, c.hint)
+				}
+				if len(f.calls) == 0 || !slices.Equal(f.calls[len(f.calls)-1], c.last) {
+					t.Fatalf("calls %q, want the last to be %q", f.calls, c.last)
+				}
+			})
+		}
+	})
+
 	t.Run("SPEC-Tray-001-AC-16 Terminal.app and iTerm2 get the fixed script and the tty, then open -a", func(t *testing.T) {
 		for _, c := range []struct{ terminal, tty, script, method, app string }{
 			{"Terminal", "/dev/ttys003", terminalScript, "osascript-terminal", "Terminal"},

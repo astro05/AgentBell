@@ -25,7 +25,7 @@ type kimiCode struct{}
 const kimiCodeID = "kimi-code"
 
 func (kimiCode) AgentID() string     { return kimiCodeID }
-func (kimiCode) AgentName() string   { return "Kimi Code CLI" }
+func (kimiCode) AgentName() string   { return "Kimi Code" }
 func (kimiCode) Tier() setup.Tier    { return setup.TierShould }
 func (kimiCode) Unsupported() string { return "" }
 
