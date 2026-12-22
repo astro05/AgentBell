@@ -172,26 +172,50 @@ func played(s playerSetup, agent, event string) []string {
 	return []string{ok, "level=error cmd=alert agent=" + agent + " event=" + event + " outcome=sound-beep code=E_SOUND_FAILED"}
 }
 
+// heldUp tells whether one notify's time says nothing, so that it is measured again: over
+// INV-02's 500 ms but under 1.5 s, in the first or second of at most 3 runs. The time holds the
+// start of the agentbell process, which a shared CI runner's scheduler can hold up (801 ms and
+// 576 ms on macOS in CI run 51121704186, see AC-02's test); a notify that waited for its stdin
+// would take as long in every run. It reports a run over 1.5 s, and a third run over 500 ms.
+func heldUp(t *testing.T, what string, took time.Duration, attempt int) bool {
+	t.Helper()
+	const limit, ceiling, attempts = 500 * time.Millisecond, 1500 * time.Millisecond, 3
+	switch {
+	case took <= limit:
+		return false
+	case took > ceiling:
+		t.Errorf("%s: notify took %v; want at most %v in any run, held up or not (INV-02)", what, took, ceiling)
+		return false
+	case attempt >= attempts:
+		t.Errorf("%s: notify took %v, over %v in each of %d runs; want at most %v (INV-02)", what, took, limit, attempts, limit)
+		return false
+	}
+	t.Logf("%s: notify took %v, over INV-02's %v: taken as held up by the runner, measuring again (run %d of %d)", what, took, limit, attempt, attempts)
+	return true
+}
+
 func TestNotifyStdin(t *testing.T) {
 	t.Run("SPEC-Alert-001-AC-03 a stdin that never ends doesn't hold notify", func(t *testing.T) {
 		for name, feed := range map[string]func(io.WriteCloser){
 			"a pipe held open":         func(io.WriteCloser) {},
 			"half a document, stalled": func(stdin io.WriteCloser) { _, _ = io.WriteString(stdin, `{"session_id":`) },
 		} {
-			s := withPlayers(t, "pw-play", "afplay")
+			for attempt := 1; ; attempt++ {
+				s := withPlayers(t, "pw-play", "afplay")
 
-			r, took := hook(t, s, feed, "notify", "--agent", "x", "--event", "waiting")
+				r, took := hook(t, s, feed, "notify", "--agent", "x", "--event", "waiting")
 
-			r.silent(t, name)
-			if took > 500*time.Millisecond {
-				t.Errorf("%s: notify took %v; want at most 500 ms", name, took)
-			}
-			want := []string{"level=warn cmd=notify agent=x event=waiting outcome=handed-off code=E_PAYLOAD_LIMIT"}
-			if got := records(s.home, "notify"); !slices.Equal(got, want) {
-				t.Errorf("%s: the log has %q; want %q", name, got, want)
-			}
-			if got := backgroundAlerts(t, s.home, 1); len(got) != 1 || !slices.Contains(played(s, "x", "waiting"), got[0]) {
-				t.Errorf("%s: the background alert logged %q; want one of %q", name, got, played(s, "x", "waiting"))
+				r.silent(t, name)
+				want := []string{"level=warn cmd=notify agent=x event=waiting outcome=handed-off code=E_PAYLOAD_LIMIT"}
+				if got := records(s.home, "notify"); !slices.Equal(got, want) {
+					t.Errorf("%s: the log has %q; want %q", name, got, want)
+				}
+				if got := backgroundAlerts(t, s.home, 1); len(got) != 1 || !slices.Contains(played(s, "x", "waiting"), got[0]) {
+					t.Errorf("%s: the background alert logged %q; want one of %q", name, got, played(s, "x", "waiting"))
+				}
+				if !heldUp(t, name, took, attempt) {
+					break
+				}
 			}
 		}
 	})
@@ -205,11 +229,13 @@ func TestNotifyStdin(t *testing.T) {
 		}
 
 		r, took := hook(t, s, flood, "notify", "--event", "done")
+		for attempt := 1; heldUp(t, "2 MiB on stdin", took, attempt); attempt++ {
+			backgroundAlerts(t, s.home, 1) // the run given up: nothing of it is left running
+			s = withPlayers(t, "pw-play", "afplay")
+			r, took = hook(t, s, flood, "notify", "--event", "done")
+		}
 
 		r.silent(t, "2 MiB on stdin")
-		if took > 500*time.Millisecond {
-			t.Errorf("notify took %v; want at most 500 ms", took)
-		}
 		want := []string{"level=warn cmd=notify agent= event=done outcome=handed-off code=E_PAYLOAD_LIMIT"}
 		if got := records(s.home, "notify"); !slices.Equal(got, want) {
 			t.Errorf("the log has %q; want %q", got, want)

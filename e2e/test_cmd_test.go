@@ -118,6 +118,30 @@ func (s playerSetup) shown(t *testing.T) []string {
 	return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 }
 
+// alertHome is a temporary home folder for a test that makes background alerts. It is removed
+// when the test ends, as t.TempDir's is, but tried for up to 5 s and without failing the test: a
+// background alert is a process of its own and can still be writing its last file there for a
+// moment after its log record, which is what the tests wait for. t.TempDir failed such a test
+// with "directory not empty" (macOS, CI run 51121704186).
+func alertHome(t *testing.T) string {
+	t.Helper()
+	home, err := os.MkdirTemp("", "agentbell-e2e-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		var err error
+		for range 50 {
+			if err = os.RemoveAll(home); err == nil {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Logf("the temporary home is left behind: %v", err)
+	})
+	return home
+}
+
 // withPlayers gives agentbell a fresh home and, on Linux and macOS, a PATH that holds only the
 // fake players named (none: no player at all) and a fake notifier. Windows' player and notifier
 // are part of the OS and stay real. In WSL the test is skipped: there AgentBell plays through the
@@ -125,7 +149,7 @@ func (s playerSetup) shown(t *testing.T) []string {
 func withPlayers(t *testing.T, names ...string) playerSetup {
 	t.Helper()
 	skipInWSL(t)
-	home := t.TempDir()
+	home := alertHome(t)
 	s := playerSetup{environ: isolatedEnv(home), home: home, player: "PlaySound"}
 	if runtime.GOOS == "windows" {
 		return s
