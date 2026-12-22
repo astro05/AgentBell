@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -127,6 +128,18 @@ type machine struct {
 	lookPath                func(string) (string, error) // finds programs; nil: none found
 	ctx                     context.Context
 	activator               fakeActivator
+	// windows are the programs other than the Tray it was asked to start; windowErr is what
+	// starting one fails with.
+	windowsMu sync.Mutex
+	windows   [][]string
+	windowErr error
+}
+
+// startedWindows are the programs, other than the Tray, that the Tray started.
+func (m *machine) startedWindows() [][]string {
+	m.windowsMu.Lock()
+	defer m.windowsMu.Unlock()
+	return slices.Clone(m.windows)
 }
 
 // fakeActivator stands in for Windows' notification activator: click hands launch arguments to
@@ -219,7 +232,16 @@ func (m *machine) newTray() *tray.Tray {
 			}
 			return tray.Result{Level: tray.LevelPane, Method: "fake"}
 		},
-		Start: func([]string) error {
+		Start: func(argv []string) error {
+			if len(argv) > 1 && argv[1] != "tray" {
+				m.windowsMu.Lock()
+				defer m.windowsMu.Unlock()
+				if m.windowErr != nil {
+					return m.windowErr
+				}
+				m.windows = append(m.windows, argv)
+				return nil
+			}
 			m.started.Add(1)
 			go m.run(m.ctx, "tray", "--foreground")
 			return nil
@@ -851,6 +873,86 @@ func TestTrayCard(t *testing.T) {
 		_ = config.UnsetProject(want, folder)
 		if w := readFile(t, want); got != w {
 			t.Errorf("after Sound ▸ Default:\n%s\nwant:\n%s", got, w)
+		}
+	})
+
+	t.Run("SPEC-Tray-001-AC-49 Settings › Phone alerts turns them on through the window, off and the finished Event by itself", func(t *testing.T) {
+		for _, goos := range []string{"windows", "linux"} {
+			m := newMachine(t)
+			m.goos = goos
+			m.foreground(t)
+			settings, _ := m.host.item("Settings")
+			after := "Desktop notifications"
+			if goos == "windows" {
+				after = "Counts on taskbar"
+			}
+			at := slices.IndexFunc(settings.Children, func(it host.Item) bool { return it.Label == "Phone alerts" })
+			if at < 1 || settings.Children[at-1].Label != after {
+				t.Fatalf("%s: Settings %v; want Phone alerts after %s", goos, labels(settings.Children), after)
+			}
+			var got []string
+			for _, it := range settings.Children[at].Children {
+				got = append(got, fmt.Sprintf("%s|%v|%v", it.Label, it.Checkable, it.Checked))
+			}
+			if want := []string{"On|true|false", "Also when an agent finishes|true|false", "Channel name…|false|false"}; !slices.Equal(got, want) {
+				t.Fatalf("%s: Phone alerts %q; want %q", goos, got, want)
+			}
+		}
+
+		m := newMachine(t)
+		m.foreground(t)
+		exe := filepath.Join(m.home, "bin", "agentbell")
+		m.host.click(t, "Settings", "Phone alerts", "On")
+		if want := [][]string{{exe, "phone", "window", "--on"}}; !reflect.DeepEqual(m.startedWindows(), want) {
+			t.Fatalf("On started %q; want %q", m.startedWindows(), want)
+		}
+		if _, err := os.Stat(m.configFile); !os.IsNotExist(err) {
+			t.Errorf("On wrote the config file itself (%v); want the window to", err)
+		}
+
+		// The window turned them on: the item is checked, and a click turns them off.
+		if err := config.Set(m.configFile, "phone.enabled", "true"); err != nil {
+			t.Fatal(err)
+		}
+		m.waitFor(t, "On to be checked", func() bool {
+			it, _ := m.host.item("Settings", "Phone alerts", "On")
+			return it.Checked
+		})
+		m.host.click(t, "Settings", "Phone alerts", "On")
+		if c, _ := config.Load(m.configFile); c.Phone.Enabled {
+			t.Error("a click on the checked On left phone.enabled true")
+		}
+		if len(m.startedWindows()) != 1 {
+			t.Errorf("turning Phone alerts off started %q", m.startedWindows()[1:])
+		}
+
+		m.host.click(t, "Settings", "Phone alerts", "Also when an agent finishes")
+		if c, _ := config.Load(m.configFile); !c.Phone.Events.Done {
+			t.Error("the first click left phone.events.done false")
+		}
+		m.waitFor(t, "the item to be checked", func() bool {
+			it, _ := m.host.item("Settings", "Phone alerts", "Also when an agent finishes")
+			return it.Checked
+		})
+		m.host.click(t, "Settings", "Phone alerts", "Also when an agent finishes")
+		if c, _ := config.Load(m.configFile); c.Phone.Events.Done {
+			t.Error("the second click left phone.events.done true")
+		}
+
+		m.host.click(t, "Settings", "Phone alerts", "Channel name…")
+		if got := m.startedWindows(); len(got) != 2 || !slices.Equal(got[1], []string{exe, "phone", "window"}) {
+			t.Errorf("Channel name… started %q; want %q", got, []string{exe, "phone", "window"})
+		}
+		if strings.Contains(readFile(t, m.configFile), "channel") {
+			t.Errorf("the Tray wrote a Channel name:\n%s", readFile(t, m.configFile))
+		}
+
+		m.windowsMu.Lock()
+		m.windowErr = errors.New("the program can't be started")
+		m.windowsMu.Unlock()
+		m.host.click(t, "Settings", "Phone alerts", "Channel name…")
+		if it, ok := m.host.item("✗ "); !ok || !strings.Contains(it.Label, "the program can't be started") {
+			t.Errorf("menu %v; want the reason in the header", labels(m.host.current().Menu))
 		}
 	})
 

@@ -307,6 +307,8 @@ func (s *state) signature(at time.Time) string {
 		b.WriteString(s.errText)
 	}
 	fmt.Fprintf(&b, "|%v|%v|%v|%t%v", s.config.Sound, s.config.DesktopNotification, s.config.Tray, s.agentsKnown, s.agents)
+	// The two Phone alerts settings the menu shows (D26); the Channel name is no part of it.
+	fmt.Fprintf(&b, "|%t|%t|", s.config.Phone.Enabled, s.config.Phone.Events.Done)
 	for _, p := range s.config.Projects {
 		fmt.Fprintf(&b, "%s=%s;", p.Folder, p.Sound)
 	}

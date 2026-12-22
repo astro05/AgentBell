@@ -44,6 +44,10 @@ const (
 	labelCounts     = "Counts on taskbar"
 	labelVSCode     = "VS Code terminal tabs"
 	labelLogin      = "Start with login"
+	labelPhone      = "Phone alerts"
+	labelPhoneOn    = "On"
+	labelPhoneDone  = "Also when an agent finishes"
+	labelPhoneName  = "Channel name…"
 	labelQuit       = "Quit"
 )
 
@@ -136,6 +140,7 @@ func (s *state) menu(at time.Time) []host.Item {
 			s.setting("tray.taskbarCounts", fmt.Sprint(!s.configNow().Tray.TaskbarCounts))
 		}), Label: labelCounts, Checkable: true, Checked: c.Tray.TaskbarCounts})
 	}
+	settings = append(settings, s.phoneMenu())
 	if item, ok := s.vscodeItem(); ok {
 		settings = append(settings, item)
 	}
@@ -150,6 +155,41 @@ func (s *state) menu(at time.Time) []host.Item {
 	items = append(items, host.Item{Label: labelSettings, Children: settings})
 	items = append(items, sep, host.Item{ID: s.id("quit", s.quit), Label: labelQuit})
 	return items
+}
+
+// phoneMenu is Settings › Phone alerts (D26). The Channel name is never read or shown here: the
+// window that shows it is a process of its own (SPEC-Alert-002).
+func (s *state) phoneMenu() host.Item {
+	c := s.config
+	return host.Item{Label: labelPhone, Children: []host.Item{
+		{ID: s.id("phone.enabled", func() {
+			if s.configNow().Phone.Enabled {
+				s.setting(config.PhoneEnabledKey, "false")
+				return
+			}
+			// Turning them on makes the name, sends the test alert and shows the window with
+			// the name to type into the ntfy app: the window's work, not the menu's.
+			s.phoneWindow("--on")
+		}), Label: labelPhoneOn, Checkable: true, Checked: c.Phone.Enabled},
+		{ID: s.id("phone.events.done", func() {
+			s.setting("phone.events.done", fmt.Sprint(!s.configNow().Phone.Events.Done))
+		}), Label: labelPhoneDone, Checkable: true, Checked: c.Phone.Events.Done},
+		{ID: s.id("phone.window", func() { s.phoneWindow() }), Label: labelPhoneName},
+	}}
+}
+
+// phoneWindow starts `agentbell phone window`, with flags, as a process of its own.
+func (s *state) phoneWindow(flags ...string) {
+	exe, err := s.t.deps.Exe()
+	if err == nil {
+		err = s.t.deps.Start(append([]string{exe, "phone", "window"}, flags...))
+	}
+	if err != nil {
+		s.setError("the Phone alerts window can't be opened: " + err.Error())
+	}
+	s.mu.Lock()
+	s.confAt = fileStamp{} // the window may change the config: read it again
+	s.mu.Unlock()
 }
 
 // agentsMenu is Settings › Agents (D17): each Agent `status` lists, checked when connected,
