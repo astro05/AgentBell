@@ -116,4 +116,78 @@ func TestFirstSetup(t *testing.T) {
 			t.Errorf("no Tray to offer: exit %d, stdout %q; want 0, ending with the notifications line", got.exit, got.stdout)
 		}
 	})
+
+	t.Run("SPEC-Setup-001-AC-59 the First setup turns Phone alerts on between the two, says what is sent, and never shows the name", func(t *testing.T) {
+		const phoneLines = "✓ Phone alerts are on: when an agent needs you, its name, the event and the project's name are sent to ntfy.sh.\n  To get them on your phone: agentbell phone. To turn them off: agentbell phone off.\n"
+		// The stand-in does what phone.TurnOn does to the config file, and counts.
+		phone := func(calls *int, err error) func(cli.Env) error {
+			return func(env cli.Env) error {
+				*calls++
+				if err != nil {
+					return err
+				}
+				if err := config.Set(env.Dirs.ConfigFile, "phone.channel", "ab-7f3k-9q2x-w4m8"); err != nil {
+					return err
+				}
+				return config.Set(env.Dirs.ConfigFile, "phone.enabled", "true")
+			}
+		}
+		on := func(b box) bool {
+			c, _ := config.Load(b.config)
+			return c.Phone.Enabled
+		}
+
+		b, _ := firstBox(t, nil)
+		calls := new(int)
+		b.turnOnPhone = phone(calls, nil)
+		got := b.run(t, "setup", "--agents", "fake-json", "--yes")
+		want := "✓ Desktop notifications are on (to turn them off: agentbell config set desktopNotification.enabled false).\n" + phoneLines + "✓ The AgentBell tray is running, and starts when you sign in (to stop that: agentbell tray --autostart off).\n"
+		if got.exit != 0 || !strings.HasSuffix(got.stdout, want) || got.stderr != "" {
+			t.Errorf("first setup: exit %d, stdout %q, stderr %q; want 0, ending %q", got.exit, got.stdout, got.stderr, want)
+		}
+		if strings.Contains(got.stdout+got.stderr+strings.Join(got.log, "\n"), "9q2x") {
+			t.Errorf("first setup shows the Channel name: stdout %q, log %q", got.stdout, got.log)
+		}
+		if !on(b) || *calls != 1 {
+			t.Errorf("first setup: Phone alerts on %v, turned on %d times; want true, 1", on(b), *calls)
+		}
+		// A user who turned them off keeps them off at the next setup.
+		if err := config.Set(b.config, "phone.enabled", "false"); err != nil {
+			t.Fatal(err)
+		}
+		got = b.run(t, "setup", "--agents", "fake-json", "--yes")
+		if got.exit != 0 || strings.Contains(got.stdout, "Phone alerts") || on(b) || *calls != 1 {
+			t.Errorf("second setup: exit %d, stdout %q, on %v, turned on %d times; want 0, no line, off, 1", got.exit, got.stdout, on(b), *calls)
+		}
+
+		// A failure is a warning, and setup goes on to the Tray.
+		b, tray := firstBox(t, nil)
+		calls = new(int)
+		b.turnOnPhone = phone(calls, errors.New("access is denied"))
+		got = b.run(t, "setup", "--agents", "fake-json", "--yes")
+		if warn := "agentbell: warning: phone alerts can't be turned on: access is denied\n"; got.exit != 0 || got.stderr != warn || strings.Contains(got.stdout, "Phone alerts") || *tray != 1 {
+			t.Errorf("failing: exit %d, stderr %q, stdout %q, Tray %d; want 0, %q, no line, 1", got.exit, got.stderr, got.stdout, *tray, warn)
+		}
+
+		// --dry-run and a no turn nothing on; --json turns them on and stays one document.
+		b, _ = firstBox(t, nil)
+		calls = new(int)
+		b.turnOnPhone = phone(calls, nil)
+		got = b.run(t, "setup", "--agents", "fake-json", "--dry-run")
+		if got.exit != 0 || *calls != 0 || strings.Contains(got.stdout, "Phone alerts") {
+			t.Errorf("--dry-run: exit %d, stdout %q, turned on %d times; want 0, no line, 0", got.exit, got.stdout, *calls)
+		}
+		b.answer = "n\n"
+		if got = b.run(t, "setup", "--agents", "fake-json"); got.exit != 0 || *calls != 0 {
+			t.Errorf("no to the changes: exit %d, turned on %d times; want 0, 0", got.exit, *calls)
+		}
+		got = b.run(t, "setup", "--agents", "fake-json", "--yes", "--json")
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(got.stdout), &doc); err != nil {
+			t.Errorf("--json: stdout is no JSON document: %v\n%s", err, got.stdout)
+		}
+		if got.exit != 0 || !on(b) || *calls != 1 {
+			t.Errorf("--json: exit %d, on %v, turned on %d times; want 0, on, 1", got.exit, on(b), *calls)
+		}
+	})
 }

@@ -59,6 +59,7 @@ func main() {
 		StopTray:              stopTray,
 		RemoveAutostart:       removeAutostart,
 		TurnOnTray:            turnOnTray(tr),
+		TurnOnPhone:           phones.TurnOn,
 		Dispatch:              dispatcher(alerter),
 	})
 	commands := append(alerter.Commands(), phones.Commands()...)

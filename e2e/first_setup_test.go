@@ -11,18 +11,25 @@ import (
 )
 
 func TestFirstSetup(t *testing.T) {
-	t.Run("SPEC-Setup-001-AC-58 the program's First setup writes Desktop notifications on and turns the Tray on; no tray is a note", func(t *testing.T) {
+	t.Run("SPEC-Setup-001-AC-58 the program's First setup writes Desktop notifications on and turns Phone alerts and the Tray on; no tray is a note", func(t *testing.T) {
 		m := newMachine(t, []*setuptest.Fake{fakeJSON()})
 		if err := os.Remove(m.config); err != nil {
 			t.Fatal(err)
 		}
 		got := m.run(t, "setup", "--agents", "fake-json", "--yes")
-		want := "✓ Desktop notifications are on (to turn them off: agentbell config set desktopNotification.enabled false).\n✓ The AgentBell tray is running, and starts when you sign in (to stop that: agentbell tray --autostart off).\n"
+		want := "✓ Desktop notifications are on (to turn them off: agentbell config set desktopNotification.enabled false).\n✓ Phone alerts are on: when an agent needs you, its name, the event and the project's name are sent to ntfy.sh.\n  To get them on your phone: agentbell phone. To turn them off: agentbell phone off.\n✓ The AgentBell tray is running, and starts when you sign in (to stop that: agentbell tray --autostart off).\n"
 		if got.code != 0 || got.stderr != "" || !strings.HasSuffix(got.stdout, want) {
 			t.Errorf("first setup: exit %d, stderr %q, stdout\n%s\nwant it to end with\n%s", got.code, got.stderr, got.stdout, want)
 		}
 		if r := m.run(t, "config", "get", "desktopNotification.enabled"); strings.TrimSpace(r.stdout) != "true" {
 			t.Errorf("config get desktopNotification.enabled: %q, stderr %q; want true", r.stdout, r.stderr)
+		}
+		// SPEC-Setup-001-AC-59 through the program: on, with a name, which setup did not show.
+		if r := m.run(t, "config", "get", "phone.enabled"); strings.TrimSpace(r.stdout) != "true" {
+			t.Errorf("config get phone.enabled: %q, stderr %q; want true", r.stdout, r.stderr)
+		}
+		if file := readFile(t, m.config); !strings.Contains(file, `"channel": "ab-`) || strings.Contains(got.stdout, "ab-") {
+			t.Errorf("first setup: config file %q, stdout %q; want a Channel name in the file and none in the output", file, got.stdout)
 		}
 		if record := readFile(t, m.record); record != "TurnOnTray\n" {
 			t.Errorf("first setup did outside HOME: %q; want the Tray turned on once", record)

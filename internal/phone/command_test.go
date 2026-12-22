@@ -36,14 +36,15 @@ type request struct {
 
 // machine is a computer AgentBell runs on, as far as Phone alerts can tell (entry point E2).
 type machine struct {
-	dir      string                // holds the config file and the state folder; "": one of this test's own
-	noMAC    bool                  // no MAC address can be read
-	random   func(p []byte) error  // nil: a different set of bytes each time
-	do       func() (int, error)   // what the server answers; nil: 200
-	dialog   phone.Dialog          // nil: no window can be shown
-	terminal platform.TerminalMode // a person answers; TerminalNone: nobody
-	stdin    string                // what the person types
-	at       time.Time             // the clock; zero: 2026-12-22T10:00:00Z
+	dir      string                           // holds the config file and the state folder; "": one of this test's own
+	noMAC    bool                             // no MAC address can be read
+	random   func(p []byte) error             // nil: a different set of bytes each time
+	do       func() (int, error)              // what the server answers; nil: 200
+	dialog   phone.Dialog                     // nil: no window can be shown
+	terminal platform.TerminalMode            // a person answers; TerminalNone: nobody
+	stdin    string                           // what the person types
+	at       time.Time                        // the clock; zero: 2026-12-22T10:00:00Z
+	extra    func(p *phone.Phone) cli.Command // a command of the test's own beside `phone`; nil: none
 
 	randoms   int       // how often random bytes were asked for
 	requests  []request // what Do got
@@ -162,7 +163,12 @@ func (m *machine) run(t *testing.T, args ...string) ran {
 		at = exampleAt
 	}
 	var stdout, stderr bytes.Buffer
-	exit := cli.Run(context.Background(), phone.New(m.deps()).Commands(), args, cli.Env{
+	p := phone.New(m.deps())
+	commands := p.Commands()
+	if m.extra != nil {
+		commands = append(commands, m.extra(p))
+	}
+	exit := cli.Run(context.Background(), commands, args, cli.Env{
 		Stdin:    strings.NewReader(m.stdin),
 		Stdout:   &stdout,
 		Stderr:   &stderr,
@@ -415,6 +421,29 @@ func TestPhoneOnOff(t *testing.T) {
 			t.Errorf("n: exit %d, %d requests", got.exit, len(m.requests))
 		}
 		has(t, "stdout", got.stdout, "Phone alerts are on.", "agentbell phone test")
+	})
+
+	t.Run("SPEC-Alert-002-AC-24 TurnOn makes the name and turns them on, sending and printing nothing", func(t *testing.T) {
+		// What the First setup calls (SPEC-Setup-001 D28), reached here through a command of the test's own.
+		turnOn := func(p *phone.Phone) cli.Command {
+			return cli.Command{Name: "turn-on", Run: func(_ context.Context, env cli.Env, _ []string) error { return p.TurnOn(env) }}
+		}
+		m := &machine{extra: turnOn}
+		got := m.run(t, "turn-on")
+		name := m.setting(t, "phone.channel")
+		if got.exit != 0 || got.stdout != "" || got.stderr != "" || len(m.requests) != 0 {
+			t.Errorf("TurnOn: exit %d, stdout %q, stderr %q, %d requests; want 0, nothing, nothing, 0", got.exit, got.stdout, got.stderr, len(m.requests))
+		}
+		if !shape.MatchString(name) || m.setting(t, "phone.enabled") != "true" {
+			t.Errorf("after TurnOn:\n%s", m.file(t))
+		}
+
+		// A name there already is kept.
+		kept := &machine{extra: turnOn}
+		kept.write(t, `{"phone": {"channel": "ab-7f3k-9q2x-w4m8"}}`)
+		if got := kept.run(t, "turn-on"); got.exit != 0 || kept.setting(t, "phone.channel") != "ab-7f3k-9q2x-w4m8" || kept.setting(t, "phone.enabled") != "true" || kept.randoms != 0 {
+			t.Errorf("TurnOn with a name: exit %d, %d random reads, file:\n%s", got.exit, kept.randoms, kept.file(t))
+		}
 	})
 
 	t.Run("SPEC-Alert-002-AC-14 phone off turns them off and keeps the name", func(t *testing.T) {

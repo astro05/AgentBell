@@ -91,6 +91,8 @@ type box struct {
 	config string
 	// turnOnTray is Deps.TurnOnTray; nil: setup doesn't offer the Tray.
 	turnOnTray func(ctx context.Context, env cli.Env) error
+	// turnOnPhone is Deps.TurnOnPhone; nil: setup leaves Phone alerts alone.
+	turnOnPhone func(env cli.Env) error
 }
 
 // ran is what one command did, as far as anyone outside can tell.
@@ -204,7 +206,8 @@ func (b box) exec(wrap func(io.Writer) io.Writer, args ...string) ran {
 			b.trayCall("RemoveAutostart")
 			return b.autostartErr
 		},
-		TurnOnTray: b.turnOnTray,
+		TurnOnTray:  b.turnOnTray,
+		TurnOnPhone: b.turnOnPhone,
 	})
 	var got ran
 	var stdout, stderr bytes.Buffer

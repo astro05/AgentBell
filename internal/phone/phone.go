@@ -80,6 +80,16 @@ func (p *Phone) ensureChannel(env cli.Env) (string, error) {
 	return name, set(env, config.PhoneChannelKey, name)
 }
 
+// TurnOn turns Phone alerts on, with a Channel name made now if there is none. It sends nothing and
+// prints nothing: it is what the First setup does (SPEC-Setup-001 D28), where no phone is
+// subscribed yet. `agentbell phone on` is the command, with its test alert.
+func (p *Phone) TurnOn(env cli.Env) error {
+	if _, err := p.ensureChannel(env); err != nil {
+		return err
+	}
+	return set(env, config.PhoneEnabledKey, valueTrue)
+}
+
 // How often regenerate makes a name before it gives up on getting a different one.
 const regenerateTries = 8
 

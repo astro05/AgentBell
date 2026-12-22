@@ -77,7 +77,7 @@ The script downloads the right build, checks its checksum and puts `agentbell` o
 
 ## Quick start
 
-**1. Pick your agents.** The installer offers to run `agentbell setup`, which ticks the agents it finds. The first time, it also turns on desktop notifications and the tray:
+**1. Pick your agents.** The installer offers to run `agentbell setup`, which ticks the agents it finds. The first time, it also turns on desktop notifications and the tray, and [phone alerts](#phone-alerts):
 
 <p align="center">
   <img src="docs/images/setup.png" alt="agentbell setup lists the supported agents, with the ones found on this machine ticked" width="720">
@@ -157,15 +157,17 @@ The counts sit left of the ^ arrow and step aside when the app buttons need the 
 
 ## Phone alerts
 
-Away from your desk? AgentBell can also send the alert to your phone, through the free [ntfy](https://ntfy.sh) app. It is off until you turn it on.
+Away from your desk? AgentBell can also send the alert to your phone, through the free [ntfy](https://ntfy.sh) app. A new install has it on: the first `agentbell setup` turns it on, and from then on a short message goes to ntfy.sh each time an agent needs you (see [what the server sees](#does-it-slow-down-my-agent-or-send-my-data-anywhere)). To get those messages on your phone, subscribe once. To stop them: `agentbell phone off`.
 
 ```sh
-agentbell phone on
+agentbell phone
 ```
 
+If you had AgentBell before phone alerts existed, they are off until you run `agentbell phone on`.
+
 1. Install the **ntfy** app on your phone (Android or iPhone).
-2. Run `agentbell phone on`. It shows your **Channel name**, like `ab-7f3k-9q2x-w4m8`.
-3. In the app, tap **+** and type that name. Answer the question in the terminal and a test alert arrives.
+2. Run `agentbell phone`. It shows your **Channel name**, like `ab-7f3k-9q2x-w4m8`.
+3. In the app, tap **+** and type that name. Then run `agentbell phone test` and a test alert arrives.
 
 From then on your phone buzzes when an agent **needs your input or permission**, or **stopped on an error**. The sound and the desktop notification stay as they are.
 
@@ -307,7 +309,7 @@ Yes. From the tray menu you can mute for a while, mute one project, give a proje
 
 ### Does it slow down my agent or send my data anywhere?
 
-No. The hook returns in milliseconds, AgentBell has no telemetry and no account, and it is a single program under 10 MB. Only if you turn on [Phone alerts](#phone-alerts) does a short message (the agent's name and the project folder's name, never your code or prompts) go to the ntfy server.
+No. The hook returns in milliseconds, AgentBell has no telemetry and no account, and it is a single program under 10 MB. One thing leaves your computer: with [Phone alerts](#phone-alerts) on, which they are after a new install, a short message (the agent's name, what happened and the project folder's name, never your code or prompts) goes to the ntfy server when an agent needs you. `agentbell phone off` stops it, and `agentbell config set phone.showProject false` leaves the project's name out.
 
 ### How do I remove it?
 
